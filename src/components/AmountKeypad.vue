@@ -96,10 +96,18 @@ const props = defineProps({
   /** The register shares input rules while retaining its established layout. */
   presentation: { type: String, default: 'default' },
   bip177: { type: Boolean, default: false },
+  /**
+   * What was typed before the unit was switched (v-model:kept), so switching
+   * back restores it exactly. The parent passes the same object to keypadSats.
+   */
+  kept: { type: Object, default: null },
 });
-const emit = defineEmits(['update:modelValue', 'update:fiat', 'edit', 'swap-unit', 'swap-unavailable']);
+const emit = defineEmits(['update:modelValue', 'update:fiat', 'update:kept', 'edit', 'swap-unit', 'swap-unavailable']);
 
-const sats = computed(() => props.exactSats ?? keypadSats(props.modelValue, { fiat: props.fiat, rate: props.fiatRate }));
+const sats = computed(() => props.exactSats ?? keypadSats(props.modelValue, { fiat: props.fiat, rate: props.fiatRate, kept: props.kept }));
+// An amount below the currency's last digit: its conversion reads "0.00", so
+// the field says "less than" instead, and the first key starts a new amount.
+const tinyFiat = computed(() => props.fiat && sats.value > 0 && !(Number(props.modelValue) > 0));
 const keys = computed(() => ['1', '2', '3', '4', '5', '6', '7', '8', '9', props.fiat ? '.' : '000', '0', 'del']);
 const fiatLabel = computed(() => props.fiatCode.toUpperCase());
 // The Bitcoin side follows the app's format: "₿ 2,500" or "2,500 sats".
@@ -109,7 +117,7 @@ const numberLocale = computed(() => props.locale || 'en-US');
 const decimalSeparator = computed(() => new Intl.NumberFormat(numberLocale.value).formatToParts(1.1).find(part => part.type === 'decimal')?.value || '.');
 
 const primary = computed(() => (props.fiat
-  ? `${fiatSymbolFor(props.fiatCode)}${groupFiatInput(props.modelValue, numberLocale.value)}`
+  ? `${tinyFiat.value ? '<\u00a0' : ''}${fiatSymbolFor(props.fiatCode)}${groupFiatInput(tinyFiat.value ? '0.01' : props.modelValue, numberLocale.value)}`
   : `${props.bip177 ? '₿\u00a0' : ''}${props.exactSats !== null ? sats.value.toLocaleString(numberLocale.value) : props.modelValue ? Number(props.modelValue).toLocaleString(numberLocale.value) : '0'}`));
 
 const secondary = computed(() => {
@@ -144,17 +152,20 @@ const kioskFontSize = computed(() => {
 
 function tap(key) {
   if (props.disabled) return;
-  const next = applyKeypadKey(props.modelValue, key, { fiat: props.fiat });
+  const next = applyKeypadKey(tinyFiat.value ? '' : props.modelValue, key, { fiat: props.fiat });
   if (next === props.modelValue) return;
   emit('edit');
+  // An edit makes the figure on screen the amount.
+  if (props.kept) emit('update:kept', null);
   emit('update:modelValue', next);
 }
 
 function swap() {
   if (props.disabled) return;
-  const swapped = swapKeypadUnit(props.modelValue, { fiat: props.fiat, rate: props.fiatRate, exactSats: props.exactSats });
+  const swapped = swapKeypadUnit(props.modelValue, { fiat: props.fiat, rate: props.fiatRate, exactSats: props.exactSats, kept: props.kept });
   if (!swapped) { emit('swap-unavailable'); return; }
-  emit('swap-unit', { ...swapped, sats: sats.value });
+  emit('swap-unit', swapped);
+  emit('update:kept', swapped.kept);
   emit('update:modelValue', swapped.value);
   emit('update:fiat', swapped.fiat);
 }

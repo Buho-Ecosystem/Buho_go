@@ -214,7 +214,7 @@
               <div class="amount-input-wrap">
                 <input
                   ref="amountInput"
-                  v-model="amountDisplay"
+                  :value="amountFieldValue"
                   type="text"
                   inputmode="decimal"
                   class="amount-input"
@@ -668,13 +668,14 @@
 <script setup>
 import { assertPaymentInput } from '../utils/lud23.js';
 import { ref, computed, watch, nextTick, getCurrentInstance } from 'vue'
-import { normalizePaymentAmountInput } from '../utils/paymentAmountInput.js'
+import { normalizePaymentAmountInput, formatPaymentAmountDraft } from '../utils/paymentAmountInput.js'
 import { approximately, formatPaymentAmount, fiatDecimals } from '../utils/amountFormatting.js'
 import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, feeReserveSats, paymentFeeText, paymentTotalText } from '../utils/payingWallets.js'
 import { canWalletPay } from '../utils/walletCapabilities'
 import { useQuasar } from 'quasar'
 import { useWalletStore } from '../stores/wallet'
 import { fiatRatesService } from '../utils/fiatRates.js'
+import { keptAmount, switchAmountUnit } from '../utils/amountSwitch.js'
 import { useAddressBookStore } from '../stores/addressBook'
 import { useTransactionMetadataStore } from '../stores/transactionMetadata'
 import LightningPaymentService from '../utils/lightning.js'
@@ -721,6 +722,8 @@ const searchQuery = ref('')
 const selectedContacts = ref([])
 const amountDisplay = ref('')
 const currency = ref('sats')
+// What was typed before the unit was switched (utils/amountSwitch.js).
+const amountKept = ref(null)
 const paymentResults = ref([])
 const isExecuting = ref(false)
 const isCancelled = ref(false)
@@ -807,8 +810,19 @@ const hasSparkOnlySelected = computed(() => {
 // ─────────────────────────────────────────────────────────────
 // Computed - Amount
 // ─────────────────────────────────────────────────────────────
+/** What was typed before the unit was switched, while the field still shows its conversion. */
+const typedBeforeSwitch = computed(() => keptAmount(amountKept.value, { value: amountDisplay.value, unit: currency.value }))
+/** An amount below fiat's last digit converts to "0.00": the field says "less than" instead. */
+const showsTinyAmount = computed(() => !!typedBeforeSwitch.value && currency.value === 'fiat' && !(Number(amountDisplay.value) > 0))
+const amountFieldValue = computed(() => (showsTinyAmount.value
+  ? `<\u00a0${formatPaymentAmountDraft((10 ** -fiatDigits.value).toFixed(fiatDigits.value))}`
+  : amountDisplay.value))
+
 const amountPerRecipient = computed(() => {
   if (reviewedAmount.value !== null) return reviewedAmount.value
+  // A conversion into fiat is rounded: the amount is still what was typed
+  // before the switch.
+  if (typedBeforeSwitch.value && currency.value === 'fiat') return typedBeforeSwitch.value.sats
   const typed = typedAmountText()
   if (typed === null) return 0
   if (currency.value === 'sats') {
@@ -1045,8 +1059,11 @@ watch(step, (newStep) => {
 watch(exchangeRate, (rate) => {
   if (rate || currency.value !== 'fiat' || reviewedAmount.value !== null) return
   fiatAsked.value = true
+  // An amount typed in Bitcoin and only shown in fiat is still known.
+  const typed = typedBeforeSwitch.value
   currency.value = 'sats'
-  amountDisplay.value = ''
+  amountDisplay.value = typed ? String(typed.sats) : ''
+  amountKept.value = null
 }, { flush: 'sync' })
 
 // ─────────────────────────────────────────────────────────────
@@ -1195,8 +1212,14 @@ function typedAmount() {
 
 function onAmountInput(e) {
   rateClock.value = Date.now()
+  // "< 0.01" is not a draft to edit: the first key starts a new amount.
+  const text = showsTinyAmount.value ? (e.inputType === 'insertText' ? e.data || '' : '') : e.target.value
+  // An edit makes the figure on screen the amount.
+  amountKept.value = null
   // Digits and the separators an amount is written with; the reading happens in typedAmount.
-  amountDisplay.value = e.target.value.replace(/[^0-9.,\u00a0\u202f ]/g, '')
+  amountDisplay.value = text.replace(/[^0-9.,\u00a0\u202f ]/g, '')
+  // The field shows the draft, not what the filter dropped.
+  if (e.target.value !== amountDisplay.value) e.target.value = amountDisplay.value
 }
 
 function formatAmount() {
@@ -1220,17 +1243,17 @@ function toggleCurrency() {
     fiatRatesService.getRates().catch(() => {}).then(() => { rateClock.value = Date.now() })
     return
   }
-  const currentSats = amountPerRecipient.value
-  currency.value = currency.value === 'sats' ? 'fiat' : 'sats'
-
-  if (currentSats > 0 && exchangeRate.value) {
-    if (currency.value === 'sats') {
-      amountDisplay.value = currentSats.toString()
-    } else {
-      const fiat = (currentSats / 100000000) * exchangeRate.value
-      amountDisplay.value = fiat.toFixed(fiatDigits.value)
-    }
-  }
+  // The amount is kept: written in the new unit, and restored exactly as
+  // typed when switching back without an edit.
+  const next = currency.value === 'sats' ? 'fiat' : 'sats'
+  const switched = switchAmountUnit(
+    { value: amountDisplay.value, unit: currency.value, sats: amountPerRecipient.value, kept: amountKept.value },
+    next,
+    (sats) => (next === 'sats' ? String(sats) : ((sats / 100000000) * exchangeRate.value).toFixed(fiatDigits.value)),
+  )
+  currency.value = switched.unit
+  amountDisplay.value = switched.value
+  amountKept.value = switched.kept
 }
 
 // ─────────────────────────────────────────────────────────────

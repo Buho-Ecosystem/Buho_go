@@ -557,6 +557,7 @@ import { fiatRatesService } from '../utils/fiatRates.js'
 import { approximately, formatAmount, formatFiatAmount, formatPaymentAmount, paymentAmountParts, fiatDecimals } from '../utils/amountFormatting.js'
 import { normalizePaymentAmountInput, formatPaymentAmountDraft, caretAcrossGrouping, decimalOf } from '../utils/paymentAmountInput.js'
 import { FIAT_SYMBOLS } from '../utils/fiatCurrencies.js'
+import { keptAmount, switchAmountUnit } from '../utils/amountSwitch.js'
 import SlideToSend from './SlideToSend.vue'
 import BrantaVerificationDetails from './BrantaVerificationDetails.vue'
 import ProgressCta from './ProgressCta.vue'
@@ -743,6 +744,8 @@ export default {
       amountInputError: false,
       amountInputPartial: false,
       denominationChanged: false,
+      // What was typed before the unit was switched (utils/amountSwitch.js).
+      amountKept: null,
       commentEdited: false,
       visualViewportHeight: null,
       visualViewportBottom: 0
@@ -1009,6 +1012,9 @@ export default {
     amountInSats() {
       if (this.amountMode === 'fixed') return this.fixedSats
       if (this.amountInputError || this.amountInputPartial) return 0
+      // A conversion into the display currency is rounded: the amount is
+      // still what was typed before the switch.
+      if (this.typedBeforeSwitch && this.denominationMode === 'fiat') return this.typedBeforeSwitch.sats
       const n = parseFloat(this.displayAmount)
       if (!isFinite(n) || n <= 0) return 0
       // Local payout currency: sats = localAmount × (millisats-per-unit) / 1000.
@@ -1027,6 +1033,21 @@ export default {
       // The rates service's rule: only at a current rate, in exact arithmetic.
       void this.rateReads
       return fiatRatesService.convertFiatToSatsSync(this.displayAmount, this.fiatCurrencyCode, this.rateClock) || 0
+    },
+
+    /**
+     * What was typed before the unit was switched, while the field still
+     * shows its conversion; null after an edit or a reset.
+     */
+    typedBeforeSwitch() {
+      return keptAmount(this.amountKept, { value: this.displayAmount, unit: this.currentCurrency })
+    },
+    /**
+     * An amount below the display currency's last digit: its conversion reads
+     * "0.00", so the field says "less than" instead.
+     */
+    showsTinyAmount() {
+      return !!this.typedBeforeSwitch && this.denominationMode === 'fiat' && !(parseFloat(this.displayAmount) > 0)
     },
 
     amountPlaceholder() {
@@ -1331,6 +1352,10 @@ export default {
      */
     amountFieldValue() {
       if (this.amountMode === 'fixed') return this.fixedAmountDisplay
+      if (this.showsTinyAmount) {
+        const digits = fiatPrecision(this)
+        return `<\u00a0${formatPaymentAmountDraft((10 ** -digits).toFixed(digits))}`
+      }
       return formatPaymentAmountDraft(this.displayAmount, { grouped: !this.amountFocused })
     },
 
@@ -1522,15 +1547,18 @@ export default {
 
     /**
      * Without a current rate the amount is typed in Bitcoin. An amount
-     * already typed in fiat is cleared, as on any change of unit: it can no
-     * longer be turned into Bitcoin, and the sheet says why (rateNotice).
+     * typed in fiat is cleared: it can no longer be turned into Bitcoin, and
+     * the sheet says why (rateNotice).
      */
     leaveFiatWithoutRate() {
       if (!this.fiatUnavailable || this.denominationMode !== 'fiat' || this.isSending || this.isComplete) return
       this.fiatAsked = true
+      // An amount typed in Bitcoin and only shown in fiat is still known.
+      const typed = this.typedBeforeSwitch
       this.currentCurrency = 'sats'
       if (this.amountMode !== 'fixed') {
-        this.displayAmount = ''
+        this.displayAmount = typed ? String(typed.sats) : ''
+        this.amountKept = null
         this.amountInputError = false
         this.amountInputPartial = false
       }
@@ -1563,6 +1591,7 @@ export default {
       this.amountInputError = false
       this.amountInputPartial = false
       this.denominationChanged = false
+      this.amountKept = null
       this.fiatAsked = false
       this.rateClock = Date.now()
       this.commentEdited = false
@@ -1751,6 +1780,13 @@ export default {
       }
       // A rate ages while the sheet is open: each keystroke reads the clock.
       this.rateClock = Date.now()
+      // "< 0.01" is not a draft to edit: the first key starts a new amount.
+      if (this.showsTinyAmount) {
+        this.displayAmount = ''
+        if (event?.target) event.target.value = event.inputType === 'insertText' ? event.data || '' : ''
+      }
+      // An edit makes the figure on screen the amount.
+      this.amountKept = null
       const previous = this.displayAmount
       const decimalEdit = !this.amountInputError && /^\d+\.\d*$/.test(previous)
         && ((event?.inputType === 'insertText' && /^\d$/.test(event.data || ''))
@@ -1824,19 +1860,34 @@ export default {
           return
         }
       }
-      this.denominationChanged = true
-      this.amountInputError = false
-      this.amountInputPartial = false
       // Fiat-payout addresses toggle between the recipient's currency and sats;
       // everything else toggles between sats and the user's global fiat.
       const order = this.payoutCurrency
         ? [this.payoutCurrency.code, 'sats']
         : ['sats', this.fiatCurrencyCode.toLowerCase()]
-      const i = order.indexOf(this.currentCurrency)
-      this.currentCurrency = order[(i + 1) % order.length]
-      // Clear the input so the user re-enters in the new unit — converting
-      // mid-stream produces awkward rounded values that look broken.
-      this.displayAmount = ''
+      const next = order[(order.indexOf(this.currentCurrency) + 1) % order.length]
+      // The amount is kept: written in the new unit, and restored exactly as
+      // typed when switching back without an edit (utils/amountSwitch.js).
+      const switched = switchAmountUnit(
+        { value: this.displayAmount, unit: this.currentCurrency, sats: this.amountInSats, kept: this.amountKept },
+        next,
+        (sats) => this.amountWrittenIn(next, sats),
+      )
+      this.denominationChanged = true
+      this.amountInputError = false
+      this.amountInputPartial = false
+      this.currentCurrency = switched.unit
+      this.displayAmount = switched.value
+      this.amountKept = switched.kept
+    },
+
+    /** Sats as the field's plain draft in `unit`: whole sats, or the currency's own digits. */
+    amountWrittenIn(unit, sats) {
+      if (unit === 'sats') return String(sats)
+      if (unit === this.payoutCurrency?.code) {
+        return (sats * 1000 / this.payoutCurrency.multiplier).toFixed(this.payoutCurrency.decimals || 0)
+      }
+      return (sats * this.fiatRate / 100000000).toFixed(fiatPrecision(this))
     },
 
     /**
@@ -1852,6 +1903,7 @@ export default {
       this.amountInputError = false
       this.amountInputPartial = false
       this.currentCurrency = 'sats'
+      this.amountKept = null
       this.displayAmount = String(Math.max(0, Math.floor(sats)))
     },
 

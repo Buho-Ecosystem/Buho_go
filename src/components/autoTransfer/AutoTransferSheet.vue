@@ -139,6 +139,7 @@
           v-if="view === 'threshold' || keepSome"
           v-model="keypad.value"
           v-model:fiat="keypad.fiat"
+          v-model:kept="keypadKept"
           class="at-keypad"
           :fiat-code="keypad.currency.toLowerCase()"
           :fiat-rate="rateFor(keypad.currency)"
@@ -285,6 +286,10 @@ export default {
       view: 'rule',
       draft: emptyDraft(),
       keypad: { value: '', fiat: false, currency: 'USD' },
+      // Only so switching the unit back restores what was typed. A rule in a
+      // currency means that currency's figure, so the amount itself is always
+      // what the keypad shows.
+      keypadKept: null,
       keepSome: false,
       candidate: null,
       candidateState: null, // 'checking' | 'unknown' | 'problem' | 'silent' | 'details'

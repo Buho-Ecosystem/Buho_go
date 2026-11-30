@@ -978,9 +978,10 @@ test('keypad: amounts convert both ways, and the unit swaps only with a rate', (
   assert.equal(amountKeypad.keypadSats('5000', { fiat: false, rate }), 5000)
   assert.equal(amountKeypad.keypadSats('3.25', { fiat: true, rate }), Math.floor((3.25 / rate) * 1e8))
   assert.equal(amountKeypad.keypadSats('3.25', { fiat: true, rate: 0 }), 0)
-  assert.deepEqual(amountKeypad.swapKeypadUnit('5000', { fiat: false, rate }), { value: (5000 / 1e8 * rate).toFixed(2), fiat: true })
-  assert.deepEqual(amountKeypad.swapKeypadUnit('3.25', { fiat: true, rate }), { value: String(amountKeypad.fiatToSats(3.25, rate)), fiat: false })
-  assert.deepEqual(amountKeypad.swapKeypadUnit('', { fiat: false, rate }), { value: '', fiat: true })
+  const swapped = (value, fiat) => { const { value: next, fiat: unit } = amountKeypad.swapKeypadUnit(value, { fiat, rate }); return { value: next, fiat: unit } }
+  assert.deepEqual(swapped('5000', false), { value: (5000 / 1e8 * rate).toFixed(2), fiat: true })
+  assert.deepEqual(swapped('3.25', true), { value: String(amountKeypad.fiatToSats(3.25, rate)), fiat: false })
+  assert.deepEqual(amountKeypad.swapKeypadUnit('', { fiat: false, rate }), { value: '', fiat: true, sats: 0, kept: null })
   assert.equal(amountKeypad.swapKeypadUnit('5000', { fiat: false, rate: 0 }), null)
   assert.equal(amountKeypad.groupFiatInput('1234567.5'), '1,234,567.5')
   assert.equal(amountKeypad.groupFiatInput(''), '0')
