@@ -108,7 +108,9 @@
     <div v-if="ownOpen" class="tip-sheet" role="dialog" aria-modal="true" :aria-label="$t('Enter your own total')">
       <div class="tip-sheet-grab"></div>
       <p class="tip-sheet-q">{{ $t('How much would you like to pay in total?') }}</p>
-      <div class="tip-sheet-amt" aria-live="polite">{{ ownShown }}</div>
+      <div class="tip-sheet-amt" aria-live="polite">
+        <span v-if="unitSign.before" class="tip-sheet-unit">{{ unitSign.before }}</span>{{ ownShown }}<span v-if="unitSign.after" class="tip-sheet-unit tip-sheet-unit--after">{{ unitSign.after }}</span>
+      </div>
       <div class="tip-sheet-note" :class="{ 'tip-sheet-note--on': own.valid }">
         <template v-if="own.valid">+ {{ written(own.tip) }} {{ $t('kiosk.tipLabel') }}</template>
         <template v-else>{{ $t('More than {amount}', { amount: written(billUnits) }) }}</template>
@@ -193,6 +195,12 @@ const ownTotal = computed(() => readOwnTotal(ownEntry.value, props.fiat))
 const own = computed(() => ownTotalState(ownTotal.value, props.billUnits))
 // What is keyed, as keyed: the mark the amounts around use, and nothing rounded or padded.
 const ownShown = computed(() => (ownEntry.value ? ownEntry.value.replace('.', props.decimalMark) : '0'))
+// The unit's sign, on the side the amounts around carry it: read off how `format` writes nothing ("€0.00", "0,00 €", "₿ 0").
+const unitSign = computed(() => {
+  const written = String(props.format(0)).trim()
+  const sign = written.replace(/[\d.,'\s\u00a0\u202f]/g, '')
+  return /^\d/.test(written) ? { before: '', after: sign } : { before: sign, after: '' }
+})
 
 function openOwn() {
   ownEntry.value = ''
@@ -400,6 +408,8 @@ function takeOwn() {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+.tip-sheet-unit { margin-right: 0.12em; font-size: 0.6em; font-weight: 700; color: var(--text-secondary); }
+.tip-sheet-unit--after { margin: 0 0 0 0.25em; }
 .tip-sheet-note {
   align-self: center;
   padding: 2px 12px;
