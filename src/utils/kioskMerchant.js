@@ -1,3 +1,4 @@
+import { normalizeKioskDiscount, normalizeScheduledDiscount, discountOffPrice } from './kioskDiscount.js';
 import { satsToFiat } from './amountKeypad.js';
 import { fiatToSats } from './fiatCurrencies.js';
 
@@ -65,7 +66,10 @@ export function normalizeKioskProduct(value, currency) {
   if (!name) fail('Give the product a name.');
   const productCurrency = kioskCurrency(value.currency || currency);
   if (currency && productCurrency !== currency) fail('Products keep the catalog currency.');
-  return { id: kioskIdentity(value.id) || newKioskId('product'), name, category: kioskText(value.category), priceMinor: kioskCount(value.priceMinor, { positive: true }), currency: productCurrency };
+  const product = { id: kioskIdentity(value.id) || newKioskId('product'), name, category: kioskText(value.category), priceMinor: kioskCount(value.priceMinor, { positive: true }), currency: productCurrency };
+  // A discount of its own (utils/kioskDiscount); a product without one has no such field.
+  const discount = normalizeScheduledDiscount(value.discount);
+  return discount ? { ...product, discount } : product;
 }
 
 /** A basket stores the unit the merchant actually entered; sats never pass through cents. */
@@ -81,6 +85,9 @@ export function normalizeKioskItem(value, currency) {
     item.priceMinor = kioskCount(value.priceMinor, { positive: true });
     if (currency && item.currency !== currency) fail('A basket cannot mix price currencies.');
     kioskCount(item.priceMinor * item.qty, { positive: true });
+    // A product's own discount, as it ran when the line was charged; `priceMinor` stays the full price.
+    const discount = normalizeKioskDiscount(value.discount);
+    if (discount) item.discount = discount;
   } else {
     item.unitSats = kioskCount(value.unitSats, { positive: true });
     kioskCount(item.unitSats * item.qty, { positive: true });
@@ -91,15 +98,20 @@ export function normalizeKioskItem(value, currency) {
   return item;
 }
 
+/** What one unit of a fiat line is charged at: its price, less the product's own discount. */
+export function itemUnitMinor(item) {
+  return item.priceMinor - discountOffPrice(item.discount, item.priceMinor);
+}
+
 export function itemTotalSats(item, rate = 0) {
   if (item.lineSats != null) return item.lineSats;
   if (item.unit === 'sats') return kioskCount(item.unitSats * item.qty);
   if (!(rate > 0)) throw kioskError('KIOSK_RATE_UNAVAILABLE', 'A recent Bitcoin price is needed for these products.');
-  return kioskCount(fiatToSats(decimalMinor(item.priceMinor * item.qty), rate));
+  return kioskCount(fiatToSats(decimalMinor(itemUnitMinor(item) * item.qty), rate));
 }
 export function itemTotalMinor(item, rate = 0) {
   if (Object.hasOwn(item, 'lineMinor')) return item.lineMinor;
-  return item.unit === 'sats' ? minorForSats(item.unitSats * item.qty, rate) : kioskCount(item.priceMinor * item.qty);
+  return item.unit === 'sats' ? minorForSats(item.unitSats * item.qty, rate) : kioskCount(itemUnitMinor(item) * item.qty);
 }
 
 /** Convert the combined fiat subtotal once; allocate its rounding residue to immutable lines. */
@@ -110,12 +122,12 @@ export function priceBasket(values, { currency = 'USD', rate = 0 } = {}) {
   const items = values.map(value => normalizeKioskItem(value, currency));
   const fiatItems = items.filter(item => item.unit === 'fiat');
   if (fiatItems.length && !(rate > 0)) throw kioskError('KIOSK_RATE_UNAVAILABLE', 'A recent Bitcoin price is needed for these products.');
-  const fiatMinor = fiatItems.reduce((sum, item) => safeSum(sum, item.priceMinor * item.qty), 0);
+  const fiatMinor = fiatItems.reduce((sum, item) => safeSum(sum, itemUnitMinor(item) * item.qty), 0);
   const fiatSats = rate > 0 ? kioskCount(fiatToSats(decimalMinor(fiatMinor), rate)) : 0;
   let allocated = 0;
   for (const item of items) {
-    item.lineSats = item.unit === 'sats' ? item.unitSats * item.qty : fiatToSats(decimalMinor(item.priceMinor * item.qty), rate);
-    item.lineMinor = item.unit === 'sats' ? minorForSats(item.lineSats, rate) : item.priceMinor * item.qty;
+    item.lineSats = item.unit === 'sats' ? item.unitSats * item.qty : fiatToSats(decimalMinor(itemUnitMinor(item) * item.qty), rate);
+    item.lineMinor = item.unit === 'sats' ? minorForSats(item.lineSats, rate) : itemUnitMinor(item) * item.qty;
     if (item.unit === 'fiat') allocated += item.lineSats;
   }
   // Each line was rounded down. Their small remainder belongs to the quoted order, not another charge.
@@ -131,28 +143,7 @@ export function priceBasket(values, { currency = 'USD', rate = 0 } = {}) {
   return { items, currency, rate: rate || null, baseSats, subtotalMinor };
 }
 
-/**
- * A discount the merchant gives on a sale: a percentage of the bill, or a
- * fixed amount in the till's currency. Null for none, and for anything that
- * is not a discount (a rate of zero, or the whole bill and more).
- *
- * Kept as its own small shape so a discount on single products can use the
- * same one later.
- * @returns {{ kind: 'percent', percent: number }|{ kind: 'fixed', minor: number }|null}
- */
-export function normalizeKioskDiscount(value) {
-  if (!value || typeof value !== 'object') return null;
-  if (value.kind === 'percent') {
-    // Up to one decimal ("7.5 %"), and never the whole bill.
-    const percent = Math.round(Number(value.percent) * 10) / 10;
-    return percent > 0 && percent < 100 ? { kind: 'percent', percent } : null;
-  }
-  if (value.kind === 'fixed') {
-    const minor = Number(value.minor);
-    return Number.isSafeInteger(minor) && minor > 0 ? { kind: 'fixed', minor } : null;
-  }
-  return null;
-}
+export { normalizeKioskDiscount };
 
 /**
  * What a discount takes off a bill, in sats. A percentage is of the bill; a
@@ -174,8 +165,10 @@ export function buildSaleSnapshot({ items = [], currency = 'USD', rate = 0, wall
   if (!priced.items.length) fail('Add an item or amount first.');
   tipSats = kioskCount(tipSats);
   roundUpSats = kioskCount(roundUpSats);
-  // The discount comes off the bill first; a tip and a round-up are added to what is left.
-  const discountSats = kioskDiscountSats(discount, { baseSats: priced.baseSats, rate });
+  // The shop's discount comes off the bill first; a tip and a round-up are added to what is left.
+  // A line already sold at its product's own discount is left alone: one discount a line, never two.
+  const openSats = priced.items.reduce((sum, item) => (item.discount ? sum : sum + item.lineSats), 0);
+  const discountSats = kioskDiscountSats(discount, { baseSats: openSats, rate });
   const appliedDiscount = discountSats > 0 ? normalizeKioskDiscount(discount) : null;
   const totalSats = kioskCount(priced.baseSats - discountSats + tipSats + roundUpSats, { positive: true });
   const tipMinor = minorForSats(tipSats, rate);
@@ -374,7 +367,7 @@ export function kioskReceiptFigures(sale, { money, bitcoin }) {
       const currency = item.currency || sale.currency;
       return item.unit === 'sats'
         ? { unit: bitcoin(item.unitSats), line: bitcoin(item.lineSats) }
-        : { unit: money(item.priceMinor, currency), line: money(item.lineMinor, currency) };
+        : { unit: money(itemUnitMinor(item), currency), full: item.discount ? money(item.priceMinor, currency) : null, line: money(item.lineMinor, currency) };
     }),
     subtotal: bitcoinOnly ? bitcoin(sale.baseSats) : money(sale.subtotalMinor, sale.currency),
     // What the merchant took off, and its rate when it was a percentage.
@@ -408,9 +401,9 @@ const csvCell = value => {
   return `"${text.replace(/"/g, '""')}"`;
 };
 export function kioskSalesCsv(orders) {
-  const header = ['Sale ID', 'Created UTC', 'Paid UTC', 'Status', 'Wallet', 'Currency', 'Item', 'Category', 'Quantity', 'Unit', 'Unit price minor', 'Unit sats', 'Item sats', 'Subtotal minor', 'Tip minor', 'Round-up minor', 'Total minor', 'Total sats', 'Label', 'Method', 'Duplicate payment', 'Discount minor', 'Discount sats'];
+  const header = ['Sale ID', 'Created UTC', 'Paid UTC', 'Status', 'Wallet', 'Currency', 'Item', 'Category', 'Quantity', 'Unit', 'Unit price minor', 'Unit sats', 'Item sats', 'Subtotal minor', 'Tip minor', 'Round-up minor', 'Total minor', 'Total sats', 'Label', 'Method', 'Duplicate payment', 'Discount minor', 'Discount sats', 'Unit discount minor'];
   const rows = [header.map(csvCell).join(',')];
-  for (const order of orders) order.items.forEach((item, index) => rows.push([order.id, new Date(order.createdAt).toISOString(), order.paidAt ? new Date(order.paidAt).toISOString() : '', order.status, order.walletName, order.currency, item.name, item.category, item.qty, item.unit, item.priceMinor, item.unitSats, item.lineSats, index ? '' : order.subtotalMinor, index ? '' : order.tipMinor, index ? '' : order.roundUpMinor, index ? '' : order.totalMinor, index ? '' : order.totalSats, order.label, { card: 'Bitcoin Card', qr: 'QR code' }[kioskPaymentMethod(order)] || '', order.duplicatePayment ? 'yes' : '', index || !order.discountSats ? '' : order.discountMinor, index || !order.discountSats ? '' : order.discountSats].map(csvCell).join(',')));
+  for (const order of orders) order.items.forEach((item, index) => rows.push([order.id, new Date(order.createdAt).toISOString(), order.paidAt ? new Date(order.paidAt).toISOString() : '', order.status, order.walletName, order.currency, item.name, item.category, item.qty, item.unit, item.priceMinor, item.unitSats, item.lineSats, index ? '' : order.subtotalMinor, index ? '' : order.tipMinor, index ? '' : order.roundUpMinor, index ? '' : order.totalMinor, index ? '' : order.totalSats, order.label, { card: 'Bitcoin Card', qr: 'QR code' }[kioskPaymentMethod(order)] || '', order.duplicatePayment ? 'yes' : '', index || !order.discountSats ? '' : order.discountMinor, index || !order.discountSats ? '' : order.discountSats, item.discount ? item.priceMinor - itemUnitMinor(item) : ''].map(csvCell).join(',')));
   return '\uFEFF' + rows.join('\r\n') + '\r\n';
 }
 export function exportKioskBundle(data) {

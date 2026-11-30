@@ -66,6 +66,7 @@
           :search="search"
           v-model:category="category"
           :format-price="productPrice"
+          :discount-of="productDiscount"
           :manage="true"
           :disabled="busy"
           :scroll-top="catalogScroll"
@@ -250,36 +251,11 @@
           <IdentityRow :label="$t('Payouts')" :caption="$t('Withdraw and Auto-Transfer')" @click="go('payouts')" />
         </IdentityGroup>
         <IdentityGroup :title="$t('Checkout')">
-          <IdentityRow :label="$t('Discount')" :caption="$t('Taken off every sale.')" :interactive="false" wrap>
+          <IdentityRow :label="$t('Discount')" @click="openDiscount('shop')">
             <template #trailing>
-              <q-toggle
-                :model-value="!!walletStore.kioskDiscount"
-                color="positive"
-                :disable="busy"
-                :aria-label="$t('Discount')"
-                @update:model-value="value => run(() => walletStore.setKioskDiscount(value ? { kind: 'percent', percent: 5 } : null))"
-              />
+              <span class="ko-value">{{ shopDiscountSummary || $t('Off') }}</span>
             </template>
           </IdentityRow>
-          <div v-if="walletStore.kioskDiscount" class="ko-tip-fields ko-discount-fields">
-            <div class="ko-discount-kind" role="group" :aria-label="$t('Discount')">
-              <button type="button" :aria-pressed="walletStore.kioskDiscount.kind === 'percent'" :disabled="busy" @click="setDiscountKind('percent')">{{ $t('Percentage') }}</button>
-              <button type="button" :aria-pressed="walletStore.kioskDiscount.kind === 'fixed'" :disabled="busy" @click="setDiscountKind('fixed')">{{ $t('Fixed amount') }}</button>
-            </div>
-            <label>
-              <span>{{ walletStore.kioskDiscount.kind === 'percent' ? $t('Percentage') : $t('Fixed amount') }}</span>
-              <span class="ko-tip-input">
-                <input
-                  :value="walletStore.kioskDiscount.kind === 'percent' ? walletStore.kioskDiscount.percent : (walletStore.kioskDiscount.minor / 100).toFixed(2)"
-                  type="number"
-                  min="0"
-                  :step="walletStore.kioskDiscount.kind === 'percent' ? 0.5 : 0.01"
-                  inputmode="decimal"
-                  :disabled="busy"
-                  @change="setDiscountValue($event.target.value)"
-                />{{ walletStore.kioskDiscount.kind === 'percent' ? '%' : (walletStore.preferredFiatCurrency || 'USD').toUpperCase() }}</span>
-            </label>
-          </div>
           <IdentityRow :label="$t('Tips')" :interactive="false">
             <template #trailing>
               <q-toggle
@@ -544,6 +520,11 @@
                   <option v-for="name in merchant.categories" :key="name" :value="name">{{ name }}</option>
                 </select>
               </label>
+              <button type="button" class="ko-editor-row" :disabled="busy" @click="openDiscount('product')">
+                <span>{{ $t('Discount') }}</span>
+                <span class="ko-editor-row__value">{{ draftSummary || $t('None') }}</span>
+                <Icon icon="tabler:chevron-right" width="17" height="17" />
+              </button>
             </template>
             <p v-if="editorError" class="ko-error" role="alert">{{ editorError }}</p>
             <button class="ko-primary" type="submit" :disabled="busy">
@@ -558,6 +539,41 @@
               @click="deleteEdited"
             >
               {{ $t('Delete') }}
+            </button>
+          </div>
+        </form>
+      </q-card>
+    </q-dialog>
+    <!-- One sheet sets a discount, the shop's or a product's: off, or what it is and when it runs. -->
+    <q-dialog v-model="discountSheet.open" position="bottom" :persistent="busy">
+      <q-card class="ko-sheet ko-editor">
+        <form @submit.prevent="saveDiscount">
+          <div class="form-sheet-grabber" aria-hidden="true"></div>
+          <header class="ko-sheet-header">
+            <button class="ko-icon" :aria-label="$t('Cancel')" :disabled="busy" type="button" @click="discountSheet.open = false">
+              <Icon icon="tabler:x" width="21" height="21" />
+            </button>
+            <h2>{{ $t('Discount') }}</h2>
+            <span class="ko-icon"></span>
+          </header>
+          <div class="ko-editor-fields">
+            <div class="ko-editor-switch">
+              <span>{{ discountSheet.target === 'shop' ? $t('On every sale') : $t('On this product') }}</span>
+              <q-toggle v-model="discountSheet.draft.on" color="positive" :disable="busy" :aria-label="$t('Discount')" />
+            </div>
+            <KioskProductDiscountFields
+              v-if="discountSheet.draft.on"
+              v-model:draft="discountSheet.draft"
+              :currency="merchant.catalogCurrency"
+              :disabled="busy"
+            />
+            <p v-if="discountSheet.target === 'shop' && discountSheet.draft.on" class="ko-editor-note">
+              {{ $t('A product with a discount of its own keeps that one.') }}
+            </p>
+            <p v-if="discountSheet.error" class="ko-error" role="alert">{{ discountSheet.error }}</p>
+            <button class="ko-primary" type="submit" :disabled="busy">
+              <q-spinner v-if="busy" size="18px" />
+              <template v-else>{{ $t('Done') }}</template>
             </button>
           </div>
         </form>
@@ -607,6 +623,9 @@ import { saveFile } from '../services/fileExport.js'
 import { useKioskPayments } from '../composables/useKioskPayments.js'
 import KioskToolbar from '../components/kiosk/KioskToolbar.vue'
 import KioskProducts from '../components/kiosk/KioskProducts.vue'
+import KioskProductDiscountFields from '../components/kiosk/KioskProductDiscountFields.vue'
+import { discountDraftOf, readDiscountDraft } from '../utils/kioskDiscount.js'
+import { productDiscountLabel } from '../utils/kioskDiscountLabel.js'
 import KioskOnboarding from '../components/kiosk/KioskOnboarding.vue'
 import KioskReceipt from '../components/kiosk/KioskReceipt.vue'
 import KioskWalletSheet from '../components/kiosk/KioskWalletSheet.vue'
@@ -642,10 +661,21 @@ const normalize = value =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLocaleLowerCase()
 const VIEWS = ['home', 'products', 'categories', 'sales', 'receipt', 'baskets', 'settings', 'payouts']
+/** What is wrong with a discount as typed (utils/kioskDiscount readDiscountDraft), in words. */
+const DISCOUNT_PROBLEMS = {
+  percent: 'Use a percentage above 0 and below 100.',
+  amount: 'Use an amount above 0.',
+  price: 'The discount has to be less than the price.',
+  until: 'Choose when the discount ends.',
+  past: 'The discount has to end in the future.',
+  times: 'Choose two different times.'
+}
+
 export default {
   name: 'KioskModePage',
   directives: { balanceUpdating },
   components: {
+    KioskProductDiscountFields,
     Icon,
     KioskToolbar,
     KioskProducts,
@@ -681,6 +711,7 @@ export default {
       withdrawOpen: false,
       menuOpen: false,
       editorOpen: false,
+      discountSheet: { open: false, target: 'shop', draft: discountDraftOf(null), error: '' },
       detailsOpen: false,
       editorType: 'product',
       editor: {},
@@ -837,6 +868,14 @@ export default {
         group.extrasSats += sale.tipSats + sale.roundUpSats
       }
       return [...groups.values()]
+    },
+    /** The discount being edited, in a few words; '' while it is off or not yet readable. */
+    draftSummary() {
+      const { discount } = readDiscountDraft(this.editor.discountDraft)
+      return discount ? this.discountSummary({ priceMinor: 0, currency: this.merchant.catalogCurrency, discount }) : ''
+    },
+    shopDiscountSummary() {
+      return this.discountSummary({ priceMinor: 0, currency: this.merchant.catalogCurrency, discount: this.walletStore.kioskDiscount })
     },
     editorTitle() {
       return this.$t(
@@ -1164,6 +1203,14 @@ export default {
         minute: '2-digit'
       }).format(value)
     },
+    productDiscount(product) {
+      return productDiscountLabel(product, { now: Date.now(), money: this.money, t: this.$t, locale: this.$i18n.locale })
+    },
+    /** "20 %", "20 % · 17:00 to 19:00, every day". */
+    discountSummary(product) {
+      const label = this.productDiscount(product)
+      return !label ? '' : label.when ? `${label.rate} · ${label.when}` : label.rate
+    },
     productPrice(product) {
       return this.money(product.priceMinor, product.currency)
     },
@@ -1205,10 +1252,32 @@ export default {
       this.editorOpen = true
       this.$nextTick(() => this.$refs.editorName?.focus())
     },
+    /** Open the discount sheet for the shop's discount or for the product being edited. */
+    openDiscount(target) {
+      const draft = target === 'shop' ? discountDraftOf(this.walletStore.kioskDiscount) : { ...this.editor.discountDraft }
+      this.discountSheet = { open: true, target, draft, error: '' }
+    },
+    /** Done: the shop's discount is saved at once; a product's is kept with the product being edited and saved with it. */
+    async saveDiscount() {
+      const sheet = this.discountSheet
+      const read = readDiscountDraft(sheet.draft)
+      if (read.error) {
+        sheet.error = this.$t(DISCOUNT_PROBLEMS[read.error])
+        return
+      }
+      if (sheet.target === 'product') this.editor.discountDraft = { ...sheet.draft }
+      else if (!(await this.run(() => this.walletStore.setKioskDiscount(read.discount)))) {
+        sheet.error = this.error
+        return
+      }
+      sheet.open = false
+    },
     editProduct(product) {
       this.openEditor(
         'product',
-        product ? { ...product, price: (product.priceMinor / 100).toFixed(2) } : { name: '', price: '', category: '' }
+        product
+          ? { ...product, price: (product.priceMinor / 100).toFixed(2), discountDraft: discountDraftOf(product.discount) }
+          : { name: '', price: '', category: '', discountDraft: discountDraftOf(null) }
       )
     },
     editCategory(name = '') {
@@ -1235,10 +1304,19 @@ export default {
         this.editorError = this.$t('Enter a name.')
         return
       }
+      let discount = null
+      if (this.editorType === 'product') {
+        const read = readDiscountDraft(this.editor.discountDraft, { priceMinor })
+        if (read.error) {
+          this.editorError = this.$t(DISCOUNT_PROBLEMS[read.error])
+          return
+        }
+        discount = read.discount
+      }
       this.busy = true
       try {
         if (this.editorType === 'product')
-          await this.merchant.saveProduct({ ...this.editor, priceMinor, currency: this.merchant.catalogCurrency })
+          await this.merchant.saveProduct({ ...this.editor, priceMinor, discount, currency: this.merchant.catalogCurrency })
         else if (this.editorType === 'category')
           await this.merchant.saveCategory(this.editor.name, this.editor.id || null)
         else await this.merchant.setSaleLabel(this.editor.id, this.editor.name)
@@ -1314,25 +1392,6 @@ export default {
           )
             await this.run(() => this.merchant.removeBasket(basket.id))
         })
-    },
-    /** Switch the discount between a percentage and a fixed amount, each starting from a plain figure. */
-    setDiscountKind(kind) {
-      if (this.walletStore.kioskDiscount?.kind === kind) return
-      return this.run(() => this.walletStore.setKioskDiscount(kind === 'percent' ? { kind, percent: 5 } : { kind, minor: 100 }))
-    },
-    /** The figure typed for the discount: a percentage above 0 and below 100, or an amount above 0. */
-    setDiscountValue(value) {
-      const kind = this.walletStore.kioskDiscount?.kind
-      const number = Number(String(value).replace(',', '.'))
-      if (kind === 'percent' && !(number > 0 && number < 100)) {
-        this.error = this.$t('Use a percentage above 0 and below 100.')
-        return
-      }
-      if (kind === 'fixed' && !(number > 0)) {
-        this.error = this.$t('Use an amount above 0.')
-        return
-      }
-      return this.run(() => this.walletStore.setKioskDiscount(kind === 'percent' ? { kind, percent: number } : { kind, minor: Math.round(number * 100) }))
     },
     async setTip(index, value) {
       const percentage = Number(value)
@@ -1688,29 +1747,6 @@ export default {
   gap: 8px;
   padding: 8px 16px 16px;
 }
-.ko-discount-fields {
-  align-items: flex-end;
-}
-.ko-discount-kind {
-  flex: 1.4;
-  display: flex;
-  height: 46px;
-  border: 1px solid var(--border-card);
-  border-radius: 10px;
-  overflow: hidden;
-}
-.ko-discount-kind button {
-  flex: 1;
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font: 600 12px 'Manrope', sans-serif;
-  cursor: pointer;
-}
-.ko-discount-kind button[aria-pressed='true'] {
-  background: var(--bg-input);
-  color: var(--text-primary);
-}
 .ko-tip-fields label {
   flex: 1;
   min-width: 0;
@@ -1795,6 +1831,40 @@ export default {
   flex-direction: column;
   gap: 16px;
   padding: 12px 4px;
+}
+.ko-editor-switch,
+.ko-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  color: var(--text-primary);
+  font:
+    600 14px/1.4 'Manrope',
+    sans-serif;
+}
+.ko-editor-switch span:first-child,
+.ko-editor-row span:first-child {
+  flex: 1;
+  text-align: left;
+}
+.ko-editor-row {
+  width: 100%;
+  padding: 0 13px;
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  background: var(--bg-input);
+  cursor: pointer;
+}
+.ko-editor-row__value {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.ko-editor-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .ko-editor-fields label {
   display: flex;

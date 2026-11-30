@@ -16,8 +16,12 @@
           @click="$emit(manage ? 'edit' : 'add', product)"
         >
           <span class="kiosk-products__symbol" aria-hidden="true"><Icon icon="tabler:package" width="25" height="25" /></span>
-          <span class="kiosk-products__name"><strong>{{ product.name }}</strong><small v-if="manage && product.category">{{ product.category }}</small></span>
-          <span class="kiosk-products__price">{{ formatPrice(product) }}</span>
+          <span class="kiosk-products__name">
+            <strong>{{ product.name }}<span v-if="shown(product)" class="kiosk-products__chip">-{{ shown(product).rate }}</span></strong>
+            <small v-if="manage && product.category">{{ product.category }}</small>
+            <small v-if="manage && discountOf(product)?.when">{{ discountOf(product).when }}</small>
+          </span>
+          <span class="kiosk-products__price"><s v-if="shown(product)">{{ shown(product).full }}</s>{{ shown(product)?.price || formatPrice(product) }}</span>
           <Icon v-if="manage" class="kiosk-products__chevron" icon="tabler:chevron-right" width="17" height="17" />
           <span v-else class="kiosk-products__quantity" aria-hidden="true"><template v-if="quantity(product.id)">{{ quantity(product.id) > 99 ? '99+' : quantity(product.id) }}</template><Icon v-else icon="tabler:plus" width="15" height="15" /></span>
         </button>
@@ -58,6 +62,8 @@ export default {
     search: { type: String, default: '' },
     category: { type: String, default: '' },
     formatPrice: { type: Function, required: true },
+    /** A product's discount as utils/kioskDiscountLabel writes it, or null. */
+    discountOf: { type: Function, default: () => null },
     manage: { type: Boolean, default: false },
     disabled: { type: Boolean, default: false },
     scrollTop: { type: Number, default: 0 },
@@ -88,9 +94,11 @@ export default {
   mounted() { this.scrollTo(this.scrollTop); },
   methods: {
     quantity(id) { return Math.max(0, Number(this.quantities[id]) || 0); },
+    /** The discount to show on a row: the catalog shows every one, the till only one that is running. */
+    shown(product) { const label = this.discountOf(product); return label && (this.manage || label.running) ? label : null; },
     productLabel(product) {
       if (this.manage) return this.$t('Edit {name}', { name: product.name });
-      const label = this.$t('Add {name}, {price}', { name: product.name, price: this.formatPrice(product) });
+      const label = this.$t('Add {name}, {price}', { name: product.name, price: this.shown(product)?.price || this.formatPrice(product) });
       return this.quantity(product.id) ? `${label}. ${this.$t('{n} in basket', { n: this.quantity(product.id) })}` : label;
     },
     listElement() { return this.$refs.list?.$el || this.$refs.emptyList; },
@@ -116,6 +124,8 @@ export default {
 .kiosk-products__name strong { display: block; color: var(--text-primary); font: 650 14px/1.4 'Manrope', sans-serif; overflow-wrap: anywhere; }
 .kiosk-products__name small { display: block; margin-top: 3px; color: var(--text-secondary); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .kiosk-products__price { color: var(--text-primary); font: 650 13px/1.4 'Manrope', sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kiosk-products__chip { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--text-primary); color: var(--bg-card); font: 700 11px/1.5 'Manrope', sans-serif; font-variant-numeric: tabular-nums; vertical-align: 1px; white-space: nowrap; }
+.kiosk-products__price s { display: block; color: var(--text-muted); font-weight: 600; font-size: 12px; text-align: right; }
 .kiosk-products__quantity { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--bg-input); color: var(--text-secondary); font: 750 11px/1 'Manrope', sans-serif; }
 .is-in-basket .kiosk-products__quantity { background: rgba(5,149,115,.1); color: var(--brand-accent-text); }
 .is-in-basket .kiosk-products__symbol { color: var(--brand-accent-text); }

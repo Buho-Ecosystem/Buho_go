@@ -295,6 +295,7 @@
             :categories="merchant.categories"
             :quantities="quantities"
             :format-price="productPrice"
+            :discount-of="productDiscount"
             :search="productSearch"
             :category="productCategory"
             :disabled="busy"
@@ -308,6 +309,11 @@
             @manage="setEntryMode('amount')"
           />
           <div class="pos-products-actions">
+            <!-- The shop's discount, named above the button as it is under the keypad's amount. -->
+            <div v-if="keypadDiscount" class="pos-discount pos-discount--products">
+              <span class="pos-discount__amounts"><s>{{ keypadDiscount.full }}</s> {{ keypadDiscount.charged }}</span>
+              <KioskDiscountTag :rate="keypadDiscount.tag.rate" :amount="keypadDiscount.tag.amount" />
+            </div>
             <button
               class="pos-primary-btn"
               :class="{ 'pos-btn-disabled': !canCharge }"
@@ -471,6 +477,7 @@ import {
   cloneKiosk,
   buildSaleSnapshot,
   kioskSatsForExtra,
+  itemUnitMinor,
   priceBasket,
   newKioskId,
   kioskDraftHasValue,
@@ -483,6 +490,8 @@ import {
 import { keypadSats } from '../utils/amountKeypad.js'
 import { freshRate } from '../utils/fiatCurrencies.js'
 import { formatAmount } from '../utils/amountFormatting.js'
+import { productDiscountLabel } from '../utils/kioskDiscountLabel.js'
+import { discountAt, withProductDiscounts } from '../utils/kioskDiscount.js'
 import { kioskWalletBlocker } from '../utils/walletCapabilities.js'
 import KioskPinPad from '../components/KioskPinPad.vue'
 import AmountKeypad from '../components/AmountKeypad.vue'
@@ -546,6 +555,7 @@ export default defineComponent({
     const billQuote = ref(null),
       tipInteractive = ref(true)
     const quotedItems = ref([]),
+      quotedDiscount = ref(null),
       quotedRate = ref(0)
     const fiatCurrency = computed(
       () => merchant.catalogCurrency || (store.preferredFiatCurrency || 'USD').toUpperCase()
@@ -555,6 +565,16 @@ export default defineComponent({
       freshRate(store.exchangeRates, store.exchangeRateTimes, fiatCurrency.value, now.value)
     )
     const hasDraft = computed(() => kioskDraftHasValue(draft.value))
+    // The till's clock, as far as discounts go by it: a discount with a time starts and ends on its own.
+    const clock = ref(Date.now())
+    const clockTimer = setInterval(() => { clock.value = Date.now() }, 15_000)
+    onUnmounted(() => clearInterval(clockTimer))
+    /** The basket as it is charged now: a product whose own discount is running is sold at that price. */
+    const basketItems = computed(() => withProductDiscounts(draft.value.items, merchant.products, clock.value))
+    /** The shop's discount, when it is running. */
+    const shopDiscount = computed(() => discountAt(store.kioskDiscount, clock.value))
+    /** A basket line as it is charged now. */
+    const charged = item => basketItems.value.find(line => line.id === item.id) || item
     const basketHasItems = computed(() => !!draft.value.items.length)
     const amountSats = computed(
       () => draft.value.exactSats ?? keypadSats(draft.value.amountRaw, { fiat: isFiatMode.value, rate: fiatRate.value })
@@ -567,14 +587,14 @@ export default defineComponent({
     )
     const basketQuote = computed(() => {
       try {
-        return priceBasket(draft.value.items, { currency: fiatCurrency.value, rate: fiatRate.value })
+        return priceBasket(basketItems.value, { currency: fiatCurrency.value, rate: fiatRate.value })
       } catch {
         return null
       }
     })
     const chargeItems = computed(() => {
       const item = amountItem()
-      return [...draft.value.items, ...(item ? [item] : [])]
+      return [...basketItems.value, ...(item ? [item] : [])]
     })
     const chargeQuote = computed(() => {
       try {
@@ -921,25 +941,28 @@ export default defineComponent({
         showError(error)
       }
     }
+    function productDiscount(product) {
+      return productDiscountLabel(product, { now: clock.value, money: (minor, currency) => formatKioskMoney(minor, currency, proxy.$i18n.locale), t, locale: proxy.$i18n.locale })
+    }
     function productPrice(product) {
       return formatKioskMoney(product.priceMinor, product.currency, proxy.$i18n.locale)
     }
     function unitPrice(item) {
       return item.unit === 'sats'
         ? displaySats(item.unitSats)
-        : formatKioskMoney(item.priceMinor, item.currency, proxy.$i18n.locale)
+        : formatKioskMoney(itemUnitMinor(charged(item)), item.currency, proxy.$i18n.locale)
     }
     function itemPrice(item) {
       return item.unit === 'sats'
         ? displaySats(item.unitSats * item.qty)
-        : formatKioskMoney(item.priceMinor * item.qty, item.currency, proxy.$i18n.locale)
+        : formatKioskMoney(itemUnitMinor(charged(item)) * item.qty, item.currency, proxy.$i18n.locale)
     }
     const basketDisplay = computed(() =>
       basketQuote.value
         ? quotedLabel(basketQuote.value)
         : draft.value.items.every(item => item.unit === 'fiat')
           ? formatKioskMoney(
-              draft.value.items.reduce((sum, item) => sum + item.priceMinor * item.qty, 0),
+              basketItems.value.reduce((sum, item) => sum + itemUnitMinor(item) * item.qty, 0),
               fiatCurrency.value,
               proxy.$i18n.locale
             )
@@ -992,9 +1015,9 @@ export default defineComponent({
     /** The sale on the keypad as it would be charged with the till's discount, or null without one. */
     const keypadDiscount = computed(() => {
       const quote = chargeQuote.value
-      if (!quote || !store.kioskDiscount) return null
+      if (!quote || !shopDiscount.value) return null
       try {
-        const sale = buildSaleSnapshot({ items: chargeItems.value, currency: fiatCurrency.value, rate: fiatRate.value, walletId: store.kioskWalletId || 'till', discount: store.kioskDiscount })
+        const sale = buildSaleSnapshot({ items: chargeItems.value, currency: fiatCurrency.value, rate: fiatRate.value, walletId: store.kioskWalletId || 'till', discount: shopDiscount.value })
         if (!sale.discountSats) return null
         const fiat = sale.totalMinor > 0 && (isFiatMode.value || entryMode.value === 'products')
         return { tag: discountTagOf(sale), full: quotedLabel(quote), charged: fiat ? formatKioskMoney(sale.totalMinor, sale.currency, proxy.$i18n.locale) : displaySats(sale.totalSats) }
@@ -1007,7 +1030,10 @@ export default defineComponent({
       busy.value = true
       try {
         if (!(await draftSave)) return
+        // The discounts are read off the clock once, here; the sale keeps them through the tip screen.
+        clock.value = Date.now()
         quotedItems.value = cloneKiosk(chargeItems.value)
+        quotedDiscount.value = shopDiscount.value
         quotedRate.value = fiatRate.value
         billQuote.value = buildSaleSnapshot({
           items: quotedItems.value,
@@ -1015,7 +1041,7 @@ export default defineComponent({
           rate: quotedRate.value,
           walletId: store.kioskWalletId,
           walletName: kioskWalletName.value,
-          discount: store.kioskDiscount
+          discount: quotedDiscount.value
         })
         if (offersTip.value) localStage.value = 'tipping'
         else await createCharge()
@@ -1041,7 +1067,7 @@ export default defineComponent({
           rate: quotedRate.value,
           walletId: store.kioskWalletId,
           walletName: kioskWalletName.value,
-          discount: store.kioskDiscount,
+          discount: quotedDiscount.value,
           tipSats: tip?.type === 'roundup' ? 0 : extraSats,
           roundUpSats: tip?.type === 'roundup' ? extraSats : 0,
           tipPercent: tip?.type === 'percent' ? tip.percent : null
@@ -1380,6 +1406,7 @@ export default defineComponent({
       keypadDiscount,
       displaySats,
       productPrice,
+      productDiscount,
       itemPrice,
       editAmount,
       swapAmount,
@@ -2360,6 +2387,9 @@ input:focus-visible {
   margin-right: 6px;
   font-weight: 600;
   color: var(--text-muted);
+}
+.pos-discount--products {
+  margin: 0 0 12px;
 }
 .pos-pay-discount {
   margin: 10px 0 14px;

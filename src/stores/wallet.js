@@ -225,7 +225,7 @@ import { exitKitService, clearExitData } from '../services/exitKit.js';
 import { useExitKitStore } from './exitKit';
 import { useEmergencyExitStore } from './emergencyExit';
 import { useOpenSendsStore } from './openSends';
-import { normalizeKioskDiscount } from '../utils/kioskMerchant.js';
+import { normalizeScheduledDiscount } from '../utils/kioskDiscount.js';
 import { createTrackedSend } from '../services/trackedSend.js';
 import { createOpenSendLookup } from '../services/openSendLookup.js';
 import { isActive as isActiveExit } from '../utils/exitLedger.js';
@@ -477,7 +477,7 @@ export const useWalletStore = defineStore('wallet', {
     kioskTipEnabled: false,
     kioskTipValues: [5, 10, 15, 20], // tip percentages
     kioskRoundUpEnabled: false,
-    // The discount the till gives on every sale, or null (utils/kioskMerchant.normalizeKioskDiscount).
+    // The shop's discount on every sale, with when it runs, or null (utils/kioskDiscount.normalizeScheduledDiscount).
     kioskDiscount: null,
 
     // Kiosk — Display
@@ -1497,7 +1497,7 @@ export const useWalletStore = defineStore('wallet', {
               kioskTipEnabled: parsed.kioskTipEnabled || false,
               kioskTipValues: parsed.kioskTipValues || [5, 10, 15, 20],
               kioskRoundUpEnabled: parsed.kioskRoundUpEnabled || false,
-              kioskDiscount: normalizeKioskDiscount(parsed.kioskDiscount),
+              kioskDiscount: normalizeScheduledDiscount(parsed.kioskDiscount),
               kioskDisplayCurrency: parsed.kioskDisplayCurrency || 'sats',
               sparkModelVersion,
               sparkDiscovery: validDiscoveryPlan(parsed.sparkDiscovery),
@@ -5169,7 +5169,7 @@ export const useWalletStore = defineStore('wallet', {
 
     /** The discount the till gives on every sale: a percentage or a fixed amount; anything else switches it off. */
     async setKioskDiscount(val) {
-      await this._saveKioskPreferences({ kioskDiscount: normalizeKioskDiscount(val) });
+      await this._saveKioskPreferences({ kioskDiscount: normalizeScheduledDiscount(val) });
     },
 
     async setKioskDisplayCurrency(val) {
