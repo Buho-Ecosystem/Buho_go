@@ -2366,7 +2366,9 @@ input:focus-visible {
   }
 }
 .pos-state-sub,
-.pos-text-btn,
+.pos-text-btn {
+  color: var(--text-secondary);
+}
 @media (prefers-reduced-motion: reduce) {
   .kiosk-shell * {
     animation: none !important;
