@@ -255,6 +255,12 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       try {
         const wallet = walletStore.wallets.find((w) => w.id === walletId)
         if (!wallet) return
+        // A wallet whose emergency exit is under way sends nothing until that
+        // is done: the rule waits, and says why. Not a failed run.
+        if (walletStore.exitingWalletIds?.includes(walletId)) {
+          this._skip(walletId, 'exit_running')
+          return
+        }
         const walletType = (wallet.type || WALLET_TYPES.NWC).toLowerCase()
 
         const rates = await this._ratesFor(rule)

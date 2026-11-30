@@ -172,4 +172,10 @@ export default {
   "Not worth it now": "Not worth it now",
   "Leaving now would cost more in fees than it brings back.": "Leaving now would cost more in fees than it brings back.",
   "Still no answer. BuhoGO keeps trying.": "Still no answer. BuhoGO keeps trying.",
+  "{wallet} cannot send while its emergency exit runs.": "{wallet} cannot send while its emergency exit runs.",
+  "Sending is off while this wallet's emergency exit runs.": "Sending is off while this wallet's emergency exit runs.",
+  "See the exit": "See the exit",
+  "Emergency exit running. Sending is off.": "Emergency exit running. Sending is off.",
+  "Money received now stays in {wallet}. You can send it once the emergency exit is done.": "Money received now stays in {wallet}. You can send it once the emergency exit is done.",
+  "{wallet} has an emergency exit running. {other} pays this time.": "{wallet} has an emergency exit running. {other} pays this time.",
 };

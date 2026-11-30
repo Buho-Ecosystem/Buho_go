@@ -445,6 +445,9 @@ export function translateErrorCode(error, t, { walletName = '', useBip177Format 
       return t('This wallet is already connected.');
     case 'ADDRESS_REQUEST_NOT_PAYMENT':
       return t('This link asks for your address. It cannot receive a payment.');
+    // Refused before anything left (utils/sendingHold.js).
+    case 'EXIT_RUNNING':
+      return t("Sending is off while this wallet's emergency exit runs.");
     case 'ARKADE_LN_UNAVAILABLE':
       return t('Lightning is temporarily unavailable on Arkade wallets. Your Arkade address and Bitcoin address still work, and any other wallet can pay Lightning.');
     case 'ARKADE_ONCHAIN_SOON':

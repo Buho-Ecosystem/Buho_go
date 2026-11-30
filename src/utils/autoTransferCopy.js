@@ -77,6 +77,7 @@ export function reasonText(reason, { t, wallet = '', destination = '', detail = 
     case 'unconfirmed': return t('It may have gone through, so check {name} first.', { name: destination });
     case 'balance_unverified': return balanceUnverifiedText(detail, { t, wallet });
     case 'no_rate': return t('Waiting for an exchange rate.');
+    case 'exit_running': return t('{wallet} cannot send while its emergency exit runs.', { wallet });
     case 'below_minimum': return t('Too little to move.');
     case 'above_maximum': return t('At most {amount} can be sent to {name} at a time.', { name: destination, amount: formatSats(detail, { bip177 }) });
     case 'cannot_pay': return t('{name} can\'t pay this destination right now.', { name: wallet });

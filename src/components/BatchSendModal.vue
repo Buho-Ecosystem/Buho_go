@@ -932,6 +932,11 @@ const batchCost = computed(() => {
   const rows = selectedContacts.value.map(rowCost)
   const subtotal = totalAmount.value
   const none = { state: '', feeText: '', feeNote: '', totalText: '', blocked: '', warning: '', ready: false }
+  // The batch is paid from the wallet in view. One whose emergency exit is
+  // under way sends nothing until that is done (utils/sendingHold).
+  if (walletStore.exitingWalletIds.includes(walletStore.activeWalletId)) {
+    return { ...none, blocked: t('{wallet} cannot send while its emergency exit runs.', { wallet: walletStore.activeWallet?.name || t('Wallet') }) }
+  }
   if (rows.some(row => row.kind === 'loading')) {
     return { ...none, state: 'loading', feeNote: t('Calculating the fee…') }
   }

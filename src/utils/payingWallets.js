@@ -7,7 +7,8 @@
  * ordered list the UI renders as is, so the sheet, the commit gate and the
  * tests all read the same verdict.
  *
- * A wallet is unusable for exactly one of two stable reasons:
+ * A wallet is unusable for one stable reason. The two that depend on the
+ * payment:
  *   - 'unsupported-destination'  the rail is closed to this wallet type
  *                                (walletCapabilities.canWalletPay: Arkade has
  *                                no Lightning, only Spark pays Spark addresses)
@@ -31,6 +32,9 @@ export const PAYING_REASON = Object.freeze({
   // one that may still receive, and one that may do neither.
   RECEIVE_ONLY: 'receive-only',
   SEND_NOT_ALLOWED: 'send-not-allowed',
+  // The wallet's emergency exit is under way: it sends nothing until that
+  // is done (utils/sendingHold refuses the payment itself).
+  EXIT_RUNNING: 'exit-running',
 })
 
 /**
@@ -179,6 +183,8 @@ function normalizeBalance(raw) {
  * @param {number} [input.amountSats] 0/unknown skips the balance check
  * @param {number} [input.feeReserve] sats kept back on top of the amount;
  *   defaults to the shared conservative reserve for this amount
+ * @param {string[]} [input.exitingWalletIds] wallets whose emergency exit is
+ *   under way: they pay nothing, whatever the destination
  * @returns {Array<{id: string, name: string, type: string, balanceSats: number|null,
  *   isActive: boolean, usable: boolean, reason: string|null, connectionFailed: boolean}>}
  *   `connectionFailed`: the last connection attempt failed. The wallet stays
@@ -194,6 +200,7 @@ export function listPayingWallets({
   destinationType = 'lightning',
   amountSats = 0,
   feeReserve,
+  exitingWalletIds = [],
 } = {}) {
   const amount = Number.isFinite(Number(amountSats)) ? Math.max(0, Math.floor(Number(amountSats))) : 0
   // Only a real number overrides the default (Number.isFinite does not coerce
@@ -211,7 +218,9 @@ export function listPayingWallets({
       const state = connectionStates?.[wallet.id]
 
       let reason = null
-      if (!canWalletPay(type, destinationType)) {
+      if (exitingWalletIds.includes(wallet.id)) {
+        reason = PAYING_REASON.EXIT_RUNNING
+      } else if (!canWalletPay(type, destinationType)) {
         reason = PAYING_REASON.UNSUPPORTED_DESTINATION
       } else if (!capabilitiesOf({ ...wallet, type }).send) {
         reason = canWalletReceiveLightning({ ...wallet, type })
@@ -247,6 +256,7 @@ export function payingWalletsInStore(walletStore, amountSats, destinationType = 
     destinationType,
     amountSats,
     feeReserve: knownFeeReserveSats(destinationType, null),
+    exitingWalletIds: walletStore.exitingWalletIds || [],
   })
 }
 
@@ -289,6 +299,8 @@ export function payingWalletReasonText(reason, t) {
       return t('Receive only')
     case PAYING_REASON.SEND_NOT_ALLOWED:
       return t("Can't send")
+    case PAYING_REASON.EXIT_RUNNING:
+      return t('Emergency exit running')
     default:
       return ''
   }
@@ -322,6 +334,8 @@ export function payingWalletHint(wallet, destinationType, t, { hasAlternative = 
       return hasAlternative
         ? t('{wallet} does not allow this connection to send. Choose another wallet, or allow sending in {wallet}.', { wallet: name })
         : t('{wallet} does not allow this connection to send. Allow sending in {wallet}.', { wallet: name })
+    case PAYING_REASON.EXIT_RUNNING:
+      return t('{wallet} cannot send while its emergency exit runs.', { wallet: name })
     default:
       return ''
   }

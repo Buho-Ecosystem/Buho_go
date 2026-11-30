@@ -913,6 +913,15 @@ export const useWalletStore = defineStore('wallet', {
         || null;
     },
 
+    /**
+     * The wallets whose emergency exit is under way. None of them sends until
+     * it is done: the payment itself is refused (utils/sendingHold), and
+     * every screen that offers a wallet to pay with reads this.
+     */
+    exitingWalletIds() {
+      return useEmergencyExitStore().activeWalletIds;
+    },
+
     /** Kiosk is active and merchant has NOT unlocked */
     isKioskRestricted: (state) => state.kioskEnabled && !state.kioskOwnerAccess,
 
@@ -4257,15 +4266,18 @@ export const useWalletStore = defineStore('wallet', {
         // An NWC connection does only what its wallet granted (utils/nwcWallet).
         const sendAllowed = capabilitiesOf(wallet).send;
         const canReceive = canWalletReceiveLightning(wallet);
+        // Its emergency exit is under way: it sends nothing until that is done.
+        const exitRunning = this.exitingWalletIds.includes(wallet.id);
 
         return {
           ...wallet,
           isConnected,
           balance,
           sendAllowed,
+          exitRunning,
           // May only receive: the reason a picker gives for not paying from it.
           receiveOnly: !sendAllowed && canReceive,
-          canSend: isConnected && balance > 0 && sendAllowed,
+          canSend: isConnected && balance > 0 && sendAllowed && !exitRunning,
           canReceive,
         };
       })

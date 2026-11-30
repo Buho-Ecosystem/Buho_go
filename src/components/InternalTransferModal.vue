@@ -535,6 +535,7 @@ async function reconnectAll() {
 
 /** Why a wallet cannot be the source, in the row's words. */
 function sourceBlockedReason(w) {
+  if (w.exitRunning) return t('Emergency exit running');
   if (w.receiveOnly) return t('Receive only');
   if (!w.sendAllowed) return t("Can't send");
   return t('No balance');
