@@ -457,6 +457,7 @@
       :wallet-retryable="sendingWalletRetryable"
       :wallet-retrying="walletReconnecting"
       :paying-wallets="payingWalletEntries"
+      :use-all="sendUseAll"
       :sending-wallet-id="sendingWalletId"
       :is-sending="isSendingPayment"
       :status-message="nwcSendWaiting ? $t('Waiting for your wallet app…') : ''"
@@ -470,6 +471,7 @@
       @retry-preparation="prepareContextualPayment"
       @retry-wallet="retrySendingWallet"
       @wallet-hint-action="openSendingWalletExit"
+      @use-all="onUseAll"
       @refund-pick="onRefundPick"
       @confirm="onSendSheetConfirm"
       @cancel="onSendSheetCancel"
@@ -709,6 +711,7 @@ import {lnurlFetch} from '../utils/lnurlHttp.js';
 import { buildPaymentError, classifyTransportFailure, ownWordsError, unreachableReason } from '../utils/userErrors.js';
 import { capabilitiesOf, openSendFactsOf, readInvoice } from '../utils/nwcWallet.js';
 import { describeSend } from '../utils/openSends.js';
+import { USE_ALL, capToRecipient, useAllByQuote, useAllKeepingAllowance, useAllPlan } from '../utils/useAll.js';
 import { diagnoseConnection } from '../utils/connectivity.js';
 import { counterpartyError, isCounterpartyError, keepOrigin } from '../utils/errorOrigin.js';
 import { PAY_REQUEST_ERROR, fetchPayRequest, lightningAddressUrl, payoutCeilingSats, readPayRequest, requestPayInvoice } from '../utils/lnurlPay.js';
@@ -1108,9 +1111,41 @@ export default {
       // through emit chains.
       showIdentityAuthDialog: false,
       identityAuthChallenge: null,
+      // "Use all" on the send sheet is asking the wallet.
+      useAllBusy: false,
     };
   },
   computed: {
+    /**
+     * How "Use all" finds its amount for the payment on the sheet
+     * (utils/useAll), or null where the sheet has none of its own: the
+     * request sets the amount, the Bitcoin-address panel brings one, and the
+     * till keeps its "Max after fees".
+     */
+    useAllPlanNow() {
+      const amount = this.paymentSheetProps?.amount;
+      if (!this.pendingPayment || !amount || this.paymentIntent?.context === 'kiosk-withdraw') return null;
+      const how = useAllPlan({
+        walletType: this.getSendingWalletType(),
+        destinationType: this.pendingDestinationType,
+        amountMode: amount.mode,
+        balanceSats: this.sendingWalletBalance,
+      });
+      return how === USE_ALL.NONE ? null : how;
+    },
+
+    /** "Use all" as the sheet shows it: the balance, and ready, at work or greyed out. */
+    sendUseAll() {
+      const how = this.useAllPlanNow;
+      if (!how) return null;
+      const balance = this.sendingWalletBalance;
+      return {
+        balanceText: Number.isSafeInteger(balance) ? formatAmount(balance, this.walletStore.useBip177Format) : '',
+        ready: how !== USE_ALL.OFF,
+        busy: this.useAllBusy,
+      };
+    },
+
     kioskWithdrawalMax() {
       if (this.paymentIntent?.context !== 'kiosk-withdraw' || this.paymentSheetProps?.payoutCurrency) return null;
       return boundedPaymentMax(this.sendingWalletBalance, {
@@ -4312,7 +4347,75 @@ export default {
       this.l1Fee = null;
     },
 
-    /** From the send sheet's hint: leave the payment and open the paying wallet's emergency exit. */
+    /**
+     * "Use all": write the amount that sends what the paying wallet holds
+     * (utils/useAll). The balance is read afresh first; the amount is only
+     * written when it still belongs to this payment and this wallet. Where
+     * no amount can be given, one short message says why, off the sheet.
+     */
+    async onUseAll() {
+      const how = this.useAllPlanNow;
+      if (!how || this.useAllBusy || this.sendInFlight()) return;
+      const payment = this.pendingPayment;
+      const walletId = this.payerWalletId;
+      const current = () => this.pendingPayment === payment && this.payerWalletId === walletId && !this.sendInFlight();
+      const say = (message) => this.$q.notify({ message, timeout: 3500, position: 'top' });
+      const nothing = () => say(this.$t('There is nothing in {wallet} to send.', { wallet: this.getSendingWallet()?.name || this.$t('Wallet') }));
+      if (how === USE_ALL.OFF) return nothing();
+      this.useAllBusy = true;
+      try {
+        await this.walletStore.refreshBalance(walletId);
+        const balance = this.sendingWalletBalance;
+        if (!current()) return;
+        if (!Number.isSafeInteger(balance) || balance <= 0) return nothing();
+        const found = await this.useAllAmount(how, balance, payment, walletId);
+        if (!current()) return;
+        if (!found) say(this.$t('The amount for your whole balance could not be confirmed. Try again, or enter an amount.'));
+        else if (!(found.amountSats > 0)) say(this.$t('Your balance does not cover the fee.'));
+        else {
+          const amount = this.paymentSheetProps?.amount;
+          this.$refs.sendSheetRef?.setAmountSats(capToRecipient(found.amountSats, amount?.mode === 'range' ? amount.maxSats || 0 : 0));
+        }
+      } catch (error) {
+        console.warn('[wallet] Use all found no amount:', error?.name || 'Error');
+        if (current()) say(this.$t('The amount for your whole balance could not be confirmed. Try again, or enter an amount.'));
+      } finally {
+        this.useAllBusy = false;
+      }
+    },
+
+    /** The amount for what the paying wallet holds, by what that wallet can stand by: `{ amountSats }`, or null for none. */
+    async useAllAmount(how, balance, payment, walletId) {
+      if (how === USE_ALL.ALL) return { amountSats: balance };
+      if (how === USE_ALL.KEEP) return { amountSats: useAllKeepingAllowance(balance) };
+      if (how === USE_ALL.RESERVE) {
+        // The server states its reserve for an invoice, so one is asked for:
+        // without a note or any detail about the payer, and never paid.
+        const provider = await this.walletStore.ensureLNBitsConnected(walletId);
+        const invoiceFor = async (sats) => (payment.lightningAddress
+          ? await this.fetchLightningAddressInvoice(payment.lightningAddress, sats, null)
+          : await this.fetchLNURLInvoice(payment.lnurl, sats)).pr;
+        return useAllByQuote(balance, async (sats) => {
+          const reserve = await provider.getFeeReserveSats(await invoiceFor(sats));
+          return reserve == null ? null : { feeSats: reserve };
+        });
+      }
+      if (this.getSendingWalletType() === 'arkade') {
+        const provider = await this.walletStore.ensureArkadeConnected(walletId);
+        return useAllByQuote(balance, async (sats) => {
+          const quote = await provider.getBitcoinSendFeeEstimate({ bitcoinAddress: payment.bitcoinAddress, amount: sats });
+          return { feeSats: quote.fee };
+        });
+      }
+      // A Spark wallet and an invoice that names no amount.
+      const provider = await this.walletStore.ensureSparkConnected(walletId);
+      return useAllByQuote(balance, async (sats) => {
+        const quote = await provider.getLightningSendFeeEstimate(payment.invoice, sats);
+        return { feeSats: quote.estimatedFeeSats, isEstimate: !!quote.isEstimated };
+      });
+    },
+
+
     openSendingWalletExit() {
       const walletId = this.sendingWalletBlock?.id;
       if (!walletId) return;
