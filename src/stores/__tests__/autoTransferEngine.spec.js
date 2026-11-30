@@ -15,6 +15,9 @@ import { transformSync } from 'esbuild';
 import * as rules from '../../utils/autoTransfer.js';
 import { settleRulesForWallets } from '../../utils/autoWithdrawKeys.js';
 import { PAY_REQUEST, invoiceFor, lnurlPayWith } from '../../utils/__tests__/lnurlPayFixtures.js';
+import * as openSendRules from '../../utils/openSends.js';
+import * as nwcWalletUtils from '../../utils/nwcWallet.js';
+import { loadOpenSends, trackedSendsFor } from './openSendsHarness.js';
 
 const LN = 'shop@getalby.com';
 const BTC = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
@@ -27,7 +30,7 @@ globalThis.localStorage = {
   removeItem: (key) => storage.delete(key),
 };
 
-function load({ rates = { USD: 50_000 }, rateAge = 2, deps: extra = {} } = {}) {
+function load({ rates = { USD: 50_000 }, rateAge = 2, deps: extra = {}, openSends = loadOpenSends() } = {}) {
   const { code } = transformSync(readFileSync(new URL('../autoWithdraw.js', import.meta.url), 'utf8'), { format: 'cjs' });
   const stamps = [];
   const deps = {
@@ -42,6 +45,10 @@ function load({ rates = { USD: 50_000 }, rateAge = 2, deps: extra = {} } = {}) {
     '../providers/WalletFactory': { WALLET_TYPES: { SPARK: 'spark', ARKADE: 'arkade', NWC: 'nwc', LNBITS: 'lnbits' } },
     '../utils/autoWithdrawKeys.js': { migratePocketConfigKeys: (configs) => ({ configs, moved: [], dropped: [] }), settleRulesForWallets },
     '../utils/paymentOutcome.js': paymentOutcome,
+    // The real ledger of payments whose answer is still out (stores/openSends.js).
+    './openSends': { useOpenSendsStore: () => openSends },
+    '../utils/openSends.js': openSendRules,
+    '../utils/nwcWallet.js': nwcWalletUtils,
     '../utils/fiatRates.js': {
       fiatRatesService: {
         getRates: async () => rates,
@@ -62,6 +69,7 @@ function load({ rates = { USD: 50_000 }, rateAge = 2, deps: extra = {} } = {}) {
     Object.defineProperty(store, name, { get: () => getter(store) });
   }
   store.stamps = stamps;
+  store.openSends = openSends;
   return store;
 }
 
@@ -87,6 +95,9 @@ function setup({ rule = {}, rates, rateAge, shopType = 'spark', deps } = {}) {
     walletEpoch: () => 0,
     getProvider: (walletId) => walletStore.providers[walletId],
     transferBetweenWallets: async (from, to, amount, memo, stamp) => { sent.push(['wallet', from, to, amount, stamp]); return { transactionId: 'int-tx' }; },
+    // The store's tracked send, over the engine's own ledger.
+    // `seen` answers how an earlier run ended, when a spec sets it.
+    ...trackedSendsFor(aw.openSends, async (record) => (walletStore.seen ? walletStore.seen(record) : { state: 'unknown' })),
   };
   aw.configs = { [id]: rules.normalizeRule({ enabled: true, threshold: { sats: 1_000 }, destination: { kind: 'lightning', address: LN }, ...rule }) };
   return { aw, id, read, sent, provider, walletStore };
@@ -209,9 +220,11 @@ test('on-chain: the fee is quoted, then the withdrawal includes it', async () =>
   read.resolve({ balance: 100_000 });
   await run;
   assert.deepEqual(sent[0], ['quote', BTC, 50_000], 'half is quoted: the whole balance leaves nothing for the fee');
-  assert.deepEqual(sent[1], ['bitcoin', {
+  const { idempotencyKey, ...request } = sent[1][1];
+  assert.deepEqual([sent[1][0], request], ['bitcoin', {
     amountSats: 100_000, destinationAddress: BTC, speed: 'medium', feeQuoteId: 'q1', feeAmountSats: 1_400, deductFeeFromWithdrawalAmount: true,
   }]);
+  assert.match(idempotencyKey, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, 'handed over under the written-down payment\'s key');
   assert.deepEqual(events(aw, id), [['sent', 98_600]], 'what arrives');
 });
 
@@ -224,7 +237,7 @@ test('a destination the wallet can no longer pay is reported, not attempted', as
   assert.equal(rules.ruleStatus(aw.configs[id]).kind, 'attention');
 });
 
-test('a payment with an unknown outcome waits 10 minutes, a failed one retries after 15 s, five in a row pause the rule', async (t) => {
+test('a run without an answer holds the rule until the wallet says how it ended; a failed one retries after 15 s, five in a row pause the rule', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   for (const [code, retriesAfter16s] of [['NWC_PAYMENT_UNCONFIRMED', false], ['PAYMENT_UNCONFIRMED', false], ['PAYMENT_FAILED', true]]) {
     const { aw, id, provider, walletStore } = setup();
@@ -236,9 +249,16 @@ test('a payment with an unknown outcome waits 10 minutes, a failed one retries a
     await aw.checkAndExecute(id, 50_000, walletStore);
     assert.equal(attempts, retriesAfter16s ? 2 : 1, code);
     if (!retriesAfter16s) {
+      // The money may have moved: time alone never sends it again, and the
+      // hold is written down, so it also stands after a restart.
       t.mock.timers.tick(10 * 60_000);
       await aw.checkAndExecute(id, 50_000, walletStore);
-      assert.equal(attempts, 2, 'tried again once the hold is over');
+      assert.equal(attempts, 1, 'still waiting on the earlier run');
+      assert.equal(aw.openSends.hasOpen(id, 'auto-transfer'), true);
+      // The wallet says the earlier run was not made: the rule runs again.
+      walletStore.seen = async () => ({ state: 'failed' });
+      await aw.checkAndExecute(id, 50_000, walletStore);
+      assert.equal(attempts, 2, 'tried again once the wallet said it failed');
       continue;
     }
     for (let i = 0; i < 5; i++) { t.mock.timers.tick(16_000); await aw.checkAndExecute(id, 50_000, walletStore); }

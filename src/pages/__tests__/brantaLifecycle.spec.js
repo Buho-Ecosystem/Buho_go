@@ -8,6 +8,9 @@ import { usePaymentFlowStore } from '../../stores/paymentFlow.js'
 import * as branta from '../../utils/branta.js'
 import * as bip21 from '../../utils/bip21.js'
 import * as service from '../../services/brantaVerification.js'
+import * as openSendRules from '../../utils/openSends.js'
+import * as nwcWalletUtils from '../../utils/nwcWallet.js'
+import { trackedSendsFor } from '../../stores/__tests__/openSendsHarness.js'
 let verify, now
 const source = readFileSync(new URL('../Wallet.vue', import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1]
 const { code } = transformSync(source, { format: 'cjs', supported: { 'dynamic-import': false } })
@@ -15,6 +18,8 @@ const module = { exports: {} }
 const dependencies = {
   '../utils/branta.js': branta, '../utils/bip21.js': bip21,
   '../utils/merchantQR.js': { SA_RETAIL_SOURCE: 'sa_retail' },
+  // What a payment is written down as before its wallet is asked (services/trackedSend).
+  '../utils/openSends.js': openSendRules, '../utils/nwcWallet.js': nwcWalletUtils,
   '../services/brantaVerification.js': { ...service, createBrantaReview: host => service.createBrantaReview(host, {
     createSession: options => service.createBrantaVerification({ ...options, verify: args => verify(args), now: () => now, holdMs: 10, timeoutMs: 100 }),
   }) },
@@ -38,7 +43,7 @@ function harness({ walletType = 'lnbits', payment = {} } = {}) {
     pendingPayment: { type: 'lightning_invoice', invoice: INVOICE, amount: 2400, ...payment },
     sendingWalletId: 'payer', paymentOnly: true, paymentIntent: flow.intent, paymentFlow: flow,
     preparationState: 'ready', _paymentDisposed: false,
-    walletStore: { wallets: [wallet], activeWalletId: 'payer', activeWalletType: walletType, activeWallet: wallet, showPaymentError: (...args) => reports.push(args) },
+    walletStore: { wallets: [wallet], activeWalletId: 'payer', activeWalletType: walletType, activeWallet: wallet, showPaymentError: (...args) => reports.push(args), ...trackedSendsFor() },
     bitcoinPrefsStore: { brantaVerificationEnabled: true }, payingAmountSats: 2400,
     paymentSheetWalletCanPay: true, isSparkL1Payment: false, canConfirmPayment: true,
     payerRule: { show: false }, refundAddress: null,

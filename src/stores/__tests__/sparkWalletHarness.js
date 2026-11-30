@@ -26,6 +26,9 @@ import * as walletCapabilities from '../../utils/walletCapabilities.js';
 import * as kioskPin from '../../utils/kioskPin.js';
 import * as nwcReceive from '../../services/nwcReceive.js';
 import * as nwcAtRest from '../../utils/nwcAtRest.js';
+import * as trackedSendService from '../../services/trackedSend.js';
+import * as openSendLookup from '../../services/openSendLookup.js';
+import { loadOpenSends } from './openSendsHarness.js';
 
 export const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 export const OTHER_PHRASE = 'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong';
@@ -134,6 +137,7 @@ export function createHarness({ evidence = {}, connect = null, storage = {}, exi
     return result || { balanceSats: 0, paymentCount: 0, hasUnclaimedDeposit: false, lightningAddress: null, synced: true };
   };
 
+  const openSends = loadOpenSends();
   const exitStore = {
     exits,
     exitFor: (id) => exits[id] || null,
@@ -187,6 +191,10 @@ export function createHarness({ evidence = {}, connect = null, storage = {}, exi
     './paymentPreferences.js': { usePaymentPreferencesStore: () => ({ forgetMissing: (ids) => { calls.defaultWalletChecks.push(ids); } }) },
     './exitKit': { useExitKitStore: () => ({ remove: (id) => calls.kitsRemoved.push(id) }) },
     './emergencyExit': { useEmergencyExitStore: () => exitStore },
+    // The real ledger and tracked send behind every payment the store makes (services/trackedSend).
+    './openSends': { useOpenSendsStore: () => openSends },
+    '../services/trackedSend.js': trackedSendService,
+    '../services/openSendLookup.js': openSendLookup,
     '../services/exitKit.js': {
       exitKitService: () => ({ onSparkConnected() {}, onSparkDisconnected() {}, preserveBeforeRemoval: async (id) => { calls.preserved.push(id); } }),
       clearExitData: async () => {},

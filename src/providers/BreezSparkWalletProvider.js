@@ -1197,6 +1197,26 @@ export class BreezSparkWalletProvider extends WalletProvider {
     }
   }
 
+  /**
+   * How the payment sent under `key` stands: 'completed', 'pending' or
+   * 'failed'. Null when this wallet's storage holds no payment for the key.
+   * A payment's id is the key it was sent with (measured on regtest).
+   *
+   * Null is not "never sent": a payment the storage has not synced yet is
+   * not in it either, and an interrupted Lightning send only appears once
+   * the SDK has finished it.
+   */
+  async sendStatusByKey(key) {
+    this._ensureConnected();
+    try {
+      const response = await this.sdk.getPayment({ paymentId: key });
+      return response?.payment?.status || null;
+    } catch (error) {
+      if (/not found/i.test(String(error?.message || error))) return null;
+      throw error;
+    }
+  }
+
   async getLightningSendStatus(paymentId) {
     this._ensureConnected();
 

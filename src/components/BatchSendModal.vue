@@ -685,6 +685,8 @@ import { resolveSuccessAction, formatSuccessActionUrl } from '../utils/successAc
 import { openInAppBrowser } from '../utils/inAppBrowser.js'
 import { buildPaymentError, formatInsufficientBalanceBreakdown } from '../utils/userErrors'
 import { isUnconfirmedPayment } from '../utils/paymentOutcome.js'
+import { describeSend } from '../utils/openSends.js'
+import { openSendFactsOf } from '../utils/nwcWallet.js'
 import ContactAvatar from './AddressBook/ContactAvatar.vue'
 import SuccessCheckmark from './SuccessCheckmark.vue'
 import { haptics } from '../utils/haptics.js'
@@ -1416,14 +1418,21 @@ function getActiveWalletType() {
   return walletStore.activeWalletType || null
 }
 
+/** The field of a payment that names a batch row's recipient, by its address type (utils/openSends.sendTargetOf). */
+const BATCH_TARGET_FIELD = Object.freeze({ spark: 'sparkAddress', arkade: 'arkadeAddress', lightning: 'lightningAddress', bitcoin: 'bitcoinAddress', lnurl: 'lnurl' })
+
 /**
  * Payments from the active NWC wallet, over its one relay connection: every
  * row of a batch shares it instead of opening its own (#395).
  */
-async function nwcPaymentService() {
+async function nwcPaymentService(hand = {}) {
   const walletId = walletStore.activeWalletId
   const nwc = await walletStore.nwcConnection(walletId)
-  return new LightningPaymentService(nwc, walletStore.nwcPayOptions(walletId))
+  return new LightningPaymentService(nwc, {
+    ...walletStore.nwcPayOptions(walletId),
+    // The invoice about to be paid: what the payment is looked up by later.
+    onInvoice: (invoice) => hand.noteInvoice?.(openSendFactsOf(invoice)),
+  })
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1526,115 +1535,132 @@ async function startBatch() {
       const address = result.contact.address || result.contact.lightningAddress
       const addressType = result.contact.addressType || 'lightning'
 
-      // Handle Spark address type (only works with Spark wallet)
-      if (addressType === 'spark') {
-        if (walletType !== WALLET_TYPES.SPARK) {
-          result.status = 'skipped'
-          result.error = t('Requires Spark')
-        } else {
-          await provider.transferToSparkAddress(address, result.amount)
-          result.status = 'success'
-        }
-      }
-      // Handle Arkade address type (only works with Arkade wallet)
-      else if (addressType === 'arkade') {
-        if (walletType !== WALLET_TYPES.ARKADE) {
-          result.status = 'skipped'
-          result.error = t('Requires Arkade')
-        } else {
-          await provider.transferToArkadeAddress({ arkadeAddress: address, amount: result.amount })
-          result.status = 'success'
-        }
-      }
-      // Handle Lightning address type
-      else if (addressType === 'lightning') {
-        if (walletType === WALLET_TYPES.SPARK) {
-          // Spark has native payLightningAddress, which parses the
-          // successAction at its own callback boundary.
-          payment = await provider.payLightningAddress(address, result.amount)
-          action = payment?.successAction || null
-          result.status = 'success'
-        } else if (walletType === WALLET_TYPES.LNBITS) {
-          // LNbits: fetch invoice then pay. Route through ensureLNBitsConnected
-          // per-iteration so a mid-batch credential failure self-heals (or
-          // surfaces cleanly) rather than every remaining payment throwing
-          // "wallet is not connected".
-          const lnbitsProvider = await walletStore.ensureLNBitsConnected()
-          const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
-          action = successAction
-          payment = await lnbitsProvider.payInvoice({ invoice })
-          result.status = 'success'
-        } else if (walletType === WALLET_TYPES.ARKADE) {
-          // Arkade pays the LN address via a Boltz submarine swap.
-          const arkadeProvider = await walletStore.ensureArkadeConnected()
-          const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
-          action = successAction
-          payment = await arkadeProvider.payInvoice({ invoice })
-          result.status = 'success'
-        } else if (walletType === WALLET_TYPES.NWC) {
-          // NWC: pay over the wallet's connection. Its payLightningAddress
-          // parses the successAction at its own callback boundary.
-          const lightningService = await nwcPaymentService()
-          const paymentData = await lightningService.processPaymentInput(address)
-          payment = await lightningService.sendPayment(paymentData, result.amount)
-          action = payment?.successAction || null
-          result.status = 'success'
-        } else {
-          throw new Error('Unsupported wallet type')
-        }
-      }
-      // Handle Bitcoin address type (only works with Spark wallet)
-      else if (addressType === 'bitcoin') {
-        if (walletType !== WALLET_TYPES.SPARK) {
-          result.status = 'skipped'
-          result.error = t('Requires Spark')
-        } else {
-          // An on-chain send from Spark is a withdrawal request, submitted
-          // at medium speed (batch rows have no fee picker) with the quote
-          // the review showed: the wallet refuses a fee above it, so what
-          // was confirmed is the most that is paid. The fee rides on top so
-          // the recipient gets the row's amount, and "success" means the
-          // request was accepted - the broadcast follows on the service's
-          // schedule, same as the single-send flow.
-          const quote = result.feeQuote
-          if (!quote?.feeQuoteId) {
-            throw new Error('No withdrawal fee quote available right now. Please try again.')
+      // Written down before the wallet is asked, and handed over through the
+      // one tracked send: a row tried again never pays twice, also after the
+      // app was in the background or closed mid-batch (services/trackedSend).
+      const openSend = describeSend({
+        payment: { [BATCH_TARGET_FIELD[addressType]]: address },
+        walletId: walletStore.activeWalletId, walletType, amountSats: result.amount, context: 'batch',
+      })
+      const earlier = await walletStore.trackedSend(openSend, async (hand) => {
+        // Handle Spark address type (only works with Spark wallet)
+        if (addressType === 'spark') {
+          if (walletType !== WALLET_TYPES.SPARK) {
+            result.status = 'skipped'
+            result.error = t('Requires Spark')
+          } else {
+            await provider.transferToSparkAddress(address, result.amount, { idempotencyKey: hand.key })
+            result.status = 'success'
           }
-          payment = await provider.withdrawToL1({
-            amountSats: result.amount,
-            destinationAddress: address,
-            speed: 'medium',
-            feeQuoteId: quote.feeQuoteId,
-            feeAmountSats: quote.totalFee,
-            deductFeeFromWithdrawalAmount: false
-          })
-          result.status = 'success'
         }
-      }
-      // Handle LNURL static pay link. Resolve it to a BOLT11 invoice first —
-      // this honors fixed-amount links (overriding the batch amount) and the
-      // resulting invoice has the amount baked in, so every wallet type can
-      // settle it the same way: pay the invoice.
-      else if (addressType === 'lnurl') {
-        const { pr: invoice, amountSats, successAction } = await fetchLnurlInvoice(address, result.amount)
-        // Record the amount actually sent: a fixed-amount link may take less
-        // than the row (never more), and the summary says what went out.
-        result.amount = amountSats
-        action = successAction
+        // Handle Arkade address type (only works with Arkade wallet)
+        else if (addressType === 'arkade') {
+          if (walletType !== WALLET_TYPES.ARKADE) {
+            result.status = 'skipped'
+            result.error = t('Requires Arkade')
+          } else {
+            await provider.transferToArkadeAddress({ arkadeAddress: address, amount: result.amount })
+            result.status = 'success'
+          }
+        }
+        // Handle Lightning address type
+        else if (addressType === 'lightning') {
+          if (walletType === WALLET_TYPES.SPARK) {
+            // Spark has native payLightningAddress, which parses the
+            // successAction at its own callback boundary.
+            payment = await provider.payLightningAddress(address, result.amount, '', null, { idempotencyKey: hand.key })
+            action = payment?.successAction || null
+            result.status = 'success'
+          } else if (walletType === WALLET_TYPES.LNBITS) {
+            // LNbits: fetch invoice then pay. Route through ensureLNBitsConnected
+            // per-iteration so a mid-batch credential failure self-heals (or
+            // surfaces cleanly) rather than every remaining payment throwing
+            // "wallet is not connected".
+            const lnbitsProvider = await walletStore.ensureLNBitsConnected()
+            const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
+            action = successAction
+            hand.noteInvoice(openSendFactsOf(invoice))
+            payment = await lnbitsProvider.payInvoice({ invoice })
+            result.status = 'success'
+          } else if (walletType === WALLET_TYPES.ARKADE) {
+            // Arkade pays the LN address via a Boltz submarine swap.
+            const arkadeProvider = await walletStore.ensureArkadeConnected()
+            const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
+            action = successAction
+            payment = await arkadeProvider.payInvoice({ invoice })
+            result.status = 'success'
+          } else if (walletType === WALLET_TYPES.NWC) {
+            // NWC: pay over the wallet's connection. Its payLightningAddress
+            // parses the successAction at its own callback boundary.
+            const lightningService = await nwcPaymentService(hand)
+            const paymentData = await lightningService.processPaymentInput(address)
+            payment = await lightningService.sendPayment(paymentData, result.amount)
+            action = payment?.successAction || null
+            result.status = 'success'
+          } else {
+            throw new Error('Unsupported wallet type')
+          }
+        }
+        // Handle Bitcoin address type (only works with Spark wallet)
+        else if (addressType === 'bitcoin') {
+          if (walletType !== WALLET_TYPES.SPARK) {
+            result.status = 'skipped'
+            result.error = t('Requires Spark')
+          } else {
+            // An on-chain send from Spark is a withdrawal request, submitted
+            // at medium speed (batch rows have no fee picker) with the quote
+            // the review showed: the wallet refuses a fee above it, so what
+            // was confirmed is the most that is paid. The fee rides on top so
+            // the recipient gets the row's amount, and "success" means the
+            // request was accepted - the broadcast follows on the service's
+            // schedule, same as the single-send flow.
+            const quote = result.feeQuote
+            if (!quote?.feeQuoteId) {
+              throw new Error('No withdrawal fee quote available right now. Please try again.')
+            }
+            payment = await provider.withdrawToL1({
+              amountSats: result.amount,
+              destinationAddress: address,
+              speed: 'medium',
+              feeQuoteId: quote.feeQuoteId,
+              feeAmountSats: quote.totalFee,
+              deductFeeFromWithdrawalAmount: false,
+              idempotencyKey: hand.key
+            })
+            result.status = 'success'
+          }
+        }
+        // Handle LNURL static pay link. Resolve it to a BOLT11 invoice first —
+        // this honors fixed-amount links (overriding the batch amount) and the
+        // resulting invoice has the amount baked in, so every wallet type can
+        // settle it the same way: pay the invoice.
+        else if (addressType === 'lnurl') {
+          const { pr: invoice, amountSats, successAction } = await fetchLnurlInvoice(address, result.amount)
+          // Record the amount actually sent: a fixed-amount link may take less
+          // than the row (never more), and the summary says what went out.
+          result.amount = amountSats
+          action = successAction
 
-        if (walletType === WALLET_TYPES.NWC) {
-          const lightningService = await nwcPaymentService()
-          payment = await lightningService.payInvoice(invoice)
-        } else if (walletType === WALLET_TYPES.LNBITS) {
-          const lnbitsProvider = await walletStore.ensureLNBitsConnected()
-          payment = await lnbitsProvider.payInvoice({ invoice })
+          if (walletType === WALLET_TYPES.NWC) {
+            const lightningService = await nwcPaymentService(hand)
+            payment = await lightningService.payInvoice(invoice)
+          } else if (walletType === WALLET_TYPES.LNBITS) {
+            const lnbitsProvider = await walletStore.ensureLNBitsConnected()
+            hand.noteInvoice(openSendFactsOf(invoice))
+            payment = await lnbitsProvider.payInvoice({ invoice })
+          } else {
+            payment = await provider.payInvoice(walletType === WALLET_TYPES.SPARK ? { invoice, idempotencyKey: hand.key } : { invoice })
+          }
+          result.status = 'success'
         } else {
-          payment = await provider.payInvoice({ invoice })
+          result.status = 'skipped'
+          result.error = t('Unknown type')
         }
+      })
+      // An earlier try of this row turned out to be made: nothing was sent now.
+      if (earlier) {
+        payment = earlier
         result.status = 'success'
-      } else {
-        result.status = 'skipped'
-        result.error = t('Unknown type')
       }
 
       // Update last used on success

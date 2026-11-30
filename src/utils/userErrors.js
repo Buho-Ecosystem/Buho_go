@@ -437,6 +437,10 @@ export function translateErrorCode(error, t, { walletName = '', useBip177Format 
     // handed over: nothing left, so trying again is safe.
     case PAYMENT_NOT_STARTED:
       return t("The wallet didn't answer in time. Nothing was sent.");
+    // The same payment was handed over a moment ago and is still out
+    // (services/trackedSend): nothing was sent a second time.
+    case 'PAYMENT_ALREADY_SENDING':
+      return t('This payment is already on its way.');
     case 'WALLET_STATE_UNAVAILABLE':
       return t('Your wallets could not be loaded, so nothing was changed. Close and reopen BuhoGO, then try again.');
     case 'WALLET_STATE_CONFLICT':
