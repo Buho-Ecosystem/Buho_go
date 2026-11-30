@@ -554,7 +554,7 @@
 import { useWalletStore } from '../stores/wallet'
 import { mapState } from 'pinia'
 import { fiatRatesService } from '../utils/fiatRates.js'
-import { formatAmount, formatFiatAmount, formatPaymentAmount, paymentAmountParts, fiatDecimals } from '../utils/amountFormatting.js'
+import { approximately, formatAmount, formatFiatAmount, formatPaymentAmount, paymentAmountParts, fiatDecimals } from '../utils/amountFormatting.js'
 import { normalizePaymentAmountInput, formatPaymentAmountDraft, caretAcrossGrouping, decimalOf } from '../utils/paymentAmountInput.js'
 import { FIAT_SYMBOLS } from '../utils/fiatCurrencies.js'
 import SlideToSend from './SlideToSend.vue'
@@ -1316,13 +1316,13 @@ export default {
         return `≈\u00a0${formatPaymentAmount(sats, { kind: 'sats', bip177: !!this.useBip177Format })}`
       }
       const currency = this.fiatCurrencyCode
-      return `≈\u00a0${formatFiatAmount(sats * rate / 100000000, currency, { symbol: FIAT_SYMBOLS[currency] })}`
+      return approximately(formatFiatAmount(sats * rate / 100000000, currency, { symbol: FIAT_SYMBOLS[currency] }))
     },
 
     // A converted figure says so on the anchor too, not only in the rows.
     fixedAmountDisplay() {
       const parts = reviewParts(this, this.fixedSats)
-      return parts.approximate ? `≈\u00a0${parts.number}` : parts.number
+      return parts.approximate ? approximately(parts.number) : parts.number
     },
     formattedConfirmAmount() { return reviewAmount(this, this.amountInSats) },
     /**

@@ -917,7 +917,7 @@ test('legacy sats and BIP177 stay consistent and small converted fees never pret
     assert.equal(ConfirmSheet.computed.totalRowValueText.call(vm), useBip177Format ? `₿\u00a0${n(2407)}` : `${n(2407)}\u00a0sats`)
   }
   const fiat = { currentCurrency: 'usd', fiatCurrencyCode: 'USD', fiatRate: 85000, payment: { feeEstimate: { sats: 1 } } }
-  assert.equal(ConfirmSheet.computed.feeRowValueText.call(fiat), `≈\u00a0<\u00a0${(0.01).toLocaleString()}\u00a0USD`)
+  assert.equal(ConfirmSheet.computed.feeRowValueText.call(fiat), `<\u00a0${(0.01).toLocaleString()}\u00a0USD`)
   // The anchor of a fixed amount shown in fiat is a conversion too, and says so.
   const anchor = { currentCurrency: 'usd', fiatCurrencyCode: 'USD', fiatRate: 100000, fixedSats: 2400 }
   assert.equal(ConfirmSheet.computed.fixedAmountDisplay.call(anchor), `≈\u00a0${(2.4).toLocaleString(undefined, { minimumFractionDigits: 2 })}`)

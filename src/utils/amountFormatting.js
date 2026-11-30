@@ -174,15 +174,32 @@ export function paymentAmountParts(sats, denomination = {}, { locale } = {}) {
 export function formatPaymentAmount(sats, denomination, options) {
   const { number, unit, approximate } = paymentAmountParts(sats, denomination, options)
   const value = unit === '₿' ? `₿${NBSP}${number}` : `${number}${NBSP}${unit}`
-  return approximate ? `≈${NBSP}${value}` : value
+  return approximate ? approximately(value) : value
+}
+
+/**
+ * A converted figure marked as one: "≈ €1.87". A figure that already says
+ * "less than" ("< €0.01") stays as it is: it is plainly not exact, and two
+ * signs never stand in a row. Every line that shows a conversion marks it
+ * here. `mark` is for the lines that say it as a word ("about").
+ */
+export function approximately(text, mark = '≈') {
+  if (!text) return ''
+  return String(text).startsWith('<') ? text : `${mark}${NBSP}${text}`
 }
 
 /**
  * A fiat value with its symbol, in the device's number format: "€1,87" on a
  * German phone, "€1.87" on an English one.
+ *
+ * A value above zero but below the currency's smallest unit is written as
+ * "< €0.01" ("< ¥1" without decimals): it never reads as nothing. A known zero
+ * stays "€0.00". For display only; exports keep their exact figures.
  */
 export function formatFiatAmount(value, code, { symbol, locale } = {}) {
   const digits = fiatDecimals(code)
-  const number = new Intl.NumberFormat(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value)
-  return `${symbol ?? `${code} `}${number}`
+  const smallest = 10 ** -digits
+  const tiny = value > 0 && value < smallest
+  const number = new Intl.NumberFormat(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(tiny ? smallest : value)
+  return `${tiny ? `<${NBSP}` : ''}${symbol ?? `${code} `}${number}`
 }

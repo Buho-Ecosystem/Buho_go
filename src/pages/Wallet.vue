@@ -743,7 +743,7 @@ import {Invoice} from '@getalby/lightning-tools';
 import {parseLightningInvoice} from '../utils/lightningInvoice.js';
 import {fiatRatesService} from '../utils/fiatRates.js';
 import {fiatSymbol} from '../utils/fiatCurrencies.js';
-import {formatMainBalance as formatMainBalanceUtil, formatAmount} from '../utils/amountFormatting.js';
+import {approximately, formatMainBalance as formatMainBalanceUtil, formatAmount} from '../utils/amountFormatting.js';
 import {haptics} from '../utils/haptics.js';
 import { PAYMENT_FAILED, PAYMENT_LOOKUP_WAIT_MS, PAYMENT_OUTCOME, beforePaymentLeaves, outcomeOfError, outcomeOfResult } from '../utils/paymentOutcome.js';
 import {isNfcAvailable} from '../utils/nfc.js';
@@ -1235,7 +1235,7 @@ export default {
       if (!Number.isSafeInteger(sats) || sats <= 0) return '';
       const currency = this.walletStore.preferredFiatCurrency || 'USD';
       const fiat = fiatRatesService.convertSatsToFiatSync(sats, currency);
-      return fiat == null ? '' : `${this.$t('about')} ${fiatRatesService.formatFiatAmount(fiat, currency)}`;
+      return fiat == null ? '' : approximately(fiatRatesService.formatFiatAmount(fiat, currency), this.$t('about'));
     },
 
     /** Direction vocabulary is shared with the transaction list. */
@@ -1482,7 +1482,7 @@ export default {
       if (fiat === null || fiat === undefined) return '';
       // "about $0.02" matches the reference mock's softer tone vs an
       // exact value, which is appropriate for a preview.
-      const fiatPart = `${this.$t('about')} ${fiatRatesService.formatFiatAmount(fiat, currency)}`;
+      const fiatPart = approximately(fiatRatesService.formatFiatAmount(fiat, currency), this.$t('about'));
       // Append a compact fee note when there's a fee to surface, so
       // the home widget visibly reconciles "I sent X, the network
       // took Y" without needing a new row. Parens (not a "+"
@@ -4714,7 +4714,7 @@ export default {
         const currency = this.walletStore.preferredFiatCurrency || 'USD';
         const fiatAmount = await fiatRatesService.convertSatsToFiat(amount, currency);
         if (fiatAmount !== null) {
-          this.withdrawConfirmedFiat = '≈ ' + fiatRatesService.formatFiatAmount(fiatAmount, currency);
+          this.withdrawConfirmedFiat = approximately(fiatRatesService.formatFiatAmount(fiatAmount, currency));
         }
       } catch (e) {
         // Fiat conversion optional
@@ -6595,7 +6595,7 @@ export default {
             currency,
           );
           if (fiat !== null) {
-            this.sendSuccessFiat = '≈ ' + fiatRatesService.formatFiatAmount(fiat, currency);
+            this.sendSuccessFiat = approximately(fiatRatesService.formatFiatAmount(fiat, currency));
           }
         } catch (err) {
           // Fiat is decorative here; never let it block the modal.

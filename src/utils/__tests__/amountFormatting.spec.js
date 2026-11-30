@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { paymentAmountParts, formatPaymentAmount, formatFiatAmount, fiatDecimals } from '../amountFormatting.js'
+import { approximately, paymentAmountParts, formatPaymentAmount, formatFiatAmount, fiatDecimals } from '../amountFormatting.js'
 
 const NBSP = ' '
 
@@ -27,7 +27,7 @@ test('converted amounts are marked approximate and never round a real fee to zer
   const usd = { kind: 'fiat', code: 'USD', rate: 85000, decimals: 2 }
   assert.equal(formatPaymentAmount(2400, usd, { locale: 'en-US' }), `≈${NBSP}2.04${NBSP}USD`)
   assert.equal(formatPaymentAmount(2400, usd, { locale: 'de' }), `≈${NBSP}2,04${NBSP}USD`)
-  assert.equal(formatPaymentAmount(1, usd, { locale: 'en-US' }), `≈${NBSP}<${NBSP}0.01${NBSP}USD`)
+  assert.equal(formatPaymentAmount(1, usd, { locale: 'en-US' }), `<${NBSP}0.01${NBSP}USD`)
   const kes = { kind: 'local', code: 'KES', multiplier: 1000, decimals: 2 }
   assert.equal(formatPaymentAmount(10, kes, { locale: 'en-US' }), `≈${NBSP}10.00${NBSP}KES`)
   // A rate that is not there falls back to Bitcoin, never to a made-up figure.
@@ -42,4 +42,20 @@ test('the fiat line uses the same separators as the amounts beside it', () => {
   assert.equal(formatFiatAmount(5, 'KES', { locale: 'en-US' }), 'KES 5.00')
   assert.equal(fiatDecimals('JPY'), 0)
   assert.equal(fiatDecimals('EUR'), 2)
+})
+
+test('a tiny fiat value says "less than the smallest unit", never zero', () => {
+  // ₿3 at a rate of 80,000 is a quarter of a cent.
+  assert.equal(formatFiatAmount(3 * 80000 / 100000000, 'EUR', { symbol: '€', locale: 'en-US' }), `<${NBSP}€0.01`)
+  assert.equal(formatFiatAmount(0.004, 'EUR', { symbol: '€', locale: 'de' }), `<${NBSP}€0,01`)
+  // A currency without decimals: below one whole unit.
+  assert.equal(formatFiatAmount(0.4, 'JPY', { symbol: '¥', locale: 'en-US' }), `<${NBSP}¥1`)
+  // A known zero stays zero, and the smallest unit itself is written as it is.
+  assert.equal(formatFiatAmount(0, 'EUR', { symbol: '€', locale: 'en-US' }), '€0.00')
+  assert.equal(formatFiatAmount(0.01, 'EUR', { symbol: '€', locale: 'en-US' }), '€0.01')
+  // On a conversion line "<" stands in for "≈": the two never stack.
+  assert.equal(approximately('€1.87'), `≈${NBSP}€1.87`)
+  assert.equal(approximately(`<${NBSP}€0.01`), `<${NBSP}€0.01`)
+  assert.equal(approximately(`<${NBSP}€0.01`, 'about'), `<${NBSP}€0.01`)
+  assert.equal(approximately(''), '', 'no rate, no line')
 })

@@ -479,7 +479,7 @@ import { capabilitiesOf } from '../utils/nwcWallet.js';
 import { lookupNwcInvoice, notifiesPayments } from '../services/nwcReceive.js';
 import { onAppVisibility } from '../utils/appVisibility.js';
 import { Invoice } from "@getalby/lightning-tools";
-import { formatAmount } from '../utils/amountFormatting.js';
+import { approximately, formatAmount } from '../utils/amountFormatting.js';
 import { fiatRatesService } from '../utils/fiatRates.js';
 import { keypadSats, satsToFiat } from '../utils/amountKeypad.js';
 import AmountKeypad from './AmountKeypad.vue';
@@ -1867,7 +1867,7 @@ export default {
       const btcAmount = sats / 100000000;
       const fiatAmount = btcAmount * rate;
 
-      return `≈ $${fiatAmount.toFixed(2)} ${fiatCurrency}`;
+      return approximately(fiatRatesService.formatFiatAmount(fiatAmount, fiatCurrency));
     },
 
     async shareInvoice() {

@@ -9,6 +9,7 @@ import { useProfileInvoice } from '../../composables/useProfileInvoice.js';
 import { invoiceAppIntent, invoiceIsUsable, profileAmountSats } from '../../utils/publicProfilePayment.js';
 import { isAndroidBrowser } from '../../utils/publicCard.js';
 import { fiatRatesService } from '../../utils/fiatRates.js';
+import { approximately } from '../../utils/amountFormatting.js';
 import { FIAT_SYMBOLS } from '../../utils/fiatCurrencies.js';
 import { getQrOptionsWithSize } from '../../utils/qrConfig.js';
 
@@ -52,7 +53,7 @@ const conversion = computed(() => {
   if (!amountSats.value || !rate.value) return '';
   return fiat.value
     ? `≈ ${amountSats.value.toLocaleString()} ${t('sats')}`
-    : `≈ ${symbol}${(amountSats.value / 100000000 * rate.value).toFixed(2)}`;
+    : approximately(fiatRatesService.formatFiatAmount(amountSats.value / 100000000 * rate.value, fiatCode));
 });
 const usable = computed(() => invoiceIsUsable(invoice.value, now.value));
 const paymentUri = computed(() => usable.value ? `lightning:${invoice.value.invoice}` : '');

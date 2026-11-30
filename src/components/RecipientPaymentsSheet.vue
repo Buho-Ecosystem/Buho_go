@@ -25,7 +25,7 @@
         <div class="payments-stats">
           <div class="payments-stat">
             <strong><HiddenAmount>{{ formatAmount(summary.totalSats, walletStore.useBip177Format) }}</HiddenAmount></strong>
-            <span class="payments-stat__label">{{ $t(complete ? 'Sent in total' : 'Sent recently') }}<template v-if="totalFiat"> · ≈ <HiddenAmount>{{ totalFiat }}</HiddenAmount></template></span>
+            <span class="payments-stat__label">{{ $t(complete ? 'Sent in total' : 'Sent recently') }}<template v-if="totalFiat"> · <HiddenAmount>{{ totalFiat }}</HiddenAmount></template></span>
           </div>
           <div class="payments-stat">
             <strong>{{ summary.count.toLocaleString() }}</strong>
@@ -77,7 +77,7 @@ import { useTransactionMetadataStore } from '../stores/transactionMetadata.js'
 import { usePayContact } from '../composables/usePayContact.js'
 import { loadRecipientPayments, paymentTimeMs, summarizePayments } from '../services/recipientPayments.js'
 import { fiatRatesService } from '../utils/fiatRates.js'
-import { formatAmount } from '../utils/amountFormatting.js'
+import { approximately, formatAmount } from '../utils/amountFormatting.js'
 import { getTxMessage } from '../utils/txMessage.js'
 
 const props = defineProps({
@@ -133,7 +133,7 @@ const countLabel = computed(() => {
 const totalFiat = computed(() => {
   const currency = walletStore.preferredFiatCurrency || 'USD'
   const value = fiatRatesService.convertSatsToFiatSync(summary.value.totalSats, currency)
-  return value === null ? '' : fiatRatesService.formatFiatAmount(value, currency)
+  return value === null ? '' : approximately(fiatRatesService.formatFiatAmount(value, currency))
 })
 const months = computed(() => {
   const groups = []
