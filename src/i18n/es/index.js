@@ -3351,4 +3351,10 @@ export default {
   "Nothing has been recorded yet.": "Aún no se ha registrado nada.",
   "No problems in this time.": "Sin problemas en este tiempo.",
   "Log cleared": "Registro borrado",
+  "Send it to": "Envíalo a",
+  "Copy {address}": "Copiar {address}",
+  "What happened, and roughly when?": "¿Qué ocurrió y aproximadamente cuándo?",
+  "(Please write a sentence or two here.)": "(Escribe aquí una o dos frases.)",
+  "The attached log holds no recovery phrase, keys, addresses or names.": "El registro adjunto no contiene frase de recuperación, claves, direcciones ni nombres.",
+  "BuhoGO support never asks for your recovery phrase.": "El soporte de BuhoGO nunca pide tu frase de recuperación.",
 }

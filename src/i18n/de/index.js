@@ -3353,4 +3353,10 @@ export default {
   "Nothing has been recorded yet.": "Bisher wurde nichts aufgezeichnet.",
   "No problems in this time.": "Keine Probleme in dieser Zeit.",
   "Log cleared": "Protokoll geleert",
+  "Send it to": "Sende es an",
+  "Copy {address}": "{address} kopieren",
+  "What happened, and roughly when?": "Was ist passiert, und ungefähr wann?",
+  "(Please write a sentence or two here.)": "(Bitte schreibe hier ein oder zwei Sätze.)",
+  "The attached log holds no recovery phrase, keys, addresses or names.": "Das angehängte Protokoll enthält keine Wiederherstellungsphrase, Schlüssel, Adressen oder Namen.",
+  "BuhoGO support never asks for your recovery phrase.": "Der BuhoGO-Support fragt nie nach deiner Wiederherstellungsphrase.",
 }

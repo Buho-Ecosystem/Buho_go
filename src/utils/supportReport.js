@@ -11,6 +11,46 @@
  * Pure: the clock, the locale and the words are passed in.
  */
 
+/** Where a shared log is meant to go. A share sheet cannot fill in a recipient, so the address is named wherever the person looks. */
+export const SUPPORT_ADDRESS = 'contact@mybuho.de';
+
+/** Letters and digits that cannot be mistaken for one another when read out or typed. */
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+/**
+ * A code for one shared file, "K7F3-92QD": support and the person can name
+ * the same file by it. Made anew for every share and kept nowhere, so it
+ * says nothing about the phone or the person.
+ * @param {(bytes: Uint8Array) => Uint8Array} [fill] the source of randomness
+ */
+export function newReportCode(fill = (bytes) => globalThis.crypto.getRandomValues(bytes)) {
+  const bytes = fill(new Uint8Array(8));
+  const letters = Array.from(bytes, (byte) => CODE_ALPHABET[byte % CODE_ALPHABET.length]).join('');
+  return `${letters.slice(0, 4)}-${letters.slice(4)}`;
+}
+
+const PLATFORM_NAMES = { android: 'Android', ios: 'iPhone', web: 'Web' };
+/** The platform as a person would name it. */
+export const platformName = (platform) => PLATFORM_NAMES[platform] || 'Unknown';
+
+/**
+ * The subject and the text a mail app is handed with the file.
+ * @param {{ code: string, version?: string, platform?: string, t: (key: string) => string }} mail `t` gives the words in the app's language
+ */
+export function supportMail({ code, version = '', platform = '', t }) {
+  return {
+    subject: ['BuhoGO log for support', version, platformName(platform), code].filter(Boolean).join(' · '),
+    text: [
+      `${t('To')}: ${SUPPORT_ADDRESS}`,
+      '',
+      t('What happened, and roughly when?'),
+      t('(Please write a sentence or two here.)'),
+      '',
+      t('The attached log holds no recovery phrase, keys, addresses or names.'),
+      t('BuhoGO support never asks for your recovery phrase.'),
+    ].join('\n'),
+  };
+}
+
 const HOUR = 60 * 60 * 1000;
 /** How far back each choice reaches; 0 is everything the log holds. */
 export const LOG_PERIODS = Object.freeze({ day: 24 * HOUR, week: 7 * 24 * HOUR, all: 0 });
@@ -55,14 +95,17 @@ const PERIOD_NAMES = { day: 'the last 24 hours', week: 'the last 7 days', all: '
  * @param {number} report.now
  * @param {{ version?: string, platform?: string, system?: string }} [report.app]
  * @param {Record<string, { kind: string, connected: boolean }>} [report.wallets] utils/supportLogEvents `connectionSnapshot`
+ * @param {string} [report.code] this file's code (`newReportCode`)
  */
-export function buildSupportReport({ entries, period, now, app = {}, wallets = {} }) {
+export function buildSupportReport({ entries, period, now, app = {}, wallets = {}, code = '' }) {
   const walletLines = Object.entries(wallets).map(([id, wallet]) => `${wallet.kind} ${String(id).replace(/[^A-Za-z0-9]/g, '').slice(-6)} ${wallet.connected ? 'connected' : 'not connected'}`);
   const header = [
     'BuhoGO log for support',
+    `Send to: ${SUPPORT_ADDRESS}`,
+    ...(code ? [`Log code: ${code}`] : []),
     `Created: ${universal(now)} (phone time is ${utcOffset(now)})`,
     `Covers: ${PERIOD_NAMES[period] || PERIOD_NAMES[DEFAULT_LOG_PERIOD]}, ${entries.length} ${entries.length === 1 ? 'line' : 'lines'}`,
-    `App: ${app.version || 'unknown version'} on ${app.platform || 'unknown'}`,
+    `App: ${app.version || 'unknown version'} on ${platformName(app.platform)}`,
     `System: ${String(app.system || 'unknown').replace(/[\r\n]+/g, ' ').slice(0, 200)}`,
     `Wallets: ${walletLines.length ? walletLines.join('; ') : 'none'}`,
     'Times below are universal time (UTC).',
@@ -72,10 +115,10 @@ export function buildSupportReport({ entries, period, now, app = {}, wallets = {
   return [...header, ...lines, ''].join('\n');
 }
 
-/** The file's name: sorts by day, and says what it is in a crowded folder. */
-export function supportReportName(now) {
+/** The file's name: sorts by day, says what it is in a crowded folder, and carries its code. */
+export function supportReportName(now, code = '') {
   const date = new Date(now);
-  return `buhogo-log-${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}-${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}.txt`;
+  return `buhogo-log-${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}-${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${code ? `-${code}` : ''}.txt`;
 }
 
 /** A day on the phone's own calendar, as a number that sorts. */

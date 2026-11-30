@@ -3354,4 +3354,10 @@ export default {
   "Nothing has been recorded yet.": "Nothing has been recorded yet.",
   "No problems in this time.": "No problems in this time.",
   "Log cleared": "Log cleared",
+  "Send it to": "Send it to",
+  "Copy {address}": "Copy {address}",
+  "What happened, and roughly when?": "What happened, and roughly when?",
+  "(Please write a sentence or two here.)": "(Please write a sentence or two here.)",
+  "The attached log holds no recovery phrase, keys, addresses or names.": "The attached log holds no recovery phrase, keys, addresses or names.",
+  "BuhoGO support never asks for your recovery phrase.": "BuhoGO support never asks for your recovery phrase.",
 }

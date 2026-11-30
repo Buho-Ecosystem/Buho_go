@@ -74,6 +74,12 @@
           <q-spinner v-if="sharing" size="20px" />
           <template v-else><Icon icon="tabler:share-2" width="20" height="20" />{{ $t('Share log') }}</template>
         </button>
+        <!-- A share sheet cannot fill in who the mail goes to: the address is here to read and to copy. -->
+        <button type="button" class="log-address" :aria-label="$t('Copy {address}', { address: SUPPORT_ADDRESS })" @click="copyAddress">
+          <span>{{ $t('Send it to') }}</span>
+          <b>{{ SUPPORT_ADDRESS }}</b>
+          <Icon icon="tabler:copy" width="18" height="18" />
+        </button>
         <p class="log-guard">
           <Icon icon="tabler:shield-check" width="18" height="18" />
           <span>{{ $t('Support never asks for your recovery phrase. Anyone who does is not us.') }}</span>
@@ -112,13 +118,13 @@
 
 <script setup>
 import { computed, getCurrentInstance, ref } from 'vue';
-import { useQuasar } from 'quasar';
+import { copyToClipboard, useQuasar } from 'quasar';
 import { Capacitor } from '@capacitor/core';
 import { useWalletStore } from '../../stores/wallet';
 import { supportLog } from '../../services/supportLog.js';
 import { MIME, canShareFile, saveFile, shareFile } from '../../services/fileExport.js';
 import { connectionSnapshot } from '../../utils/supportLogEvents.js';
-import { DEFAULT_LOG_PERIOD, buildSupportReport, entriesIn, logByDay, periodCounts, supportReportName } from '../../utils/supportReport.js';
+import { DEFAULT_LOG_PERIOD, SUPPORT_ADDRESS, buildSupportReport, entriesIn, logByDay, newReportCode, periodCounts, supportMail, supportReportName } from '../../utils/supportReport.js';
 
 const PERIODS = [
   { id: 'day', label: 'Last 24 hours' },
@@ -176,25 +182,37 @@ async function share() {
   try {
     let version = '';
     try { version = process.env.APP_VERSION || ''; } catch { /* not defined outside the bundler */ }
+    const platform = Capacitor.getPlatform();
+    // One code for this file: in its name, its header and the mail's subject.
+    const code = newReportCode();
     const file = {
-      filename: supportReportName(now.value),
+      filename: supportReportName(now.value, code),
       mimeType: MIME.txt,
       data: buildSupportReport({
         entries: chosen.value,
         period: period.value,
         now: now.value,
-        app: { version, platform: Capacitor.getPlatform(), system: typeof navigator === 'undefined' ? '' : navigator.userAgent },
+        app: { version, platform, system: typeof navigator === 'undefined' ? '' : navigator.userAgent },
         wallets: connectionSnapshot(useWalletStore()),
+        code,
       }),
     };
+    const mail = supportMail({ code, version, platform, t });
     // Where files cannot be shared (some browsers), the file is saved instead.
-    if (canShareFile(file)) await shareFile({ ...file, title: t('Log for support') });
+    if (canShareFile(file)) await shareFile({ ...file, title: mail.subject, text: mail.text });
     else await saveFile(file);
   } catch {
     problem.value = t("The file couldn't be shared. Try again.");
   } finally {
     sharing.value = false;
   }
+}
+
+async function copyAddress() {
+  try {
+    await copyToClipboard(SUPPORT_ADDRESS);
+    $q.notify({ message: t('Address copied'), timeout: 2000, position: 'top' });
+  } catch { /* nothing to say: the address is there to read */ }
 }
 
 function clear() {
@@ -245,6 +263,9 @@ function clear() {
 .log-primary:active:not(:disabled) { transform: scale(0.98); }
 .log-primary:disabled { opacity: 0.35; cursor: default; }
 .log-primary--danger { background: var(--color-negative); color: #fff; }
+.log-address { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 8px; min-height: 44px; margin: 0 4px; padding: 0; border: 0; background: transparent; color: var(--text-secondary); font: 500 13.5px/1.4 'Manrope', sans-serif; cursor: pointer; }
+.log-address b { color: var(--text-primary); font-weight: 700; }
+.log-address svg { color: var(--text-muted); }
 .log-guard { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; margin: 2px 4px 0; color: var(--text-secondary); font: 500 12.5px/1.45 'Manrope', sans-serif; }
 .log-guard svg { margin-top: 1px; color: var(--brand-accent-text); }
 .log-text-btn { align-self: center; min-height: 44px; padding: 0 16px; border: 0; background: transparent; color: var(--text-secondary); font: 600 14px 'Manrope', sans-serif; cursor: pointer; }

@@ -1,7 +1,7 @@
 /** The support log as it is shared and read: periods, the file, and days on the phone's own calendar (utils/supportReport.js). */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildSupportReport, entriesIn, logByDay, periodCounts, periodStart, supportReportName, utcOffset } from '../supportReport.js'
+import { SUPPORT_ADDRESS, buildSupportReport, entriesIn, logByDay, newReportCode, periodCounts, periodStart, platformName, supportMail, supportReportName, utcOffset } from '../supportReport.js'
 
 const HOUR = 60 * 60 * 1000, DAY = 24 * HOUR
 // A phone's own noon: days are counted on its calendar, whatever zone the test runs in.
@@ -44,20 +44,24 @@ test('the file says what it is, what it covers and when, and lists the lines in 
     now: Date.UTC(2026, 10, 30, 14, 25, 3),
     app: { version: '1.11.0', platform: 'android', system: 'Mozilla/5.0 (Linux; Android 15)\nPixel' },
     wallets: { 'spark-wallet-1-a41f9c': { kind: 'spark', connected: true }, 'lnbits-0c93d1': { kind: 'lnbits', connected: false } },
+    code: 'K7F3-92QD',
   })
   const lines = text.split('\n')
   assert.equal(lines[0], 'BuhoGO log for support')
-  assert.match(lines[1], /^Created: 2026-11-30 14:25:03Z \(phone time is UTC[+-]\d\d:\d\d\)$/)
-  assert.equal(lines[2], 'Covers: the last 24 hours, 2 lines')
-  assert.equal(lines[3], 'App: 1.11.0 on android')
-  assert.equal(lines[4], 'System: Mozilla/5.0 (Linux; Android 15) Pixel')
-  assert.equal(lines[5], 'Wallets: spark a41f9c connected; lnbits 0c93d1 not connected')
-  assert.equal(lines[8], '2026-11-30 13:02:11Z  info   spark     wallet a41f9c connected')
-  assert.equal(lines[9], '2026-11-30 13:02:12Z  error  send      lnbits 0c93d1: not paid (INSUFFICIENT_BALANCE): no funds')
+  assert.equal(lines[1], 'Send to: contact@mybuho.de')
+  assert.equal(lines[2], 'Log code: K7F3-92QD')
+  assert.match(lines[3], /^Created: 2026-11-30 14:25:03Z \(phone time is UTC[+-]\d\d:\d\d\)$/)
+  assert.equal(lines[4], 'Covers: the last 24 hours, 2 lines')
+  assert.equal(lines[5], 'App: 1.11.0 on Android')
+  assert.equal(lines[6], 'System: Mozilla/5.0 (Linux; Android 15) Pixel')
+  assert.equal(lines[7], 'Wallets: spark a41f9c connected; lnbits 0c93d1 not connected')
+  assert.equal(lines[10], '2026-11-30 13:02:11Z  info   spark     wallet a41f9c connected')
+  assert.equal(lines[11], '2026-11-30 13:02:12Z  error  send      lnbits 0c93d1: not paid (INSUFFICIENT_BALANCE): no funds')
   assert.equal(text.includes('spark-wallet-1'), false, 'a wallet is named by the end of its id only')
   assert.match(buildSupportReport({ entries: [entry(at, 'x')], period: 'week', now: at }), /Covers: the last 7 days, 1 line\n/)
   assert.match(buildSupportReport({ entries: [], period: 'all', now: at }), /Covers: everything kept, 0 lines\n.*\n.*\nWallets: none/)
   assert.equal(supportReportName(Date.UTC(2026, 10, 30, 14, 5)), 'buhogo-log-2026-11-30-1405.txt')
+  assert.equal(supportReportName(Date.UTC(2026, 10, 30, 14, 5), 'K7F3-92QD'), 'buhogo-log-2026-11-30-1405-K7F3-92QD.txt')
   assert.match(utcOffset(NOW), /^UTC[+-]\d\d:\d\d$/)
 })
 
@@ -81,4 +85,33 @@ test('on screen the log goes by the phone\'s own days, newest first', () => {
   const first = new Date(2026, 11, 1, 8, 0, 0).getTime()
   assert.deepEqual(logByDay([entry(new Date(2026, 10, 30, 22, 0, 0).getTime(), 'x')], { now: first, locale: 'en-GB', today: 'Today', yesterday: 'Yesterday' }).map(day => day.label), ['Yesterday'])
   assert.deepEqual(logByDay([], { now: NOW, locale: 'en-GB', today: 'Today', yesterday: 'Yesterday' }), [])
+})
+
+test('each shared file gets a code of its own, and the mail names it', () => {
+  // Easy to read out and type: no 0 and O, no 1, I and L.
+  const codes = new Set()
+  for (let count = 0; count < 500; count += 1) {
+    const code = newReportCode()
+    assert.match(code, /^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/)
+    codes.add(code)
+  }
+  assert.equal(codes.size, 500, 'made anew every time')
+  assert.equal(newReportCode(bytes => bytes.fill(0)), 'AAAA-AAAA')
+
+  const words = { To: 'An', 'What happened, and roughly when?': 'Was ist passiert, und ungefähr wann?' }
+  const mail = supportMail({ code: 'K7F3-92QD', version: '1.11.0', platform: 'android', t: key => words[key] || key })
+  assert.equal(mail.subject, 'BuhoGO log for support · 1.11.0 · Android · K7F3-92QD')
+  assert.deepEqual(mail.text.split('\n'), [
+    `An: ${SUPPORT_ADDRESS}`,
+    '',
+    'Was ist passiert, und ungefähr wann?',
+    '(Please write a sentence or two here.)',
+    '',
+    'The attached log holds no recovery phrase, keys, addresses or names.',
+    'BuhoGO support never asks for your recovery phrase.',
+  ])
+  assert.equal(supportMail({ code: 'K7F3-92QD', platform: 'ios', t: key => key }).subject, 'BuhoGO log for support · iPhone · K7F3-92QD')
+  assert.equal(platformName('web'), 'Web')
+  assert.equal(platformName('toaster'), 'Unknown')
+  assert.equal(SUPPORT_ADDRESS, 'contact@mybuho.de')
 })
