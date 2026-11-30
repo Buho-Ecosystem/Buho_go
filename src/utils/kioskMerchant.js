@@ -43,6 +43,22 @@ const safeSum = (a, b) => kioskCount(a + b);
 const decimalMinor = minor => `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, '0')}`;
 const minorForSats = (sats, rate) => rate > 0 ? Math.round(satsToFiat(sats, rate) * 100) : null;
 
+/**
+ * The sats a fiat extra (a tip, a round-up) is charged as, chosen so that the
+ * receipt shows the extra to the cent it was offered at: the fewest sats whose
+ * value rounds to exactly `minor`. Where one sat is worth more than a cent no
+ * such figure may exist; then the nearest is taken.
+ */
+export function kioskSatsForExtra(minor, rate) {
+  minor = kioskCount(minor);
+  if (!(rate > 0) || !minor) return 0;
+  const start = Math.max(1, Math.ceil(((minor - 0.5) / 100 / rate) * 100_000_000));
+  for (const sats of [start, start + 1, start - 1]) {
+    if (sats > 0 && minorForSats(sats, rate) === minor) return sats;
+  }
+  return Math.max(1, Math.round((minor / 100 / rate) * 100_000_000));
+}
+
 export function normalizeKioskProduct(value, currency) {
   if (!value || typeof value !== 'object') fail('Choose a valid product.');
   const name = kioskText(value.name);
