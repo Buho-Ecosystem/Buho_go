@@ -110,8 +110,34 @@ test('a discount comes off the bill first, is kept apart in the sale, and a tip 
   assert.deepEqual([figures.subtotal, figures.discount, figures.discountPercent, figures.tip, figures.total], ['€20.00', '€1.00', 5, '€1.90', '€20.90']);
   const text = kioskReceiptText(read, { t: (key) => key, money: (minor) => `€${(minor / 100).toFixed(2)}`, bitcoin: (value) => `₿${value}` });
   assert.match(text, /Items {2}€20\.00\nDiscount {2}-€1\.00\nTip {2}€1\.90/);
-  assert.match(kioskSalesCsv([read]).split('\r\n')[1], /"100","1000"$/);
-  assert.match(kioskSalesCsv([normalizeKioskOrder(before)]).split('\r\n')[1], /"",""$/);
+  assert.match(kioskSalesCsv([read]).split('\r\n')[1], /"100","1000",""$/);
+  assert.match(kioskSalesCsv([normalizeKioskOrder(before)]).split('\r\n')[1], /"","",""$/);
+});
+
+test('a product\'s own discount lowers its line, and the shop\'s discount leaves that line alone', () => {
+  const shop = { kind: 'percent', percent: 10 };
+  const croissant = { ...fiat('croissant', 300), qty: 2, discount: { kind: 'percent', percent: 20 } };
+  const coffee = fiat('coffee', 1000);
+  const sale = buildSaleSnapshot({ items: [croissant, coffee], currency: 'USD', rate: 100_000, walletId: 'wallet', discount: shop });
+  // Croissants: 2 × (3.00 less 20 %) = 4.80. Coffee: 10.00, and only it takes the shop's 10 %.
+  assert.deepEqual(sale.items.map((item) => item.lineMinor), [480, 1000]);
+  assert.deepEqual([sale.subtotalMinor, sale.discountMinor, sale.totalMinor], [1480, 100, 1380]);
+  assert.deepEqual([sale.baseSats, sale.discountSats, sale.totalSats], [14_800, 1000, 13_800]);
+  assert.equal(sale.items[0].priceMinor, 300, 'the line keeps the full price beside its discount');
+  // Every line with its own discount: the shop's has nothing to take from, and names none.
+  const marked = buildSaleSnapshot({ items: [croissant], currency: 'USD', rate: 100_000, walletId: 'wallet', discount: shop });
+  assert.deepEqual([marked.discountSats, marked.discount, marked.totalMinor], [0, null, 480]);
+  // A fixed shop discount is capped by the lines it may touch, not by the whole bill.
+  const capped = buildSaleSnapshot({ items: [croissant, fiat('gum', 50)], currency: 'USD', rate: 100_000, walletId: 'wallet', discount: { kind: 'fixed', minor: 500 } });
+  assert.deepEqual([capped.discountSats, capped.totalSats], [499, 4800 + 1]);
+  // Stored and read back unchanged; the receipt and the export name the full price and what came off.
+  const read = normalizeKioskOrder({ ...sale, id: 'sale', createdAt: 1, status: 'preparing', attempts: [] });
+  assert.deepEqual(read.items[0].discount, { kind: 'percent', percent: 20 });
+  const figures = kioskReceiptFigures(read, { money: (minor) => `€${(minor / 100).toFixed(2)}`, bitcoin: (value) => `₿${value}` });
+  assert.deepEqual(figures.items, [{ unit: '€2.40', full: '€3.00', line: '€4.80' }, { unit: '€10.00', full: null, line: '€10.00' }]);
+  const rows = kioskSalesCsv([read]).split('\r\n');
+  assert.match(rows[1], /"60"$/);
+  assert.match(rows[2], /""$/);
 });
 
 test('what counts as a discount, and how much it takes', () => {

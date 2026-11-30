@@ -24,7 +24,7 @@ import * as payingWallets from '../../utils/payingWallets.js';
 import * as connectionEnded from '../../utils/connectionEnded.js';
 import * as walletCapabilities from '../../utils/walletCapabilities.js';
 import * as kioskPin from '../../utils/kioskPin.js';
-import * as kioskMerchant from '../../utils/kioskMerchant.js';
+import * as kioskDiscount from '../../utils/kioskDiscount.js';
 import * as nwcReceive from '../../services/nwcReceive.js';
 import * as nwcAtRest from '../../utils/nwcAtRest.js';
 import * as trackedSendService from '../../services/trackedSend.js';
@@ -166,7 +166,7 @@ export function createHarness({ evidence = {}, connect = null, storage = {}, exi
     '../utils/nwcAtRest.js': nwcAtRest,
     '../utils/walletCapabilities.js': walletCapabilities,
     '../utils/kioskPin.js': kioskPin,
-    '../utils/kioskMerchant.js': kioskMerchant,
+    '../utils/kioskDiscount.js': kioskDiscount,
     '../services/nwcReceive.js': nwcReceive,
     '../utils/lightningAddressNames.js': lightningAddressNames,
     '../utils/walletLightningAddress.js': walletLightningAddress,

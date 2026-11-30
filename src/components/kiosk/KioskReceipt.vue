@@ -9,7 +9,7 @@
     </div>
     <div class="kiosk-receipt__items" tabindex="0" role="region" :aria-label="$t('Receipt items')">
       <div v-for="(item, index) in sale.items" :key="item.id || index" class="kiosk-receipt__item">
-        <span class="kiosk-receipt__item-name">{{ item.qty }} × {{ item.name }}<small>{{ $t('{price} each', { price: figures.items[index].unit }) }}</small></span>
+        <span class="kiosk-receipt__item-name">{{ item.qty }} × {{ item.name }}<small><s v-if="figures.items[index].full">{{ figures.items[index].full }}</s> {{ $t('{price} each', { price: figures.items[index].unit }) }}</small></span>
         <strong>{{ lineLabel(item, index) }}</strong>
       </div>
       <p v-if="!sale.items?.length" class="kiosk-receipt__empty">{{ $t('No item details were recorded for this payment.') }}</p>
