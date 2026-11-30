@@ -223,6 +223,8 @@ body.platform-android {
        text needs 4.5:1 against the page. On the dark paper the bright brand
        green already clears it, so the two coincide here. */
     --brand-accent-text:  #15DE72;
+    /* What is written ON a fill of the accent: the bright green needs ink. */
+    --brand-accent-fg:    #04140B;
     /* ─── Arkade brand (core rule) ─────────────────────────
        Red/orange in dark mode, purple in light mode, always on a
        background that fits. Every Arkade mark, tint, tile, badge and
@@ -241,6 +243,8 @@ body.platform-android {
     --btn-primary-fg:     #04140B;
     /* Error text and destructive consequences, readable on the dark card. */
     --color-negative:     #FF939B;
+    /* What is written ON a fill of it: the light red needs ink. */
+    --color-negative-fg:  #2A0508;
 
     /* ─── Bitcoin Map accents ──────────────────────────────────
        Map UI leans on green in dark mode (it pops on the dark
@@ -311,6 +315,8 @@ body.body--light {
     --brand-accent-soft:  rgba(5, 149, 115, 0.08);
     /* 6.07:1 on cream, where the decorative #059573 manages only 3.53:1. */
     --brand-accent-text:  #046B53;
+    /* What is written ON a fill of the accent: the deep green carries white. */
+    --brand-accent-fg:    #FFFFFF;
     /* Arkade on cream: the purple mark, a soft lavender tile and tint. */
     --arkade-ink:         #351791;
     --arkade-ink-text:    #351791;
@@ -328,6 +334,7 @@ body.body--light {
     --btn-primary-bg:     #1A1A1C;
     --btn-primary-fg:     #FAF7EF;
     --color-negative:     #B42332;
+    --color-negative-fg:  #FFFFFF;
 
     /* Legacy token alignment — anything still reading
        var(--color-green) will now get the muted accent instead of

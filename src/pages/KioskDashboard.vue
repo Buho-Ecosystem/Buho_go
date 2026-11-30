@@ -1869,8 +1869,9 @@ input:focus-visible {
   font-family: 'Manrope', sans-serif;
   font-size: 0.9375rem;
   font-weight: 700;
-  background: #1a1a1a;
-  color: #fff;
+  /* The app's own primary action: ink on the light theme, the accent on the dark one. */
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
   box-shadow: 0 6px 20px -4px rgba(0, 0, 0, 0.25);
   transition:
     transform 0.08s ease,
@@ -1880,9 +1881,6 @@ input:focus-visible {
 .pos-primary-btn:active {
   transform: scale(0.97);
   box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.2);
-}
-.kiosk-light .pos-primary-btn {
-  background: #1a1a1a;
 }
 .pos-btn-disabled {
   background: #2a2a2a !important;
@@ -2392,7 +2390,7 @@ input:focus-visible {
 .pos-dock { display: flex; gap: 10px; }
 .pos-dock .pos-primary-btn { flex: 1; min-width: 0; }
 .pos-dock-basket { position: relative; flex: none; display: grid; place-items: center; width: 56px; height: 56px; border: 1.5px solid var(--border-card); border-radius: 14px; background: var(--bg-card); color: var(--text-primary); cursor: pointer; }
-.pos-dock-count { position: absolute; top: -7px; right: -7px; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--brand-accent); color: #fff; font: 750 12px 'Manrope', sans-serif; }
+.pos-dock-count { position: absolute; top: -7px; right: -7px; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--brand-accent); color: var(--brand-accent-fg); font: 750 12px 'Manrope', sans-serif; }
 .pos-ticket-strip { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; margin-bottom: 10px; padding: 6px 12px 6px 6px; border: 1.5px solid var(--border-card); border-radius: 14px; background: var(--bg-card); color: var(--text-primary); cursor: pointer; }
 .pos-ticket-strip__items { flex: 1; min-width: 0; display: flex; gap: 6px; overflow: hidden; }
 /* A coloured chip carries ink in both themes: the colours are light. */

@@ -162,6 +162,8 @@ export default {
 .kiosk-products__tile-price s { display: inline; opacity: .6; font-weight: 600; font-size: 11px; color: inherit; }
 .kiosk-products__tile.is-in-basket { outline: 2.5px solid currentColor; outline-offset: -2.5px; }
 .kiosk-products__tile-count { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: #1a1a1c; color: #fff; font: 750 12px 'Manrope', sans-serif; }
+/* A tile without a colour follows the theme, and so does its count. */
+.kiosk-products__tile:not([style]) .kiosk-products__tile-count { background: var(--text-primary); color: var(--bg-card); }
 .kiosk-products__chevron { color: var(--text-secondary); }
 .kiosk-products__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 32px 14px 20px; color: var(--text-secondary); text-align: center; }
 .kiosk-products__empty h2 { margin: 0; color: var(--text-primary); font: 750 17px/1.3 'Manrope', sans-serif; }

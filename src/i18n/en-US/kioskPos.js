@@ -241,4 +241,5 @@ export default {
   "Colour {n}": "Colour {n}",
   "Drinks": "Drinks",
   "Food": "Food",
+  "Until": "Until",
 };

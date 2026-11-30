@@ -3329,7 +3329,7 @@ export default {
   "When something goes wrong, send us what happened. The log stays on this phone until you share it.": "Si algo sale mal, envíanos lo que ocurrió. El registro permanece en este teléfono hasta que lo compartas.",
   "In the log": "En el registro",
   "Never in the log": "Nunca en el registro",
-  "Wallet connections": "Conexiones de wallets",
+  "Wallet connections": "Conexiones de carteras",
   "Payment results, as codes": "Resultados de pagos, como códigos",
   "Errors and warnings": "Errores y avisos",
   "App and phone version": "Versión de la app y del teléfono",
