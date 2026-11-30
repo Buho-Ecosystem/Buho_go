@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { transformSync } from 'esbuild'
+import * as bitcoinDust from '../../utils/bitcoinDust.js'
 const script = readFileSync(new URL('../OnchainFeePanel.vue', import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1]
 const { code } = transformSync(script, { format: 'cjs' })
 const module = { exports: {} }
 const dependencies = {
+  '../utils/bitcoinDust.js': bitcoinDust,
   '../utils/amountFormatting': { formatAmount: value => `${value} sats` },
   '../utils/l1WithdrawErrors': { describeL1WithdrawError: () => ({ title: 'Could not calculate fee', description: 'Try again.' }) },
 }
@@ -25,7 +27,7 @@ afterEach(() => { for (const vm of panels.splice(0)) panel.beforeUnmount.call(vm
 const tick = async () => { await Promise.resolve(); await Promise.resolve() }
 function harness({ connect } = {}) {
   const requests = [], errors = [], gates = [], pending = [], responses = []
-  const vm = { ...panel.methods, ...panel.data(), amountSats: 1000, address: 'bc1-address-A', walletId: 'wallet-A', availableBalance: 100000,
+  const vm = { ...panel.methods, ...panel.data(), amountSats: 1000, address: 'bc1-address-A', walletId: 'wallet-A', availableBalance: 100000, dustLimitSats: 0,
     $t: key => key, $emit: (event, value) => { if (event === 'update:fee') gates.push(value) },
     walletStore: { useBip177Format: false, showPaymentError: (...args) => errors.push(args),
       ensureSparkConnected: connect || (async walletId => ({ getWithdrawalFeeQuote: (amount, address) => {
@@ -187,4 +189,35 @@ test('"Use all" sets what the wallet\'s quote for the whole balance leaves, and 
   assert.deepEqual(refused.used, [])
   assert.match(refused.vm.useAllNote, /could not be confirmed/)
   assert.equal(refused.vm.useAllBusy, false)
+})
+
+test('"Use all" with a small balance: a speed that would leave the address too little is not on offer, and the fastest that works is taken', async () => {
+  const fees = { slow: 700, medium: 1200, fast: 1900 }
+  const tiers = (id) => Object.fromEntries(Object.entries(fees).map(([speed, totalFee]) => [speed, { feeQuoteId: id, serviceFee: 0, networkFee: totalFee, totalFee }]))
+  const run = async (balance, speed) => {
+    const used = []
+    const { vm } = harness({ connect: async () => ({ getWithdrawalFeeQuote: async (amount, address, { wholeBalance = false } = {}) => tiers(wholeBalance ? 'everything' : 'confirming') }) })
+    Object.assign(vm, { amountSats: 0, availableBalance: balance, dustLimitSats: 330, selectedSpeed: speed })
+    vm.$emit = (event, value) => { if (event === 'use-max') used.push(value) }
+    await vm.useAll()
+    if (used.length) vm.change('amountSats', used.at(-1)) // the sheet takes the amount
+    return { vm, used }
+  }
+  // 1,700 held, Priority costs 1,900: Standard is the fastest that leaves the address enough.
+  const small = await run(1_700, 'fast')
+  assert.equal(small.vm.selectedSpeed, 'medium')
+  assert.deepEqual(small.used, [500])
+  assert.deepEqual(small.vm.speedOptions.map((option) => [option.id, option.unavailable]), [['slow', false], ['medium', false], ['fast', true]])
+  // 1,529 held: Standard would leave 329, one below the limit. Only Economy is left.
+  const smaller = await run(1_529, 'medium')
+  assert.equal(smaller.vm.selectedSpeed, 'slow')
+  assert.deepEqual(smaller.used, [829])
+  // Nothing works: no amount, and the reason.
+  const none = await run(1_000, 'medium')
+  assert.deepEqual(none.used, [])
+  assert.equal(none.vm.useAllNote, 'Your balance does not cover the fee.')
+  // A typed amount pays its fee on top: every speed stays open to it.
+  const typed = await run(34_345, 'medium')
+  typed.vm.amountSats = 500 // typed over the amount "Use all" had set
+  assert.deepEqual(typed.vm.speedOptions.map((option) => option.unavailable), [false, false, false])
 })

@@ -492,6 +492,7 @@
           :amount-sats="sendSheetAmountSats"
           :address="l1DestinationAddress"
           :available-balance="sendingWalletBalance ?? 0"
+          :dust-limit-sats="paymentSheetProps?.amount?.minSats || 0"
           :amount-fixed="paymentSheetProps?.amount?.mode === 'fixed'"
           :wallet-id="payerWalletId"
           :disabled="isSendingPayment"
@@ -711,6 +712,7 @@ import {lnurlFetch} from '../utils/lnurlHttp.js';
 import { buildPaymentError, classifyTransportFailure, ownWordsError, unreachableReason } from '../utils/userErrors.js';
 import { capabilitiesOf, openSendFactsOf, readInvoice } from '../utils/nwcWallet.js';
 import { describeSend } from '../utils/openSends.js';
+import { bitcoinDustLimit } from '../utils/bitcoinDust.js';
 import { USE_ALL, capToRecipient, useAllByQuote, useAllKeepingAllowance, useAllPlan } from '../utils/useAll.js';
 import { diagnoseConnection } from '../utils/connectivity.js';
 import { counterpartyError, isCounterpartyError, keepOrigin } from '../utils/errorOrigin.js';
@@ -1869,7 +1871,13 @@ export default {
         // (validatePaymentAmount), and the sheet says it like a recipient's.
         // A Bitcoin address paid from a Spark wallet is not held to it
         // (executeSparkL1Withdrawal).
-        amount = { mode: 'free', ...(this.isSparkL1Payment ? {} : { maxSats: APP_MAX_PAYMENT_SATS }) };
+        amount = {
+          mode: 'free',
+          ...(this.isSparkL1Payment ? {} : { maxSats: APP_MAX_PAYMENT_SATS }),
+          // The least a Bitcoin address can be sent: named before the first
+          // digit, like a recipient's own minimum (utils/bitcoinDust).
+          ...(p.bitcoinAddress ? { minSats: bitcoinDustLimit(this.l1DestinationAddress || p.bitcoinAddress) } : {}),
+        };
         if (p.prefill?.amountSats > 0) amount.defaultAmount = p.prefill.amountSats;
       }
 
@@ -4402,10 +4410,12 @@ export default {
       }
       if (this.getSendingWalletType() === 'arkade') {
         const provider = await this.walletStore.ensureArkadeConnected(walletId);
-        return useAllByQuote(balance, async (sats) => {
+        const found = await useAllByQuote(balance, async (sats) => {
           const quote = await provider.getBitcoinSendFeeEstimate({ bitcoinAddress: payment.bitcoinAddress, amount: sats });
           return { feeSats: quote.fee };
         });
+        // Less than the address can be sent is nothing to send: the fee takes it.
+        return found && found.amountSats < bitcoinDustLimit(payment.bitcoinAddress) ? { amountSats: 0 } : found;
       }
       // A Spark wallet and an invoice that names no amount.
       const provider = await this.walletStore.ensureSparkConnected(walletId);
