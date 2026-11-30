@@ -20,6 +20,8 @@ import * as nwcErrors from '../../utils/nwcErrors.js';
 import * as paymentOutcome from '../../utils/paymentOutcome.js';
 import * as nwcAtRest from '../../utils/nwcAtRest.js';
 import * as nwcWallet from '../../utils/nwcWallet.js';
+import * as openSendRules from '../../utils/openSends.js';
+import { trackedSendsFor } from '../../stores/__tests__/openSendsHarness.js';
 import * as nwcReceive from '../../services/nwcReceive.js';
 import { profileInvoiceFixture } from '../../../scripts/fixtures/profileInvoice.mjs';
 import * as userErrors from '../../utils/userErrors.js';
@@ -63,6 +65,9 @@ const component = (dependencies = {}) => evaluate('../Wallet.vue', {
   '../utils/haptics.js': haptics,
   '../utils/nwcErrors.js': nwcErrors,
   '../utils/paymentOutcome.js': paymentOutcome,
+  // What a payment is written down as before its wallet is asked (services/trackedSend).
+  '../utils/openSends.js': openSendRules,
+  '../utils/nwcWallet.js': nwcWallet,
     '../utils/userErrors.js': userErrors,
   '../services/paymentNotifications.js': { isInternalRoute: (route) => typeof route === 'string' && route.startsWith('/') && !route.startsWith('//') },
   ...dependencies,
@@ -298,7 +303,7 @@ test('pending service sends retain payment identity without offering completed-p
     const vm = { ...methods, $t: t, canConfirmPayment: true,
       payerRule: refundAddress.payerAddressRule(null), refundAddress: null,
       pendingPayment: { type: 'lnurl_pay', lnurl: 'https://coffee.example/pay', amount: 100 },
-      walletStore: { activeWalletType: 'spark', showPaymentError: error => assert.fail(error.message) }, activeWallet: { id: 'A' },
+      walletStore: { activeWalletType: 'spark', showPaymentError: error => assert.fail(error.message), ...trackedSendsFor() }, activeWallet: { id: 'A' },
       addressBookStore: { findContactByAddress: () => null },
       transactionMetadataStore: { enqueuePendingContactLink: async value => queued.push(value) },
       sendSparkPayment: async () => ({ id: 'payment-1', status, payLink: 'https://coffee.example/pay', serviceMeta: { description: 'Coffee', identifier: 'alice@coffee.example' } }),
@@ -634,6 +639,8 @@ function payingHarness({ wallets = PAY_WALLETS, active = 'biz', funds = PAY_FUND
     switchActiveWallet: async () => assert.fail('"Pay with" must never switch the active wallet'),
     setActiveWallet: async () => assert.fail('"Pay with" must never switch the active wallet'),
     showPaymentError: error => assert.fail(`unexpected payment error: ${error.message}`),
+    // The store's tracked send over a real ledger (stores/openSends.js): `openSends` is that ledger.
+    ...trackedSendsFor(),
   };
   const options = component({
     '../utils/payingWallets.js': payingWallets,

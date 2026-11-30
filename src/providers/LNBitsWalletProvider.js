@@ -390,6 +390,25 @@ export class LNBitsWalletProvider extends WalletProvider {
     return details.pending === false ? 'completed' : 'pending';
   }
 
+  /**
+   * How the server says an outgoing payment stands, by the hash of the
+   * invoice it paid: { status: 'completed' | 'pending' | 'failed', preimage,
+   * fee }. Throws when the server has no such payment or cannot be asked:
+   * neither says the payment was not made.
+   */
+  async outgoingPayment(paymentHash) {
+    this._ensureConnected();
+    const record = await this._apiRequest(`/api/v1/payments/${encodeURIComponent(paymentHash)}`);
+    if (!record) throw new Error('No answer to the payment lookup from LNbits');
+    const details = record.details && typeof record.details === 'object' ? record.details : record;
+    return {
+      status: this._outgoingStatus(record),
+      preimage: record.preimage || details.preimage || null,
+      // A payment's fee is rounded up like its amount: never below what was charged.
+      fee: details.fee ? wholeSats(Math.abs(details.fee)) : 0,
+    };
+  }
+
   async lookupInvoice(paymentHash, { strict = false } = {}) {
     this._ensureConnected();
 

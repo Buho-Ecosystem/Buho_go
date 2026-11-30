@@ -12,7 +12,7 @@ import { defineStore } from 'pinia';
 import { toRaw } from 'vue';
 import { createNwcProvider } from '../services/nwcClient.js';
 import { parseNwcConnection } from '../utils/nwcConnection.js';
-import { capabilitiesOf, cleanWalletText, nip47Methods, spendingLimitFrom, suggestedWalletName, walletAddressOf, walletKeyOf } from '../utils/nwcWallet.js';
+import { capabilitiesOf, openSendFactsOf, cleanWalletText, nip47Methods, spendingLimitFrom, suggestedWalletName, walletAddressOf, walletKeyOf } from '../utils/nwcWallet.js';
 import { NWC_ERROR, isNotOffered, isRelayFailure, nwcError } from '../utils/nwcErrors.js';
 import { isConnectionEnded } from '../utils/connectionEnded.js';
 import { probeNwcConnection } from '../services/nwcProbe.js';
@@ -113,6 +113,8 @@ function closeNwc(nwc) {
 // Spark membership changes (create, restore, add, discover, remove) run one
 // at a time, so two of them can never claim the same account.
 let sparkMembershipChain = Promise.resolve();
+// The one tracked send of the running app (services/trackedSend), made on first use.
+let trackedSends = null;
 function serializeSparkMembership(task) {
   const run = sparkMembershipChain.catch(() => {}).then(task);
   sparkMembershipChain = run;
@@ -222,6 +224,9 @@ import { createClaimedDepositRegistry } from '../utils/claimedDeposits.js';
 import { exitKitService, clearExitData } from '../services/exitKit.js';
 import { useExitKitStore } from './exitKit';
 import { useEmergencyExitStore } from './emergencyExit';
+import { useOpenSendsStore } from './openSends';
+import { createTrackedSend } from '../services/trackedSend.js';
+import { createOpenSendLookup } from '../services/openSendLookup.js';
 import { isActive as isActiveExit } from '../utils/exitLedger.js';
 import { isWalletBackedUp } from '../utils/backupStatus.js';
 import {
@@ -3825,6 +3830,39 @@ export const useWalletStore = defineStore('wallet', {
       }
     },
 
+    /**
+     * Hand a payment to a wallet so that a retry of it never pays twice
+     * (services/trackedSend): written down before the wallet is asked, kept
+     * until the wallet has said how it ended. Every path that pays goes
+     * through here.
+     *
+     * @param {object|null} send what is paid (utils/openSends.newOpenSend);
+     *   null for something that names no recipient, which is paid untracked
+     * @param {(hand: { key: string|null, noteInvoice: Function }) => Promise<object>} pay
+     */
+    trackedSend(send, pay) {
+      if (!send?.walletId || !send.target) return pay({ key: null, noteInvoice() {} });
+      return this._trackedSends().trackedSend(send, pay);
+    },
+
+    /**
+     * Find out quietly how payments ended whose answer never came: after a
+     * launch and when the app comes back to the front. A payment found is
+     * read into its wallet's balance and history; nothing is sent.
+     */
+    async settleOpenSends() {
+      await this._trackedSends().settle((record) => {
+        Promise.resolve(this.refreshWalletData(record.walletId)).catch(() => {});
+      });
+    },
+
+    _trackedSends() {
+      if (!trackedSends) {
+        trackedSends = createTrackedSend({ ledger: useOpenSendsStore(), lookup: createOpenSendLookup(this) });
+      }
+      return trackedSends;
+    },
+
     async refreshWalletData(walletId) {
       const wallet = this.wallets.find(w => w.id === walletId);
       if (!wallet) return;
@@ -4520,12 +4558,22 @@ export const useWalletStore = defineStore('wallet', {
       // that can fail with transport errors under flaky network conditions.
       let paymentResult;
       let invoice;
+      // Written down before the paying wallet is asked: a transfer tried
+      // again never moves the money twice (services/trackedSend). The
+      // receiving wallet names it, since each try gets a new invoice.
+      const openSend = {
+        walletId: fromWalletId,
+        walletType: ['spark', 'lnbits', 'arkade'].includes(fromType) ? fromType : 'nwc',
+        target: { kind: 'wallet', value: toWalletId },
+        amountSats,
+        context: stamp.source === 'auto-transfer' ? 'auto-transfer' : 'transfer',
+      };
       // A direct Spark-to-Spark transfer exposes no receiving invoice hash,
       // so its receipt cannot be identified and is not suppressed.
       if (fromType === 'spark' && toType === 'spark') {
         try {
           const sparkAddress = await toProvider.getSparkAddress();
-          paymentResult = await fromProvider.transferToSparkAddress(sparkAddress, amountSats);
+          paymentResult = await this.trackedSend(openSend, (hand) => fromProvider.transferToSparkAddress(sparkAddress, amountSats, { idempotencyKey: hand.key }));
         } catch (sparkError) {
           console.error('Spark-native transfer error:', sparkError);
           throw this._transferError(sparkError, fromWallet, toWallet);
@@ -4550,19 +4598,23 @@ export const useWalletStore = defineStore('wallet', {
         } catch { /* unidentified: not suppressed */ }
 
         try {
-          if (fromType === 'spark' || fromType === 'lnbits' || fromType === 'arkade') {
-            // Spark, LNBits and Arkade all use payInvoice({ invoice }). For
-            // Arkade this is a Boltz submarine swap.
-            // The limit the transfer's review states goes to the wallet the
-            // app can hold to one (feeLimitHolder); no other takes a limit.
-            paymentResult = await fromProvider.payInvoice({
-              invoice,
-              ...(feeLimitHolder(fromType) === FEE_LIMIT_HOLDER.APP ? { feeLimitSats: unquotedFeeLimitSats(amountSats) } : {}),
-            });
-          } else {
+          paymentResult = await this.trackedSend(openSend, (hand) => {
+            // What the payment is looked up by later, should no answer come.
+            hand.noteInvoice(openSendFactsOf(invoice));
+            if (fromType === 'spark' || fromType === 'lnbits' || fromType === 'arkade') {
+              // Spark, LNBits and Arkade all use payInvoice({ invoice }). For
+              // Arkade this is a Boltz submarine swap.
+              // The limit the transfer's review states goes to the wallet the
+              // app can hold to one (feeLimitHolder); no other takes a limit.
+              return fromProvider.payInvoice({
+                invoice,
+                ...(feeLimitHolder(fromType) === FEE_LIMIT_HOLDER.APP ? { feeLimitSats: unquotedFeeLimitSats(amountSats) } : {}),
+                ...(hand.key ? { idempotencyKey: hand.key } : {}),
+              });
+            }
             // NWC: proof-checked, never resent on its own (services/nwcPayment).
-            paymentResult = await payWithNwc(fromProvider, invoice, this.nwcPayOptions(fromWalletId));
-          }
+            return payWithNwc(fromProvider, invoice, this.nwcPayOptions(fromWalletId));
+          });
         } catch (payError) {
           console.error('Payment error:', payError);
           throw this._transferError(payError, fromWallet, toWallet, 'pay');

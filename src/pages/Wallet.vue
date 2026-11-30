@@ -707,7 +707,8 @@ import {resolveSuccessAction} from '../utils/successAction.js';
 import {pollVerify} from '../utils/lnurlVerify.js';
 import {lnurlFetch} from '../utils/lnurlHttp.js';
 import { buildPaymentError, classifyTransportFailure, ownWordsError, unreachableReason } from '../utils/userErrors.js';
-import { capabilitiesOf } from '../utils/nwcWallet.js';
+import { capabilitiesOf, openSendFactsOf, readInvoice } from '../utils/nwcWallet.js';
+import { describeSend } from '../utils/openSends.js';
 import { diagnoseConnection } from '../utils/connectivity.js';
 import { counterpartyError, isCounterpartyError, keepOrigin } from '../utils/errorOrigin.js';
 import { PAY_REQUEST_ERROR, fetchPayRequest, lightningAddressUrl, payoutCeilingSats, readPayRequest, requestPayInvoice } from '../utils/lnurlPay.js';
@@ -827,18 +828,6 @@ import { usePayContact } from '../composables/usePayContact.js';
 
 /** How long a typed amount rests before the paying wallet is asked for its fee. */
 const TYPED_AMOUNT_QUOTE_DELAY_MS = 350;
-
-/**
- * One key per payment on the sheet, kept for as long as that payment is on
- * it. A wallet that knows such keys (Spark) recognises a second try of the
- * same payment and does not pay twice.
- */
-const sendKeys = new WeakMap();
-function sendKeyOf(payment) {
-  if (!payment || typeof crypto === 'undefined' || !crypto.randomUUID) return null;
-  if (!sendKeys.has(payment)) sendKeys.set(payment, crypto.randomUUID());
-  return sendKeys.get(payment);
-}
 
 function emptySaveContactData() {
   return {
@@ -3506,7 +3495,13 @@ export default {
         const provider = await beforePaymentLeaves(this.walletStore.ensureSparkConnected(walletId));
         if (!provider?.withdrawToL1) throw new Error('Withdrawal not supported');
 
-        const result = await provider.withdrawToL1({
+        // Written down before the wallet is asked: a retry of this payment
+        // never pays twice (services/trackedSend).
+        const openSend = describeSend({
+          payment: { bitcoinAddress: destinationAddress }, walletId: walletId || this.walletStore.activeWalletId, walletType: 'spark', amountSats,
+          context: this.paymentIntent?.context || 'send',
+        });
+        const result = await this.walletStore.trackedSend(openSend, (hand) => provider.withdrawToL1({
           amountSats,
           destinationAddress,
           speed: fee.speed,
@@ -3514,8 +3509,8 @@ export default {
           feeAmountSats: fee.totalFeeSats,
           deductFeeFromWithdrawalAmount: false,
           // This payment's own key, the same on every try of it.
-          idempotencyKey: sendKeyOf(payment),
-        });
+          idempotencyKey: hand.key,
+        }));
 
         // A verified business stays with the withdrawal, as on every other send.
         const merchantVerification = this.brantaReceipt(payment);
@@ -5590,15 +5585,20 @@ export default {
         // Route the payment by the type of the wallet that pays, and hand each
         // executor that wallet's id: it connects that wallet on demand and
         // sends through its provider, so the active wallet is never involved.
-        if (walletType === 'spark') {
-          result = await this.sendSparkPayment(amount, comment, payout, sendingWalletId, payerData, payment);
-        } else if (walletType === 'arkade') {
-          result = await this.sendArkadePayment(amount, comment, payout, sendingWalletId, payerData, payment);
-        } else if (walletType === 'lnbits') {
-          result = await this.sendLNBitsPayment(amount, comment, payout, sendingWalletId, payerData, payment);
-        } else {
-          result = await this.sendNWCPayment(amount, comment, sendingWalletId, payerData, payment);
-        }
+        // Written down before the wallet is asked, and handed over through
+        // the one tracked send: a retry of this payment never pays twice,
+        // also after the app was in the background or closed mid-send.
+        const openSend = describeSend({
+          payment, walletId: sendingWalletId, walletType, amountSats: amount, payout,
+          invoice: payment.invoice ? readInvoice(payment.invoice) : null,
+          context: this.paymentIntent?.context || 'send',
+        });
+        result = await this.walletStore.trackedSend(openSend, (hand) => {
+          if (walletType === 'spark') return this.sendSparkPayment(amount, comment, payout, sendingWalletId, payerData, payment, hand);
+          if (walletType === 'arkade') return this.sendArkadePayment(amount, comment, payout, sendingWalletId, payerData, payment);
+          if (walletType === 'lnbits') return this.sendLNBitsPayment(amount, comment, payout, sendingWalletId, payerData, payment, hand);
+          return this.sendNWCPayment(amount, comment, sendingWalletId, payerData, payment, hand);
+        });
         // How the send ended, read once (utils/paymentOutcome.js). A wallet
         // that hands back a failed payment has said it was not made.
         const outcome = outcomeOfResult(result);
@@ -5913,9 +5913,6 @@ export default {
           this.finishUnconfirmedPayment(payment, error, { amount, comment: this.paymentComment || null, sendingWalletId, walletType });
           return;
         }
-        // The wallet said this payment failed: its key is spent on that
-        // answer, and another try is a new payment.
-        if (error?.code === PAYMENT_FAILED) sendKeys.delete(payment);
         // The service turned down the refund address, or wants one: said on
         // the row, with the sheet open, and never tried again by itself (a
         // retry without the address would quietly give up the refund). Only
@@ -6226,9 +6223,9 @@ export default {
      * `payerData` holds the LUD-18 details the person agreed to share (the
      * refund address), for a Lightning address or a link.
      */
-    async sendSparkPayment(amount, comment, payout = null, walletId = null, payerData = null, payment = this.pendingPayment) {
-      // This payment's own key, the same on every try of it.
-      const idempotencyKey = sendKeyOf(payment);
+    async sendSparkPayment(amount, comment, payout = null, walletId = null, payerData = null, payment = this.pendingPayment, hand = {}) {
+      // This payment's own key, the same on every try of it (services/trackedSend).
+      const idempotencyKey = hand.key || null;
       // What the sheet said about the fee, read before anything is awaited.
       const feeTerms = this.sparkInvoiceFeeTerms(amount);
       // Ensure Spark wallet is connected (auto-connects if session PIN available)
@@ -6372,14 +6369,18 @@ export default {
       throw new Error('Unsupported payment type for Arkade wallet');
     },
 
-    async sendNWCPayment(amount, comment, walletId = null, payerData = null, payment = this.pendingPayment) {
+    async sendNWCPayment(amount, comment, walletId = null, payerData = null, payment = this.pendingPayment, hand = {}) {
       // Over the wallet's one relay connection (store.nwcConnection, #395).
       const id = walletId || this.walletStore.activeWalletId;
       if (!this.getNwcUrl(id)) {
         throw new Error('No active NWC wallet found');
       }
       const nwc = await beforePaymentLeaves(this.walletStore.nwcConnection(id));
-      const lightningService = new LightningPaymentService(nwc, this.walletStore.nwcPayOptions(id));
+      const lightningService = new LightningPaymentService(nwc, {
+        ...this.walletStore.nwcPayOptions(id),
+        // The invoice about to be paid: what the payment is looked up by later.
+        onInvoice: (invoice) => hand.noteInvoice?.(openSendFactsOf(invoice)),
+      });
       return await lightningService.sendPayment(this.getNwcPaymentData(payment), amount, comment, { payerData });
     },
 
@@ -6398,7 +6399,7 @@ export default {
       return p;
     },
 
-    async sendLNBitsPayment(amount, comment, payout = null, walletId = null, payerData = null, payment = this.pendingPayment) {
+    async sendLNBitsPayment(amount, comment, payout = null, walletId = null, payerData = null, payment = this.pendingPayment, hand = {}) {
       // Route through ensureLNBitsConnected so a stale `isConnected` flag
       // (e.g. cleared by a prior 401) self-heals before the send rather than
       // failing with "wallet is not connected" until app restart.
@@ -6420,6 +6421,8 @@ export default {
           payout,
           payerData
         );
+        // The invoice about to be paid: what the payment is looked up by later.
+        hand.noteInvoice?.(openSendFactsOf(pr));
         const result = await provider.payInvoice({ invoice: pr });
         return { ...result, invoiceSats, successAction, verify, payerData: shared };
       }
@@ -6427,6 +6430,8 @@ export default {
       // LNURL - fetch invoice then pay
       if (payment.lnurl) {
         const { pr, invoiceSats, successAction, verify, payLink, serviceMeta, payerData: shared } = await this.fetchLNURLInvoice(payment.lnurl, amount, payout, comment, payerData);
+        // The invoice about to be paid: what the payment is looked up by later.
+        hand.noteInvoice?.(openSendFactsOf(pr));
         const result = await provider.payInvoice({ invoice: pr });
         return { ...result, invoiceSats, successAction, verify, payLink, serviceMeta, payerData: shared };
       }

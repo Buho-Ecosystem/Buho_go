@@ -62,6 +62,10 @@ export default defineConfig((ctx) => {
       // 'emergency-exit' resumes any exit in progress: chain checks and the
       // next package broadcasts, independent of Spark being reachable.
       'emergency-exit',
+      // 'open-sends' finds out how a payment ended whose answer never came
+      // (the app went to the background or was closed mid-send). It only
+      // asks the wallets; it never sends.
+      'open-sends',
       ctx.mode.capacitor ? 'deep-links' : '',
       ctx.mode.capacitor ? 'nfc' : '',
       ctx.dev ? 'audit' : ''
