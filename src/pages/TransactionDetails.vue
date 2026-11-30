@@ -355,7 +355,7 @@
               {{ saleBreakdown.roundUp && saleBreakdown.tipPercent == null ? $t('Round up') : $t('Tip') }}
             </div>
             <div class="tx-row-value">
-              {{ formatAmount(saleBreakdown.tipSats, walletStore.useBip177Format) }}<template v-if="saleBreakdown.tipPercent != null"> ({{ saleBreakdown.tipPercent }}%)</template>
+              {{ formatAmount(saleBreakdown.tipSats, walletStore.useBip177Format) }}<template v-if="saleBreakdown.tipPercent != null"> ({{ formatPercent(saleBreakdown.tipPercent) }})</template>
             </div>
           </div>
 
@@ -727,7 +727,7 @@
 
 <script>
 import { fiatRatesService } from '../utils/fiatRates.js';
-import { approximately, formatAmount, formatAmountWithPrefix, formatFiatAmount, plainSpaces, formatNumber } from '../utils/amountFormatting.js';
+import { approximately, formatAmount, formatAmountWithPrefix, formatFiatAmount, plainSpaces, formatNumber, formatPercent } from '../utils/amountFormatting.js';
 import { useWalletStore } from '../stores/wallet';
 import { useAddressBookStore } from '../stores/addressBook';
 import { useTransactionMetadataStore } from '../stores/transactionMetadata';
@@ -1255,6 +1255,7 @@ export default {
   },
 
   methods: {
+    formatPercent,
     openRepayment() {
       if (!this.canRequestRepayment) return;
       if (this.linkedRepayment) {

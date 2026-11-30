@@ -754,7 +754,7 @@ import ContactAvatar from '../components/AddressBook/ContactAvatar.vue';
 import { brantaAvatar } from '../utils/branta.js';
 import HiddenAmount from '../components/HiddenAmount.vue';
 import { fiatRatesService } from '../utils/fiatRates.js';
-import { approximately, formatAmount as formatAmountUtil, formatAmountWithPrefix, formatFiatAmount } from '../utils/amountFormatting.js';
+import { approximately, formatAmount as formatAmountUtil, formatAmountWithPrefix, formatFiatAmount, formatPercent } from '../utils/amountFormatting.js';
 import { useWalletStore } from '../stores/wallet';
 import { useBitcoinDepositsStore } from '../stores/bitcoinDeposits';
 import { BITCOIN_DEPOSIT_POLL_MS, AUTO_CLAIM_THRESHOLDS } from '../stores/bitcoinPreferences';
@@ -1510,7 +1510,7 @@ export default {
         const breakdown = this.metadataStore.getSaleBreakdownForTransaction(tx.id, this.historyWalletId);
         if (!breakdown || !(Number(breakdown.tipSats) > 0)) return '';
         const amount = breakdown.tipPercent != null
-          ? `${breakdown.tipPercent}%`
+          ? formatPercent(breakdown.tipPercent)
           : this.formatAmount(breakdown.tipSats);
         return `${this.$t('Tip')} ${amount}`;
       } catch (error) {

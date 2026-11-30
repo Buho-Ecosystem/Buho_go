@@ -510,7 +510,8 @@ import {
 } from '../utils/kioskMerchant.js'
 import { keypadSats } from '../utils/amountKeypad.js'
 import { freshRate } from '../utils/fiatCurrencies.js'
-import { decimalMark as phoneDecimalMark, formatAmount, formatPercent } from '../utils/amountFormatting.js'
+import { formatAmount, formatPercent } from '../utils/amountFormatting.js'
+import { typedDecimalMark } from '../utils/paymentAmountInput.js'
 import { productDiscountLabel } from '../utils/kioskDiscountLabel.js'
 import { kioskLook } from '../utils/kioskIcons.js'
 import { discountAt, withProductDiscounts } from '../utils/kioskDiscount.js'
@@ -1015,7 +1016,7 @@ export default defineComponent({
     // Tips are asked after Charge; round-up targets are part of the tip
     // screen, so they are offered only with tipping on.
     const offersTip = computed(() => store.kioskTipEnabled)
-    const decimalMark = phoneDecimalMark()
+    const decimalMark = typedDecimalMark()
     /**
      * The bill the tip screen asks about, in the unit it was rung up in:
      * cents for a bill in the till's currency, sats for one keyed in Bitcoin.

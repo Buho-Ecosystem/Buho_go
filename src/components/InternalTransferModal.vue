@@ -118,7 +118,7 @@
           </div>
           <p class="hint">{{ $t('Available') }}: {{ fmt(state.fromWallet?.balance || 0) }}</p>
           <div class="quick-row">
-            <button v-for="p in [25, 50, 75]" :key="p" type="button" class="quick-chip" @click="setPercent(p)">{{ p }}%</button>
+            <button v-for="p in [25, 50, 75]" :key="p" type="button" class="quick-chip" @click="setPercent(p)">{{ formatPercent(p) }}</button>
             <button type="button" class="quick-chip quick-chip--max" @click="setMax">{{ $t('Max') }}</button>
           </div>
           <!-- "Max" says what it keeps back, as a figure. -->
@@ -282,7 +282,7 @@
 <script setup>
 import { ref, reactive, computed, watch, nextTick, h, getCurrentInstance } from 'vue';
 import { parsePaymentAmount } from '../utils/paymentAmountInput.js';
-import { formatPaymentAmount } from '../utils/amountFormatting.js';
+import { formatPaymentAmount, formatPercent } from '../utils/amountFormatting.js';
 import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, feeReserveSats, paymentFeeText, paymentTotalText } from '../utils/payingWallets.js';
 import { useQuasar } from 'quasar';
 import { useWalletStore } from '../stores/wallet';

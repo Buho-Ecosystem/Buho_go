@@ -581,8 +581,8 @@
 import { useWalletStore } from '../stores/wallet'
 import { mapState } from 'pinia'
 import { fiatRatesService } from '../utils/fiatRates.js'
-import { approximately, decimalMark, formatAmount, formatFiatAmount, formatNumber, formatPaymentAmount, paymentAmountParts, fiatDecimals } from '../utils/amountFormatting.js'
-import { normalizePaymentAmountInput, formatPaymentAmountDraft, caretAcrossGrouping } from '../utils/paymentAmountInput.js'
+import { approximately, formatAmount, formatFiatAmount, formatNumber, formatPaymentAmount, paymentAmountParts, fiatDecimals } from '../utils/amountFormatting.js'
+import { normalizePaymentAmountInput, formatPaymentAmountDraft, caretAcrossGrouping, typedDecimalMark } from '../utils/paymentAmountInput.js'
 import { keptAmount, switchAmountUnit } from '../utils/amountSwitch.js'
 import SlideToSend from './SlideToSend.vue'
 import BrantaVerificationDetails from './BrantaVerificationDetails.vue'
@@ -1833,7 +1833,7 @@ export default {
         : this.isLocalDenomination ? this.payoutCurrency.decimals || 0 : fiatPrecision(this)
       const input = event?.target
       const result = normalizePaymentAmountInput(this.displayAmount, {
-        locales: amountLocales(this), precision, caret: input?.selectionStart, decimalMark: decimalEdit ? decimalMark() : null,
+        locales: amountLocales(this), precision, caret: input?.selectionStart, decimalMark: decimalEdit ? typedDecimalMark() : null,
       })
       this.amountInputError = !!result.error
       this.amountInputPartial = !result.error && !result.complete

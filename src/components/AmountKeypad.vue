@@ -78,8 +78,8 @@
 import { computed } from 'vue';
 import { Icon } from '@iconify/vue';
 import { applyKeypadKey, keypadSats, satsToFiat, swapKeypadUnit } from '../utils/amountKeypad.js';
-import { decimalMark, fiatAffixes, formatFiatAmount, formatNumber, formatPaymentAmount, withFiatSign } from '../utils/amountFormatting.js';
-import { formatPaymentAmountDraft } from '../utils/paymentAmountInput.js';
+import { fiatAffixes, formatFiatAmount, formatNumber, formatPaymentAmount, withFiatSign } from '../utils/amountFormatting.js';
+import { formatPaymentAmountDraft, typedDecimalMark } from '../utils/paymentAmountInput.js';
 
 const props = defineProps({
   /** The raw typed value, in the unit `fiat` names. */
@@ -115,7 +115,7 @@ const fiatLabel = computed(() => props.fiatCode.toUpperCase());
 const bitcoinUnit = computed(() => (props.bip177 ? 'Bitcoin' : 'sats'));
 const otherUnit = computed(() => (props.fiat ? bitcoinUnit.value : fiatLabel.value));
 // Every figure here is written as the phone writes numbers, the typed one too.
-const decimalSeparator = decimalMark();
+const decimalSeparator = typedDecimalMark();
 /** The typed fiat value ("1234.5") as the phone writes it ("1.234,5"): grouped, with the decimals as typed. */
 const typedFiat = (draft) => formatPaymentAmountDraft(draft || '0', { grouped: true });
 const typedSats = computed(() => formatNumber(props.exactSats ?? (Number(props.modelValue) || 0)));

@@ -7,6 +7,7 @@ import * as Vue from 'vue';
 import * as roundUp from '../../utils/roundUp.js';
 import * as fiat from '../../utils/fiatCurrencies.js';
 import * as amountFormatting from '../../utils/amountFormatting.js';
+import * as paymentAmountInput from '../../utils/paymentAmountInput.js';
 import * as merchantDomain from '../../utils/kioskMerchant.js';
 import * as kioskDiscount from '../../utils/kioskDiscount.js';
 import * as kioskIcons from '../../utils/kioskIcons.js';
@@ -71,7 +72,7 @@ async function harness(ctx, options = {}) {
     '../stores/wallet.js': { useWalletStore: () => h.store },
     '../stores/kioskMerchant.js': { useKioskMerchantStore: () => h.merchant },
     '../composables/useKioskPayments.js': { useKioskPayments: args => useKioskPayments({ ...args, monitorFactory, decodeInvoice: request => invoices.get(request), document: null }) },
-    '../utils/roundUp.js': roundUp, '../utils/fiatCurrencies.js': fiat, '../utils/amountFormatting.js': amountFormatting,
+    '../utils/roundUp.js': roundUp, '../utils/fiatCurrencies.js': fiat, '../utils/amountFormatting.js': amountFormatting, '../utils/paymentAmountInput.js': paymentAmountInput,
     '../utils/kioskMerchant.js': merchantDomain, '../utils/kioskIcons.js': kioskIcons, '../utils/kioskDiscount.js': kioskDiscount, '../utils/kioskDiscountLabel.js': kioskDiscountLabel, '../utils/amountKeypad.js': keypad,
     '../components/KioskPinPad.vue': {}, '../components/AmountKeypad.vue': {}, '../components/kiosk/KioskProducts.vue': {}, '../components/kiosk/KioskReceipt.vue': {}, '../components/kiosk/KioskPaidScreen.vue': {}, '../components/kiosk/KioskTipScreen.vue': {}, '../components/kiosk/KioskDiscountTag.vue': {},
     qrcode: { toDataURL: async () => 'data:image/png;base64,test' },

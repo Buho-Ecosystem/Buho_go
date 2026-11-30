@@ -1,4 +1,4 @@
-import { decimalMark, formatNumber } from './amountFormatting.js'
+import { formatNumber } from './amountFormatting.js'
 
 /**
  * Normalize a payment draft, never a formatted amount from a balance/receipt.
@@ -14,7 +14,13 @@ import { decimalMark, formatNumber } from './amountFormatting.js'
  * while that decimal is being edited, three digits after it stay a fraction
  * instead of turning ambiguous. A new or pasted value never carries it.
  */
-const decimalOf = decimalMark
+// The mark a typed amount is written with: the phone's, as a keyboard types
+// it. Only ever "," or ".": a region with a decimal mark of its own ("٫")
+// types a point, so what a field writes is always something it reads back.
+export function typedDecimalMark(locale) {
+  return formatNumber(1.1, { digits: 1, latin: true, locale }).includes(',') ? ',' : '.'
+}
+const decimalOf = typedDecimalMark
 
 /**
  * Both ways a number is written, for a field that reads the same on every
@@ -99,7 +105,7 @@ export function formatPaymentAmountDraft(draft, { locale, grouped = false } = {}
   const match = /^(\d+)(?:\.(\d*))?$/.exec(text)
   if (!match) return text
   const [, whole, fraction] = match
-  const integer = grouped ? formatNumber(BigInt(whole), { locale }) : whole
+  const integer = grouped ? formatNumber(BigInt(whole), { latin: true, locale }) : whole
   return fraction === undefined ? integer : `${integer}${decimalOf(locale)}${fraction}`
 }
 

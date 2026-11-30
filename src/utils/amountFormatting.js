@@ -40,14 +40,17 @@ export function decimalMark(locale) {
 
 /**
  * A plain number: grouped, with exactly `digits` decimals, or with up to
- * `maxDigits` when that is given instead. `compact` writes "12K".
+ * `maxDigits` when that is given instead. `compact` writes "12K"; `latin`
+ * keeps the digits 0-9 in a region that has its own.
  * A BigInt keeps every digit.
  */
-export function formatNumber(value, { digits = 0, maxDigits, compact = false, locale } = {}) {
+export function formatNumber(value, { digits = 0, maxDigits, compact = false, latin = false, locale } = {}) {
   const options = maxDigits === undefined
     ? { minimumFractionDigits: digits, maximumFractionDigits: digits }
     : { minimumFractionDigits: 0, maximumFractionDigits: maxDigits }
   if (compact) options.notation = 'compact'
+  // The digits 0-9, whatever the region's own are: for a figure that is typed.
+  if (latin) options.numberingSystem = 'latn'
   const number = typeof value === 'bigint' ? value : Number(value) || 0
   try { return new Intl.NumberFormat(locale, options).format(number) } catch { return String(number) }
 }

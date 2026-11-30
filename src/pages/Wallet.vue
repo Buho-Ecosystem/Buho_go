@@ -217,7 +217,7 @@
                 :class="$q.dark.isActive ? 'amount-number-dark' : 'amount-number-light'"
                 :title="$t('Fiat rates unavailable')"
                 :aria-label="$t('Fiat rates unavailable')"
-              >{{ balancePrefix }}--</span>
+              >{{ balancePrefix }}--{{ balanceSuffix }}</span>
               <NumberFlow
                 v-else
                 :key="walletStore.activeWalletId"

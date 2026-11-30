@@ -22,7 +22,7 @@
         </div>
         <div class="pc-usage" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-6'">
           <span>{{ usageLabel }}</span>
-          <span class="pc-usage-pct">{{ Math.round(percent) }}%</span>
+          <span class="pc-usage-pct">{{ formatPercent(Math.round(percent)) }}</span>
         </div>
       </template>
     </button>
@@ -52,7 +52,7 @@
 
 <script>
 import { Icon } from '@iconify/vue';
-import { formatNumber } from '../../utils/amountFormatting.js';
+import { formatNumber, formatPercent } from '../../utils/amountFormatting.js';
 import { ORDER_KIND } from '../../services/nadanada/orders.js';
 
 /**
@@ -147,6 +147,7 @@ export default {
   },
 
   methods: {
+    formatPercent,
     /** Bytes to MB/GB, decimal like every carrier quotes an allowance. */
     formatData(bytes) {
       if (!Number.isFinite(bytes)) return '';
