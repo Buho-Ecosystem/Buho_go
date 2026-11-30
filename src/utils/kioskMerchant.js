@@ -131,17 +131,58 @@ export function priceBasket(values, { currency = 'USD', rate = 0 } = {}) {
   return { items, currency, rate: rate || null, baseSats, subtotalMinor };
 }
 
-export function buildSaleSnapshot({ items = [], currency = 'USD', rate = 0, walletId, walletName = '', tipSats = 0, roundUpSats = 0, tipPercent = null, method = '', label = '' }) {
+/**
+ * A discount the merchant gives on a sale: a percentage of the bill, or a
+ * fixed amount in the till's currency. Null for none, and for anything that
+ * is not a discount (a rate of zero, or the whole bill and more).
+ *
+ * Kept as its own small shape so a discount on single products can use the
+ * same one later.
+ * @returns {{ kind: 'percent', percent: number }|{ kind: 'fixed', minor: number }|null}
+ */
+export function normalizeKioskDiscount(value) {
+  if (!value || typeof value !== 'object') return null;
+  if (value.kind === 'percent') {
+    // Up to one decimal ("7.5 %"), and never the whole bill.
+    const percent = Math.round(Number(value.percent) * 10) / 10;
+    return percent > 0 && percent < 100 ? { kind: 'percent', percent } : null;
+  }
+  if (value.kind === 'fixed') {
+    const minor = Number(value.minor);
+    return Number.isSafeInteger(minor) && minor > 0 ? { kind: 'fixed', minor } : null;
+  }
+  return null;
+}
+
+/**
+ * What a discount takes off a bill, in sats. A percentage is of the bill; a
+ * fixed amount is converted at the sale's rate, and is nothing without one.
+ * A discount never takes the whole bill: at least one sat is left to charge.
+ */
+export function kioskDiscountSats(discount, { baseSats, rate = 0 }) {
+  discount = normalizeKioskDiscount(discount);
+  if (!discount || !(baseSats > 1)) return 0;
+  const wanted = discount.kind === 'percent'
+    ? Math.round((baseSats * discount.percent) / 100)
+    : rate > 0 ? kioskCount(fiatToSats(decimalMinor(discount.minor), rate)) : 0;
+  return Math.max(0, Math.min(wanted, baseSats - 1));
+}
+
+export function buildSaleSnapshot({ items = [], currency = 'USD', rate = 0, walletId, walletName = '', tipSats = 0, roundUpSats = 0, tipPercent = null, method = '', label = '', discount = null }) {
   if (!kioskIdentity(walletId)) fail('Choose the receiving wallet.');
   const priced = priceBasket(items, { currency, rate });
   if (!priced.items.length) fail('Add an item or amount first.');
   tipSats = kioskCount(tipSats);
   roundUpSats = kioskCount(roundUpSats);
-  const totalSats = kioskCount(priced.baseSats + tipSats + roundUpSats, { positive: true });
+  // The discount comes off the bill first; a tip and a round-up are added to what is left.
+  const discountSats = kioskDiscountSats(discount, { baseSats: priced.baseSats, rate });
+  const appliedDiscount = discountSats > 0 ? normalizeKioskDiscount(discount) : null;
+  const totalSats = kioskCount(priced.baseSats - discountSats + tipSats + roundUpSats, { positive: true });
   const tipMinor = minorForSats(tipSats, rate);
   const roundUpMinor = minorForSats(roundUpSats, rate);
-  const totalMinor = priced.subtotalMinor == null ? null : safeSum(priced.subtotalMinor, tipMinor + roundUpMinor);
-  return { ...priced, walletId: kioskIdentity(walletId), walletName: kioskText(walletName), method: kioskText(method), label: kioskText(label), tipSats, roundUpSats, totalSats, tipMinor, roundUpMinor, totalMinor, tipPercent: Number.isFinite(tipPercent) ? tipPercent : null };
+  const discountMinor = minorForSats(discountSats, rate);
+  const totalMinor = priced.subtotalMinor == null ? null : safeSum(priced.subtotalMinor, tipMinor + roundUpMinor) - discountMinor;
+  return { ...priced, walletId: kioskIdentity(walletId), walletName: kioskText(walletName), method: kioskText(method), label: kioskText(label), tipSats, roundUpSats, totalSats, tipMinor, roundUpMinor, totalMinor, tipPercent: Number.isFinite(tipPercent) ? tipPercent : null, discount: appliedDiscount, discountSats, discountMinor };
 }
 
 export function emptyKioskDraft(currency = 'USD') {
@@ -176,15 +217,21 @@ export function normalizeKioskOrder(value) {
   const tipSats = kioskCount(value.tipSats || 0);
   const roundUpSats = kioskCount(value.roundUpSats || 0);
   const totalSats = kioskCount(value.totalSats, { positive: true });
-  if (baseSats + tipSats + roundUpSats !== totalSats) fail('The saved sale total does not match.');
+  // A sale saved before discounts existed has none.
+  const discountSats = kioskCount(value.discountSats || 0);
+  const discount = discountSats > 0 ? normalizeKioskDiscount(value.discount) : null;
+  if (discountSats >= baseSats && discountSats > 0) fail('The saved discount is not valid.');
+  if (baseSats - discountSats + tipSats + roundUpSats !== totalSats) fail('The saved sale total does not match.');
   if (items.some(item => item.lineSats == null) || items.reduce((sum, item) => safeSum(sum, item.lineSats), 0) !== baseSats) fail('The saved items do not match the sale.');
   if (value.rate != null && (!Number.isFinite(value.rate) || value.rate <= 0)) fail('The saved Bitcoin price is not valid.');
   const quoted = priceBasket(items, { currency, rate: value.rate || 0 });
   if (items.some((item, index) => item.lineSats !== quoted.items[index].lineSats || item.lineMinor !== quoted.items[index].lineMinor)) fail('The saved item prices do not match the quoted sale.');
   if (new Set(items.map(item => item.id)).size !== items.length) fail('The saved sale contains duplicate items.');
-  const result = { id: kioskIdentity(value.id), createdAt: timestamp(value.createdAt), paidAt: value.paidAt == null ? null : timestamp(value.paidAt), currency, rate: value.rate > 0 ? Number(value.rate) : null, items, baseSats, tipSats, roundUpSats, totalSats, walletId: kioskIdentity(value.walletId), walletName: kioskText(value.walletName), method: kioskText(value.method), label: kioskText(value.label), tipPercent: Number.isFinite(value.tipPercent) ? value.tipPercent : null, status: value.status === 'uncertain' ? 'failed' : ['preparing', 'waiting', 'expired', 'failed', 'paid'].includes(value.status) ? value.status : 'preparing', activeAttemptId: kioskIdentity(value.activeAttemptId), duplicatePayment: !!value.duplicatePayment, legacy: !!value.legacy, attempts: [] };
+  const result = { id: kioskIdentity(value.id), createdAt: timestamp(value.createdAt), paidAt: value.paidAt == null ? null : timestamp(value.paidAt), currency, rate: value.rate > 0 ? Number(value.rate) : null, items, baseSats, tipSats, roundUpSats, discount, discountSats, totalSats, walletId: kioskIdentity(value.walletId), walletName: kioskText(value.walletName), method: kioskText(value.method), label: kioskText(value.label), tipPercent: Number.isFinite(value.tipPercent) ? value.tipPercent : null, status: value.status === 'uncertain' ? 'failed' : ['preparing', 'waiting', 'expired', 'failed', 'paid'].includes(value.status) ? value.status : 'preparing', activeAttemptId: kioskIdentity(value.activeAttemptId), duplicatePayment: !!value.duplicatePayment, legacy: !!value.legacy, attempts: [] };
   for (const key of ['subtotalMinor', 'tipMinor', 'roundUpMinor', 'totalMinor']) result[key] = value[key] == null ? null : kioskCount(value[key]);
-  if (result.totalMinor != null && ([result.subtotalMinor, result.tipMinor, result.roundUpMinor].some(value => value == null) || result.subtotalMinor + result.tipMinor + result.roundUpMinor !== result.totalMinor)) fail('The receipt amounts do not add up.');
+  result.discountMinor = minorForSats(discountSats, result.rate);
+  if (value.discountMinor != null && kioskCount(value.discountMinor) !== result.discountMinor) fail('The receipt prices do not match the frozen quote.');
+  if (result.totalMinor != null && ([result.subtotalMinor, result.tipMinor, result.roundUpMinor].some(value => value == null) || result.subtotalMinor + result.tipMinor + result.roundUpMinor - (result.discountMinor || 0) !== result.totalMinor)) fail('The receipt amounts do not add up.');
   if (result.subtotalMinor !== quoted.subtotalMinor || result.tipMinor !== minorForSats(tipSats, result.rate) || result.roundUpMinor !== minorForSats(roundUpSats, result.rate)) fail('The receipt prices do not match the frozen quote.');
   const ids = new Set();
   for (const raw of value.attempts || []) {
@@ -330,6 +377,9 @@ export function kioskReceiptFigures(sale, { money, bitcoin }) {
         : { unit: money(item.priceMinor, currency), line: money(item.lineMinor, currency) };
     }),
     subtotal: bitcoinOnly ? bitcoin(sale.baseSats) : money(sale.subtotalMinor, sale.currency),
+    // What the merchant took off, and its rate when it was a percentage.
+    discount: sale.discountSats ? extra('discount') : null,
+    discountPercent: sale.discountSats && sale.discount?.kind === 'percent' ? sale.discount.percent : null,
     tip: sale.tipSats || sale.tipMinor ? extra('tip') : null,
     roundUp: sale.roundUpSats || sale.roundUpMinor ? extra('roundUp') : null,
   };
@@ -342,8 +392,9 @@ export function kioskReceiptText(sale, { t, money, bitcoin, date }) {
   if (date) lines.push(date);
   lines.push('');
   (sale.items || []).forEach((item, index) => lines.push(`${item.qty} × ${item.name}  ${figures.items[index].line}`));
-  if (figures.tip || figures.roundUp) {
+  if (figures.tip || figures.roundUp || figures.discount) {
     lines.push('', `${t('Items')}  ${figures.subtotal}`);
+    if (figures.discount) lines.push(`${t('Discount')}  -${figures.discount}`);
     if (figures.tip) lines.push(`${t('Tip')}  ${figures.tip}`);
     if (figures.roundUp) lines.push(`${t('Round-up')}  ${figures.roundUp}`);
   }
@@ -357,9 +408,9 @@ const csvCell = value => {
   return `"${text.replace(/"/g, '""')}"`;
 };
 export function kioskSalesCsv(orders) {
-  const header = ['Sale ID', 'Created UTC', 'Paid UTC', 'Status', 'Wallet', 'Currency', 'Item', 'Category', 'Quantity', 'Unit', 'Unit price minor', 'Unit sats', 'Item sats', 'Subtotal minor', 'Tip minor', 'Round-up minor', 'Total minor', 'Total sats', 'Label', 'Method', 'Duplicate payment'];
+  const header = ['Sale ID', 'Created UTC', 'Paid UTC', 'Status', 'Wallet', 'Currency', 'Item', 'Category', 'Quantity', 'Unit', 'Unit price minor', 'Unit sats', 'Item sats', 'Subtotal minor', 'Tip minor', 'Round-up minor', 'Total minor', 'Total sats', 'Label', 'Method', 'Duplicate payment', 'Discount minor', 'Discount sats'];
   const rows = [header.map(csvCell).join(',')];
-  for (const order of orders) order.items.forEach((item, index) => rows.push([order.id, new Date(order.createdAt).toISOString(), order.paidAt ? new Date(order.paidAt).toISOString() : '', order.status, order.walletName, order.currency, item.name, item.category, item.qty, item.unit, item.priceMinor, item.unitSats, item.lineSats, index ? '' : order.subtotalMinor, index ? '' : order.tipMinor, index ? '' : order.roundUpMinor, index ? '' : order.totalMinor, index ? '' : order.totalSats, order.label, { card: 'Bitcoin Card', qr: 'QR code' }[kioskPaymentMethod(order)] || '', order.duplicatePayment ? 'yes' : ''].map(csvCell).join(',')));
+  for (const order of orders) order.items.forEach((item, index) => rows.push([order.id, new Date(order.createdAt).toISOString(), order.paidAt ? new Date(order.paidAt).toISOString() : '', order.status, order.walletName, order.currency, item.name, item.category, item.qty, item.unit, item.priceMinor, item.unitSats, item.lineSats, index ? '' : order.subtotalMinor, index ? '' : order.tipMinor, index ? '' : order.roundUpMinor, index ? '' : order.totalMinor, index ? '' : order.totalSats, order.label, { card: 'Bitcoin Card', qr: 'QR code' }[kioskPaymentMethod(order)] || '', order.duplicatePayment ? 'yes' : '', index || !order.discountSats ? '' : order.discountMinor, index || !order.discountSats ? '' : order.discountSats].map(csvCell).join(',')));
   return '\uFEFF' + rows.join('\r\n') + '\r\n';
 }
 export function exportKioskBundle(data) {

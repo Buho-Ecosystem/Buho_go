@@ -34,6 +34,7 @@
         {{ amount }}
       </p>
       <p v-if="secondary" :id="`${id}-secondary`" class="kiosk-paid__secondary">{{ secondary }}</p>
+      <KioskDiscountTag v-if="discount" class="kiosk-paid__discount" :rate="discount.rate" :amount="discount.amount" />
       <p v-if="duplicate" :id="`${id}-alert`" class="kiosk-paid__alert" role="alert">
         {{ $t('More than one payment arrived for this sale. Ask the owner to review it.') }}
       </p>
@@ -59,6 +60,7 @@
 
 <script>
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core'
+import KioskDiscountTag from './KioskDiscountTag.vue'
 
 /** How long a paid sale stays on screen before the register takes the next one. */
 export const KIOSK_PAID_SCREEN_MS = 10_000
@@ -69,11 +71,14 @@ const onScreen = () => globalThis.document?.visibilityState !== 'hidden'
 
 export default {
   name: 'KioskPaidScreen',
+  components: { KioskDiscountTag },
   props: {
     /** The sale's amount as the customer was asked for it. */
     amount: { type: String, required: true },
     /** The Bitcoin figure under a fiat amount; empty when the amount is Bitcoin. */
     secondary: { type: String, default: '' },
+    /** The discount on this sale, `{ rate, amount }`, or null: named here as on every screen before. */
+    discount: { type: Object, default: null },
     /** More than one payment arrived: the screen then stays until New charge. */
     duplicate: { type: Boolean, default: false },
     /** Something sits on top (the receipt): the screen waits until it closes. */
@@ -335,6 +340,9 @@ export default {
 }
 .kiosk-paid__amount--travels {
   animation: none;
+}
+.kiosk-paid__discount {
+  margin-top: 12px;
 }
 .kiosk-paid__secondary {
   margin: 10px 0 0;

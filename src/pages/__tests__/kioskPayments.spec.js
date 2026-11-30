@@ -70,7 +70,7 @@ async function harness(ctx, options = {}) {
     '../composables/useKioskPayments.js': { useKioskPayments: args => useKioskPayments({ ...args, monitorFactory, decodeInvoice: request => invoices.get(request), document: null }) },
     '../utils/roundUp.js': roundUp, '../utils/fiatCurrencies.js': fiat, '../utils/amountFormatting.js': amountFormatting,
     '../utils/kioskMerchant.js': merchantDomain, '../utils/amountKeypad.js': keypad,
-    '../components/KioskPinPad.vue': {}, '../components/AmountKeypad.vue': {}, '../components/kiosk/KioskProducts.vue': {}, '../components/kiosk/KioskReceipt.vue': {}, '../components/kiosk/KioskPaidScreen.vue': {}, '../components/kiosk/KioskTipScreen.vue': {},
+    '../components/KioskPinPad.vue': {}, '../components/AmountKeypad.vue': {}, '../components/kiosk/KioskProducts.vue': {}, '../components/kiosk/KioskReceipt.vue': {}, '../components/kiosk/KioskPaidScreen.vue': {}, '../components/kiosk/KioskTipScreen.vue': {}, '../components/kiosk/KioskDiscountTag.vue': {},
     qrcode: { toDataURL: async () => 'data:image/png;base64,test' },
     '../components/WithdrawAuthorization.vue': {}, '../components/CardFace.vue': {},
     '../utils/nfc.js': { isNfcAvailable: async () => false },
@@ -165,6 +165,25 @@ for (const [tips, rounding, answer, expected, extras] of [
     assert.equal(sale.tipPercent, answer?.type === 'percent' ? 10 : null);
   });
 }
+
+test('a discount comes off before the tip is asked, and every screen is given the same tag', async ctx => {
+  const h = await harness(ctx, { storeState: { kioskTipEnabled: true, kioskDiscount: { kind: 'percent', percent: 10 } } });
+  await h.charge('1000');
+  assert.equal(h.vm.state, 'tipping');
+  assert.equal(h.vm.tipBill.units, 900, 'the tip is asked about the discounted bill');
+  const tag = h.vm.discountTagOf(h.vm.billQuote);
+  assert.match(tag.rate, /^10\s%$/);
+  await h.vm.createCharge({ type: 'percent', units: 90, percent: 10 }); await h.settle();
+  assert.equal(h.created[0].amount, 990);
+  const sale = h.merchant.currentOrder;
+  assert.deepEqual([sale.baseSats, sale.discountSats, sale.tipSats, sale.totalSats], [1000, 100, 90, 990]);
+  assert.deepEqual(h.vm.discountTagOf(sale), tag, 'the code and paid screens name it as the tip screen did');
+  // Without a discount, no tag anywhere.
+  const plain = await harness(ctx, {});
+  await plain.charge('1000');
+  assert.equal(plain.vm.discountTagOf(plain.merchant.currentOrder), null);
+  assert.equal(plain.vm.keypadDiscount, null);
+});
 
 test('fiat input needs a fresh price while explicit sats can charge without one', async ctx => {
   const h = await harness(ctx, { storeState: { kioskDisplayCurrency: 'fiat' } });

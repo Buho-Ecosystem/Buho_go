@@ -11,13 +11,14 @@
     the bill; until then Apply waits. A tip larger than the bill itself is
     asked about once, never refused.
   - The button names the amount. "Pay without tip" is always one tap away.
+  - A discount is named once, on the seam between the amount and the question.
 
   Everything counts in the bill's own smallest unit (utils/kioskTips): cents
   for a bill in the till's currency, sats for one keyed in Bitcoin.
 -->
 <template>
   <div class="tip-screen" :class="{ 'tip-ready': interactive }">
-    <div class="tip-top">
+    <div class="tip-top" :class="{ 'tip-top--saved': !!discount }">
       <div class="tip-top-bar">
         <button type="button" class="tip-back" :aria-label="$t('Back')" :disabled="!interactive" @click="$emit('back')">
           <q-icon name="arrow_back" size="20px" />
@@ -35,7 +36,11 @@
       </div>
     </div>
 
-    <div class="tip-card">
+    <div v-if="discount" class="tip-seam">
+      <KioskDiscountTag class="tip-seam-tag" :rate="discount.rate" :amount="discount.amount" />
+    </div>
+
+    <div class="tip-card" :class="{ 'tip-card--saved': !!discount }">
       <h2 class="tip-prompt">{{ $t('Would you like to add a tip?') }}</h2>
 
       <div class="tip-grid" :style="{ '--tip-cols': offer.percents.length + (offer.targets.length ? 0 : 1) }">
@@ -148,10 +153,11 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
+import KioskDiscountTag from './KioskDiscountTag.vue'
 import { keyOwnTotal, ownTotalState, readOwnTotal, tipOf, tipOffer } from '../../utils/kioskTips.js'
 
 const props = defineProps({
-  /** The bill, in its smallest unit: cents, or sats. */
+  /** The bill after a discount, in its smallest unit: cents, or sats. */
   billUnits: { type: Number, required: true },
   /** True for a bill in the till's currency (cents); false for one in Bitcoin (sats). */
   fiat: { type: Boolean, default: false },
@@ -161,6 +167,8 @@ const props = defineProps({
   percents: { type: Array, default: () => [] },
   /** Whether round-up targets are offered. */
   roundUp: { type: Boolean, default: false },
+  /** The discount on this bill, `{ rate, amount }` as KioskDiscountTag takes it, or null. */
+  discount: { type: Object, default: null },
   /** The decimal mark the amounts around use. */
   decimalMark: { type: String, default: '.' },
   /** False while the charge is being made: nothing can be changed. */
@@ -279,6 +287,12 @@ function takeOwn() {
 }
 .tip-top-sub { opacity: 0.8; }
 .tip-top-pill { padding: 2px 10px; border-radius: 999px; background: var(--brand-accent); color: #fff; }
+/* Room above the discount tag, which rises into the top. */
+.tip-top--saved { padding-bottom: 48px; }
+
+/* ── A discount, named on the seam between the top and the card ── */
+.tip-seam { position: relative; z-index: 2; height: 0; flex-shrink: 0; }
+.tip-seam-tag { position: absolute; left: 50%; top: -18px; transform: translate(-50%, -50%); max-width: calc(100% - 32px); }
 
 /* ── Card: the question and its answers ── */
 .tip-card {
@@ -292,6 +306,7 @@ function takeOwn() {
   background: var(--bg-primary);
   overflow-y: auto;
 }
+.tip-card--saved { padding-top: 34px; }
 .tip-prompt {
   margin: 0 0 14px;
   font-size: 1.1875rem;

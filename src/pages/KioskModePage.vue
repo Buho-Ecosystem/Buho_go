@@ -250,6 +250,36 @@
           <IdentityRow :label="$t('Payouts')" :caption="$t('Withdraw and Auto-Transfer')" @click="go('payouts')" />
         </IdentityGroup>
         <IdentityGroup :title="$t('Checkout')">
+          <IdentityRow :label="$t('Discount')" :caption="$t('Taken off every sale.')" :interactive="false" wrap>
+            <template #trailing>
+              <q-toggle
+                :model-value="!!walletStore.kioskDiscount"
+                color="positive"
+                :disable="busy"
+                :aria-label="$t('Discount')"
+                @update:model-value="value => run(() => walletStore.setKioskDiscount(value ? { kind: 'percent', percent: 5 } : null))"
+              />
+            </template>
+          </IdentityRow>
+          <div v-if="walletStore.kioskDiscount" class="ko-tip-fields ko-discount-fields">
+            <div class="ko-discount-kind" role="group" :aria-label="$t('Discount')">
+              <button type="button" :aria-pressed="walletStore.kioskDiscount.kind === 'percent'" :disabled="busy" @click="setDiscountKind('percent')">{{ $t('Percentage') }}</button>
+              <button type="button" :aria-pressed="walletStore.kioskDiscount.kind === 'fixed'" :disabled="busy" @click="setDiscountKind('fixed')">{{ $t('Fixed amount') }}</button>
+            </div>
+            <label>
+              <span>{{ walletStore.kioskDiscount.kind === 'percent' ? $t('Percentage') : $t('Fixed amount') }}</span>
+              <span class="ko-tip-input">
+                <input
+                  :value="walletStore.kioskDiscount.kind === 'percent' ? walletStore.kioskDiscount.percent : (walletStore.kioskDiscount.minor / 100).toFixed(2)"
+                  type="number"
+                  min="0"
+                  :step="walletStore.kioskDiscount.kind === 'percent' ? 0.5 : 0.01"
+                  inputmode="decimal"
+                  :disabled="busy"
+                  @change="setDiscountValue($event.target.value)"
+                />{{ walletStore.kioskDiscount.kind === 'percent' ? '%' : (walletStore.preferredFiatCurrency || 'USD').toUpperCase() }}</span>
+            </label>
+          </div>
           <IdentityRow :label="$t('Tips')" :interactive="false">
             <template #trailing>
               <q-toggle
@@ -1285,6 +1315,25 @@ export default {
             await this.run(() => this.merchant.removeBasket(basket.id))
         })
     },
+    /** Switch the discount between a percentage and a fixed amount, each starting from a plain figure. */
+    setDiscountKind(kind) {
+      if (this.walletStore.kioskDiscount?.kind === kind) return
+      return this.run(() => this.walletStore.setKioskDiscount(kind === 'percent' ? { kind, percent: 5 } : { kind, minor: 100 }))
+    },
+    /** The figure typed for the discount: a percentage above 0 and below 100, or an amount above 0. */
+    setDiscountValue(value) {
+      const kind = this.walletStore.kioskDiscount?.kind
+      const number = Number(String(value).replace(',', '.'))
+      if (kind === 'percent' && !(number > 0 && number < 100)) {
+        this.error = this.$t('Use a percentage above 0 and below 100.')
+        return
+      }
+      if (kind === 'fixed' && !(number > 0)) {
+        this.error = this.$t('Use an amount above 0.')
+        return
+      }
+      return this.run(() => this.walletStore.setKioskDiscount(kind === 'percent' ? { kind, percent: number } : { kind, minor: Math.round(number * 100) }))
+    },
     async setTip(index, value) {
       const percentage = Number(value)
       if (!Number.isInteger(percentage) || percentage < 0 || percentage > 100) {
@@ -1638,6 +1687,29 @@ export default {
   display: flex;
   gap: 8px;
   padding: 8px 16px 16px;
+}
+.ko-discount-fields {
+  align-items: flex-end;
+}
+.ko-discount-kind {
+  flex: 1.4;
+  display: flex;
+  height: 46px;
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.ko-discount-kind button {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 600 12px 'Manrope', sans-serif;
+  cursor: pointer;
+}
+.ko-discount-kind button[aria-pressed='true'] {
+  background: var(--bg-input);
+  color: var(--text-primary);
 }
 .ko-tip-fields label {
   flex: 1;
