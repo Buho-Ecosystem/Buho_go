@@ -235,4 +235,10 @@ export default {
   "On every sale": "Auf jeden Verkauf",
   "On this product": "Auf dieses Produkt",
   "A product with a discount of its own keeps that one.": "Ein Produkt mit eigenem Rabatt behält diesen.",
+  "Icon": "Symbol",
+  "Icon and colour": "Symbol und Farbe",
+  "Colour": "Farbe",
+  "Colour {n}": "Farbe {n}",
+  "Drinks": "Getränke",
+  "Food": "Essen",
 };

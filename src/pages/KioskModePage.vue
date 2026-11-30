@@ -63,6 +63,7 @@
           ref="catalog"
           :products="merchant.products"
           :categories="merchant.categories"
+          :category-styles="merchant.categoryStyles"
           :search="search"
           v-model:category="category"
           :format-price="productPrice"
@@ -182,6 +183,7 @@
             v-for="name in merchant.categories"
             :key="name"
             :label="name"
+            :icon="`tabler:${categoryLook(name).icon}`"
             :caption="
               countLabel(
                 merchant.products.filter(product => product.category === name).length,
@@ -502,6 +504,14 @@
                 enterkeyhint="next"
               />
             </label>
+            <!-- How it looks at the till: an icon, and for a category the colour of its tiles. -->
+            <button v-if="editorType !== 'label'" type="button" class="ko-editor-row" :disabled="busy" @click="lookOpen = true">
+              <span>{{ editorType === 'category' ? $t('Icon and colour') : $t('Icon') }}</span>
+              <span class="ko-editor-look" :style="editorLook.color ? { background: editorLook.color, color: '#1a1a1c' } : null">
+                <Icon :icon="`tabler:${editorLook.icon}`" width="20" height="20" />
+              </span>
+              <Icon icon="tabler:chevron-right" width="17" height="17" />
+            </button>
             <template v-if="editorType === 'product'">
               <label>
                 {{ $t('Price') }} · {{ merchant.catalogCurrency }}<input
@@ -542,6 +552,23 @@
             </button>
           </div>
         </form>
+      </q-card>
+    </q-dialog>
+    <!-- An icon for a product; an icon and a colour for a category. Picked by looking. -->
+    <q-dialog v-model="lookOpen" position="bottom">
+      <q-card class="ko-sheet ko-editor">
+        <div class="form-sheet-grabber" aria-hidden="true"></div>
+        <header class="ko-sheet-header">
+          <button class="ko-icon" :aria-label="$t('Close')" type="button" @click="lookOpen = false">
+            <Icon icon="tabler:x" width="21" height="21" />
+          </button>
+          <h2>{{ editorType === 'category' ? $t('Icon and colour') : $t('Icon') }}</h2>
+          <span class="ko-icon"></span>
+        </header>
+        <div class="ko-editor-fields ko-look-sheet">
+          <KioskIconPicker v-model="editor.icon" v-model:color="editor.color" :with-colors="editorType === 'category'" />
+          <button class="ko-primary" type="button" @click="lookOpen = false">{{ $t('Done') }}</button>
+        </div>
       </q-card>
     </q-dialog>
     <!-- One sheet sets a discount, the shop's or a product's: off, or what it is and when it runs. -->
@@ -623,6 +650,8 @@ import { saveFile } from '../services/fileExport.js'
 import { useKioskPayments } from '../composables/useKioskPayments.js'
 import KioskToolbar from '../components/kiosk/KioskToolbar.vue'
 import KioskProducts from '../components/kiosk/KioskProducts.vue'
+import KioskIconPicker from '../components/kiosk/KioskIconPicker.vue'
+import { kioskLook } from '../utils/kioskIcons.js'
 import KioskProductDiscountFields from '../components/kiosk/KioskProductDiscountFields.vue'
 import { discountDraftOf, readDiscountDraft } from '../utils/kioskDiscount.js'
 import { productDiscountLabel } from '../utils/kioskDiscountLabel.js'
@@ -676,6 +705,7 @@ export default {
   directives: { balanceUpdating },
   components: {
     KioskProductDiscountFields,
+    KioskIconPicker,
     Icon,
     KioskToolbar,
     KioskProducts,
@@ -711,6 +741,7 @@ export default {
       withdrawOpen: false,
       menuOpen: false,
       editorOpen: false,
+      lookOpen: false,
       discountSheet: { open: false, target: 'shop', draft: discountDraftOf(null), error: '' },
       detailsOpen: false,
       editorType: 'product',
@@ -873,6 +904,12 @@ export default {
     draftSummary() {
       const { discount } = readDiscountDraft(this.editor.discountDraft)
       return discount ? this.discountSummary({ priceMinor: 0, currency: this.merchant.catalogCurrency, discount }) : ''
+    },
+    /** What is being edited as it will look: a product with its category's colour, or the category itself. */
+    editorLook() {
+      return this.editorType === 'category'
+        ? kioskLook({ category: 'edited' }, { edited: { icon: this.editor.icon, color: this.editor.color } })
+        : kioskLook(this.editor, this.merchant.categoryStyles)
     },
     shopDiscountSummary() {
       return this.discountSummary({ priceMinor: 0, currency: this.merchant.catalogCurrency, discount: this.walletStore.kioskDiscount })
@@ -1203,6 +1240,9 @@ export default {
         minute: '2-digit'
       }).format(value)
     },
+    categoryLook(name) {
+      return kioskLook({ category: name }, this.merchant.categoryStyles)
+    },
     productDiscount(product) {
       return productDiscountLabel(product, { now: Date.now(), money: this.money, t: this.$t, locale: this.$i18n.locale })
     },
@@ -1276,12 +1316,12 @@ export default {
       this.openEditor(
         'product',
         product
-          ? { ...product, price: (product.priceMinor / 100).toFixed(2), discountDraft: discountDraftOf(product.discount) }
-          : { name: '', price: '', category: '', discountDraft: discountDraftOf(null) }
+          ? { icon: '', ...product, price: (product.priceMinor / 100).toFixed(2), discountDraft: discountDraftOf(product.discount) }
+          : { name: '', price: '', category: '', icon: '', discountDraft: discountDraftOf(null) }
       )
     },
     editCategory(name = '') {
-      this.openEditor('category', { id: name, name })
+      this.openEditor('category', { id: name, name, icon: '', color: '', ...this.merchant.categoryStyles[name] })
     },
     async saveEditor() {
       if (this.busy) return
@@ -1318,7 +1358,7 @@ export default {
         if (this.editorType === 'product')
           await this.merchant.saveProduct({ ...this.editor, priceMinor, discount, currency: this.merchant.catalogCurrency })
         else if (this.editorType === 'category')
-          await this.merchant.saveCategory(this.editor.name, this.editor.id || null)
+          await this.merchant.saveCategory(this.editor.name, this.editor.id || null, { icon: this.editor.icon, color: this.editor.color })
         else await this.merchant.setSaleLabel(this.editor.id, this.editor.name)
         this.editorOpen = false
       } catch (error) {
@@ -1859,6 +1899,18 @@ export default {
 .ko-editor-row__value {
   color: var(--text-secondary);
   font-weight: 500;
+}
+.ko-editor-look {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
+.ko-look-sheet {
+  gap: 20px;
 }
 .ko-editor-note {
   margin: 0;

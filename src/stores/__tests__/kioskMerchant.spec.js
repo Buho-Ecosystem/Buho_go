@@ -180,3 +180,22 @@ test('a save in another window brings this one up to date, so its next change is
   assert.deepEqual(second.products.map(product => product.name), ['Coffee', 'Tea']);
   assert.equal(second.storageError, null);
 });
+
+test('a category keeps its look: set with it, moved by a rename, gone with the category, and saved', async () => {
+  const { store, repository } = await register(undefined, { currency: 'EUR' });
+  await store.saveCategory('Bakery', null, { icon: 'bread', color: 'honey' });
+  await store.saveCategory('Drinks');
+  assert.deepEqual(store.categoryStyles, { Bakery: { icon: 'bread', color: 'honey' } });
+  // A rename without a look keeps the one it had; with one, takes the new.
+  await store.saveCategory('Bread', 'Bakery');
+  assert.deepEqual(store.categoryStyles, { Bread: { icon: 'bread', color: 'honey' } });
+  await store.saveCategory('Bread', 'Bread', { icon: 'nope', color: 'sky' });
+  assert.deepEqual(store.categoryStyles, { Bread: { color: 'sky' } }, 'only what the app can draw');
+  await store.saveCategory('Bread', 'Bread', { icon: '', color: '' });
+  assert.deepEqual(store.categoryStyles, {}, 'a look can be taken off again');
+  await store.saveCategory('Bread', 'Bread', { icon: 'bread' });
+  const { store: loaded } = await register(repository, { currency: 'EUR' });
+  assert.deepEqual(loaded.categoryStyles, { Bread: { icon: 'bread' } });
+  await loaded.removeCategory('Bread');
+  assert.deepEqual(loaded.categoryStyles, {});
+});

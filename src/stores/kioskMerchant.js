@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { toRaw } from 'vue';
 import { createKioskMerchantStorage } from '../services/kioskMerchantStorage.js';
+import { normalizeCategoryStyle } from '../utils/kioskIcons.js';
 import {
   cloneKiosk, emptyKioskDraft, emptyKioskMerchant, exportKioskBundle, kioskCount,
   kioskCurrency, kioskDraftHasValue, kioskError, kioskIdentity, kioskSalesCsv,
@@ -50,6 +51,8 @@ export const useKioskMerchantStore = defineStore('kioskMerchant', {
   getters: {
     products: state => state.data.products,
     categories: state => state.data.categories,
+    /** How a category looks, by its name: `{ icon?, color? }` (utils/kioskIcons). */
+    categoryStyles: state => state.data.categoryStyles || {},
     catalogCurrency: state => state.data.catalogCurrency,
     setupCompleted: state => state.data.setupCompleted,
     entryMode: state => state.data.entryMode,
@@ -169,7 +172,8 @@ export const useKioskMerchantStore = defineStore('kioskMerchant', {
       });
     },
     async removeProduct(id) { return this._change(data => { data.products = data.products.filter(p => p.id !== id); return true; }); },
-    async saveCategory(name, previous = null) {
+    /** Add a category, or rename one. `style` is its look, `{ icon?, color? }`; left out, the look stays as it is. */
+    async saveCategory(name, previous = null, style = undefined) {
       name = kioskText(name);
       if (!name) throw kioskError('KIOSK_INVALID_DATA', 'Give the category a name.');
       return this._change(data => {
@@ -177,6 +181,12 @@ export const useKioskMerchantStore = defineStore('kioskMerchant', {
         if (data.categories.some(category => category.toLocaleLowerCase() === name.toLocaleLowerCase() && category !== previous)) throw kioskError('KIOSK_CATEGORY_EXISTS', 'This category already exists.');
         data.categories = previous ? data.categories.map(category => category === previous ? name : category) : [...data.categories, name];
         if (previous) data.products = data.products.map(product => product.category === previous ? { ...product, category: name } : product);
+        // The look goes by the name, so it moves with a rename.
+        const styles = { ...(data.categoryStyles || {}) };
+        const look = style === undefined ? styles[previous] : normalizeCategoryStyle(style);
+        if (previous) delete styles[previous];
+        if (look) styles[name] = look;
+        data.categoryStyles = styles;
         return name;
       });
     },
@@ -184,6 +194,8 @@ export const useKioskMerchantStore = defineStore('kioskMerchant', {
       return this._change(data => {
         if (data.products.some(product => product.category === name)) throw kioskError('KIOSK_CATEGORY_IN_USE', 'Move these products to another category first.');
         data.categories = data.categories.filter(category => category !== name);
+        const { [name]: _removed, ...styles } = data.categoryStyles || {};
+        data.categoryStyles = styles;
         return true;
       });
     },
