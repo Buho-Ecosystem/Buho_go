@@ -38,6 +38,7 @@ export const MIME = Object.freeze({
   xml: 'application/xml',
   pdf: 'application/pdf',
   json: 'application/json',
+  txt: 'text/plain',
 });
 
 /** The share plugin rejects with this message on both platforms when the user closes the sheet. */

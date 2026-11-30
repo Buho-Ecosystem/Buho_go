@@ -1,0 +1,106 @@
+/**
+ * The support log as a person shares it and reads it: which lines a period
+ * covers, the text file that leaves the phone, and the log grouped by day
+ * for the screen.
+ *
+ * Every line here was cleaned when it was kept (services/supportLog.js), so
+ * nothing is added that the log did not already hold, apart from the header:
+ * the app's version, the system it runs on, and each wallet by kind and the
+ * end of its id.
+ *
+ * Pure: the clock, the locale and the words are passed in.
+ */
+
+const HOUR = 60 * 60 * 1000;
+/** How far back each choice reaches; 0 is everything the log holds. */
+export const LOG_PERIODS = Object.freeze({ day: 24 * HOUR, week: 7 * 24 * HOUR, all: 0 });
+export const DEFAULT_LOG_PERIOD = 'day';
+
+/** The first moment a period covers. An unknown period covers the default. */
+export function periodStart(period, now) {
+  const reach = Object.hasOwn(LOG_PERIODS, period) ? LOG_PERIODS[period] : LOG_PERIODS[DEFAULT_LOG_PERIOD];
+  return reach ? now - reach : 0;
+}
+
+/** The lines a period covers, oldest first, as they were given. */
+export function entriesIn(entries, period, now) {
+  const since = periodStart(period, now);
+  return entries.filter((entry) => entry.at >= since && entry.at <= now);
+}
+
+/** How many lines each period covers: `{ day, week, all }`. */
+export function periodCounts(entries, now) {
+  const counts = {};
+  for (const period of Object.keys(LOG_PERIODS)) counts[period] = entriesIn(entries, period, now).length;
+  return counts;
+}
+
+const pad = (value) => String(value).padStart(2, '0');
+/** A moment in universal time, to the second: the same on every phone, so support can line two logs up. */
+const universal = (ms) => new Date(ms).toISOString().replace('T', ' ').replace(/\.\d+Z$/, 'Z');
+/** The phone's own offset from universal time at a moment, as "UTC+01:00". */
+export function utcOffset(ms) {
+  const minutes = -new Date(ms).getTimezoneOffset();
+  const sign = minutes < 0 ? '-' : '+';
+  return `UTC${sign}${pad(Math.floor(Math.abs(minutes) / 60))}:${pad(Math.abs(minutes) % 60)}`;
+}
+
+const PERIOD_NAMES = { day: 'the last 24 hours', week: 'the last 7 days', all: 'everything kept' };
+
+/**
+ * The text file.
+ * @param {object} report
+ * @param {{ at: number, level: string, source: string, text: string }[]} report.entries the lines to share, oldest first
+ * @param {'day'|'week'|'all'} report.period
+ * @param {number} report.now
+ * @param {{ version?: string, platform?: string, system?: string }} [report.app]
+ * @param {Record<string, { kind: string, connected: boolean }>} [report.wallets] utils/supportLogEvents `connectionSnapshot`
+ */
+export function buildSupportReport({ entries, period, now, app = {}, wallets = {} }) {
+  const walletLines = Object.entries(wallets).map(([id, wallet]) => `${wallet.kind} ${String(id).replace(/[^A-Za-z0-9]/g, '').slice(-6)} ${wallet.connected ? 'connected' : 'not connected'}`);
+  const header = [
+    'BuhoGO log for support',
+    `Created: ${universal(now)} (phone time is ${utcOffset(now)})`,
+    `Covers: ${PERIOD_NAMES[period] || PERIOD_NAMES[DEFAULT_LOG_PERIOD]}, ${entries.length} ${entries.length === 1 ? 'line' : 'lines'}`,
+    `App: ${app.version || 'unknown version'} on ${app.platform || 'unknown'}`,
+    `System: ${String(app.system || 'unknown').replace(/[\r\n]+/g, ' ').slice(0, 200)}`,
+    `Wallets: ${walletLines.length ? walletLines.join('; ') : 'none'}`,
+    'Times below are universal time (UTC).',
+    '',
+  ];
+  const lines = entries.map((entry) => `${universal(entry.at)}  ${entry.level.padEnd(5)}  ${entry.source.padEnd(8)}  ${entry.text}`);
+  return [...header, ...lines, ''].join('\n');
+}
+
+/** The file's name: sorts by day, and says what it is in a crowded folder. */
+export function supportReportName(now) {
+  const date = new Date(now);
+  return `buhogo-log-${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}-${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}.txt`;
+}
+
+/** A day on the phone's own calendar, as a number that sorts. */
+const dayOf = (ms) => { const date = new Date(ms); return date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate(); };
+
+/**
+ * The log for the screen: newest day first, and within a day newest line
+ * first, each with the time as the phone's own clock shows it.
+ * @param {{ at: number, level: string, source: string, text: string }[]} entries oldest first
+ * @param {{ now: number, locale: string, today: string, yesterday: string }} with_
+ * @returns {{ key: number, label: string, lines: { at: number, time: string, level: string, source: string, text: string }[] }[]}
+ */
+export function logByDay(entries, { now, locale, today, yesterday }) {
+  const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const calendar = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' });
+  const thisDay = dayOf(now);
+  const before = new Date(now);
+  before.setDate(before.getDate() - 1);
+  const dayBefore = dayOf(before.getTime());
+  const days = new Map();
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    const key = dayOf(entry.at);
+    if (!days.has(key)) days.set(key, { key, label: key === thisDay ? today : key === dayBefore ? yesterday : calendar.format(entry.at), lines: [] });
+    days.get(key).lines.push({ ...entry, time: clock.format(entry.at) });
+  }
+  return [...days.values()];
+}

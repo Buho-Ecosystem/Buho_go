@@ -14,6 +14,13 @@ import { createSparkLifecycle } from './sparkLifecycle.js';
 import { receiptLedger, deliverReceipt, forgetWalletReceipts, trackAppVisibility } from './paymentReceiptsApp.js';
 import * as breezSdk from './breezSdk.js';
 
+/** Where the connection's own record goes: the support log, set once at boot (boot/support-log.js). */
+let sparkEventSink = null;
+/** @param {((entry: object) => void)|null} sink receives each entry of `diag` */
+export function setSparkEventSink(sink) {
+  sparkEventSink = typeof sink === 'function' ? sink : null;
+}
+
 let instance = null;
 let detachTriggers = null;
 
@@ -66,6 +73,11 @@ export function sparkLifecycle() {
 
   instance = createSparkLifecycle({
     store,
+    log: (entry) => {
+      try {
+        sparkEventSink?.(entry);
+      } catch { /* a log line must never break the connection */ }
+    },
     subscribe: breezSdk.subscribe,
     peekEntry: breezSdk.peek,
     syncedEventVerified: () => breezSdk.sparkNetwork()?.answeredRecently() ?? false,

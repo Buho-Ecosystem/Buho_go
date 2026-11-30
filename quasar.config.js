@@ -24,6 +24,9 @@ export default defineConfig((ctx) => {
       // 'launch' lets the launch frame and Android's splash go once the first
       // screen has painted, unless home takes the launch over itself.
       'launch',
+      // 'support-log' starts the log a person can hand to support, early, so
+      // what goes wrong in the boots below is already in it.
+      'support-log',
       'axios',
       'i18n',
       'toasts',
@@ -33,6 +36,9 @@ export default defineConfig((ctx) => {
       // reads them (the kiosk guard, screen privacy, the boot tasks below, the
       // first screen); until it has, the store refuses to save.
       'wallet-store',
+      // 'support-log-wallets' adds the wallets' connections and the payments'
+      // ends to the support log.
+      'support-log-wallets',
       'kiosk',
       'kiosk-payments',
       // 'secure-screen' reconciles the Pinia screen-privacy field

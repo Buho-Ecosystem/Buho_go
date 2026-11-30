@@ -297,6 +297,10 @@
             </template>
           </IdentityRow>
         </IdentityGroup>
+        <!-- The same log as in the app's own Settings; here it is behind the owner PIN. -->
+        <IdentityGroup :title="$t('Help')">
+          <IdentityRow :label="$t('Log for support')" :caption="$t('When something goes wrong, you can send us what happened.')" wrap @click="supportLogOpen = true" />
+        </IdentityGroup>
         <IdentityGroup
           :title="$t('Owner access')"
           :footer="$t('You need your PIN to leave the register. It is never shown.')"
@@ -554,6 +558,7 @@
         </form>
       </q-card>
     </q-dialog>
+    <SupportLogSheet v-model="supportLogOpen" />
     <!-- An icon for a product; an icon and a colour for a category. Picked by looking. -->
     <q-dialog v-model="lookOpen" position="bottom">
       <q-card class="ko-sheet ko-editor">
@@ -650,6 +655,7 @@ import { saveFile } from '../services/fileExport.js'
 import { useKioskPayments } from '../composables/useKioskPayments.js'
 import KioskToolbar from '../components/kiosk/KioskToolbar.vue'
 import KioskProducts from '../components/kiosk/KioskProducts.vue'
+import SupportLogSheet from '../components/settings/SupportLogSheet.vue'
 import KioskIconPicker from '../components/kiosk/KioskIconPicker.vue'
 import { kioskLook } from '../utils/kioskIcons.js'
 import KioskProductDiscountFields from '../components/kiosk/KioskProductDiscountFields.vue'
@@ -706,6 +712,7 @@ export default {
   components: {
     KioskProductDiscountFields,
     KioskIconPicker,
+    SupportLogSheet,
     Icon,
     KioskToolbar,
     KioskProducts,
@@ -742,6 +749,7 @@ export default {
       menuOpen: false,
       editorOpen: false,
       lookOpen: false,
+      supportLogOpen: false,
       discountSheet: { open: false, target: 'shop', draft: discountDraftOf(null), error: '' },
       detailsOpen: false,
       editorType: 'product',
