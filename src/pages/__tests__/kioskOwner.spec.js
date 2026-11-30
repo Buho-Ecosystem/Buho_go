@@ -9,6 +9,7 @@ import * as kioskIcons from '../../utils/kioskIcons.js';
 import * as kioskDiscountLabel from '../../utils/kioskDiscountLabel.js';
 import * as capabilities from '../../utils/walletCapabilities.js';
 import * as amountFormatting from '../../utils/amountFormatting.js';
+import * as paymentAmountInput from '../../utils/paymentAmountInput.js';
 
 const script = readFileSync(new URL('../KioskModePage.vue', import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
 const { code } = transformSync(script, { format: 'cjs' });
@@ -43,6 +44,7 @@ async function mountOwner(ctx, { enabled = true, setupCompleted = enabled, walle
     '@iconify/vue': { Icon: stub },
     quasar: { async copyToClipboard(text) { calls.push(['copy', text]); } },
     '../utils/amountFormatting.js': amountFormatting,
+    '../utils/paymentAmountInput.js': paymentAmountInput,
     '../utils/share.js': { shareContent: async () => ({ success: false, reason: 'unsupported' }) },
     '../services/fileExport.js': { async saveFile(file) { calls.push(['save', file]); } },
     '../composables/useKioskPayments.js': { useKioskPayments: () => ({ ready: Promise.resolve(), async resume(id) { calls.push(['resume', id]); } }) },

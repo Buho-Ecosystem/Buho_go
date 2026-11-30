@@ -214,7 +214,7 @@ export default {
   "A tip of {amount}?": "A tip of {amount}?",
   "That is more than the bill of {amount}.": "That is more than the bill of {amount}.",
   "Yes, that is right": "Yes, that is right",
-  "Discount {percent} %": "Discount {percent} %",
+  "Discount {percent}": "Discount {percent}",
   "Percentage": "Percentage",
   "Fixed amount": "Fixed amount",
   "Use a percentage above 0 and below 100.": "Use a percentage above 0 and below 100.",

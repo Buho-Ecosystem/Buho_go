@@ -1,3 +1,5 @@
+import { decimalMark, formatNumber } from './amountFormatting.js'
+
 /**
  * Normalize a payment draft, never a formatted amount from a balance/receipt.
  * Grouping must be structural; a separator must never silently multiply the
@@ -12,10 +14,14 @@
  * while that decimal is being edited, three digits after it stay a fraction
  * instead of turning ambiguous. A new or pasted value never carries it.
  */
-/** The decimal mark a language writes (`undefined` is the device). */
-export function decimalOf(locale) {
-  try { return new Intl.NumberFormat(locale).formatToParts(1.1).find(part => part.type === 'decimal')?.value || '.' } catch { return '.' }
-}
+const decimalOf = decimalMark
+
+/**
+ * Both ways a number is written, for a field that reads the same on every
+ * phone: a point or a comma may be the decimal, the other one groups. What
+ * could be either ("1.234" in a currency) is refused, never guessed.
+ */
+export const EITHER_MARK = ['en-US', 'de']
 const escaped = token => token === '.' ? '\\.' : token
 const grouped = (value, token) => new RegExp(`^[1-9]\\d{0,2}(?:${escaped(token)}\\d{3})+$`).test(value)
 
@@ -93,7 +99,7 @@ export function formatPaymentAmountDraft(draft, { locale, grouped = false } = {}
   const match = /^(\d+)(?:\.(\d*))?$/.exec(text)
   if (!match) return text
   const [, whole, fraction] = match
-  const integer = grouped ? new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(BigInt(whole)) : whole
+  const integer = grouped ? formatNumber(BigInt(whole), { locale }) : whole
   return fraction === undefined ? integer : `${integer}${decimalOf(locale)}${fraction}`
 }
 

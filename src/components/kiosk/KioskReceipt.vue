@@ -16,7 +16,7 @@
     </div>
     <div v-if="hasExtras" class="kiosk-receipt__totals">
       <div><span>{{ $t('Items') }}</span><strong>{{ figures.subtotal }}</strong></div>
-      <div v-if="figures.discount"><span>{{ figures.discountPercent ? $t('Discount {percent} %', { percent: figures.discountPercent.toLocaleString($i18n.locale) }) : $t('Discount') }}</span><strong>-{{ figures.discount }}</strong></div>
+      <div v-if="figures.discount"><span>{{ figures.discountPercent ? $t('Discount {percent}', { percent: formatPercent(figures.discountPercent) }) : $t('Discount') }}</span><strong>-{{ figures.discount }}</strong></div>
       <div v-if="sale.tipSats || sale.tipMinor"><span>{{ $t('Tip') }}</span><strong>{{ figures.tip }}</strong></div>
       <div v-if="sale.roundUpSats || sale.roundUpMinor"><span>{{ $t('Round-up') }}</span><strong>{{ figures.roundUp }}</strong></div>
     </div>
@@ -26,6 +26,7 @@
 <script>
 import { Icon } from '@iconify/vue';
 import { kioskReceiptFigures } from '../../utils/kioskMerchant.js';
+import { formatPercent } from '../../utils/amountFormatting.js';
 
 /** An immutable receipt snapshot. Details, labels, printing and export belong to the owner's More menu. */
 export default {
@@ -55,6 +56,7 @@ export default {
     },
   },
   methods: {
+    formatPercent,
     lineLabel(item, index) {
       return this.formatItemTotal ? this.formatItemTotal(item) : this.figures.items[index].line;
     },

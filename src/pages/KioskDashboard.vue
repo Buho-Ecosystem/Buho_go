@@ -245,7 +245,6 @@
           :fiat-rate="fiatRate"
           :exact-sats="draft.exactSats"
           :bip177="store.useBip177Format !== false"
-          :locale="$i18n.locale"
           :disabled="busy"
           @update:model-value="editAmount"
           @swap-unit="swapAmount"
@@ -511,7 +510,7 @@ import {
 } from '../utils/kioskMerchant.js'
 import { keypadSats } from '../utils/amountKeypad.js'
 import { freshRate } from '../utils/fiatCurrencies.js'
-import { formatAmount } from '../utils/amountFormatting.js'
+import { decimalMark as phoneDecimalMark, formatAmount, formatPercent } from '../utils/amountFormatting.js'
 import { productDiscountLabel } from '../utils/kioskDiscountLabel.js'
 import { kioskLook } from '../utils/kioskIcons.js'
 import { discountAt, withProductDiscounts } from '../utils/kioskDiscount.js'
@@ -648,7 +647,7 @@ export default defineComponent({
     )
     const quotedLabel = quote =>
       quote?.subtotalMinor > 0 && (isFiatMode.value || entryMode.value === 'products')
-        ? formatKioskMoney(quote.subtotalMinor, quote.currency, proxy.$i18n.locale)
+        ? formatKioskMoney(quote.subtotalMinor, quote.currency)
         : displaySats(quote?.baseSats || 0)
     const chargeLabel = computed(() =>
       !walletReady.value
@@ -662,7 +661,7 @@ export default defineComponent({
     )
     const paymentAmount = computed(() =>
       paymentShowsFiat.value
-        ? formatKioskMoney(activeOrder.value.totalMinor, activeOrder.value.currency, proxy.$i18n.locale)
+        ? formatKioskMoney(activeOrder.value.totalMinor, activeOrder.value.currency)
         : displaySats(invoiceData.value?.amountSats || billQuote.value?.totalSats || 0)
     )
     const kioskWalletName = computed(() => store.kioskWallet?.name || t('Register'))
@@ -876,7 +875,7 @@ export default defineComponent({
     }
     function orderAmount(order) {
       return order.totalMinor != null && order.items.some(item => item.unit === 'fiat')
-        ? formatKioskMoney(order.totalMinor, order.currency, proxy.$i18n.locale)
+        ? formatKioskMoney(order.totalMinor, order.currency)
         : displaySats(order.totalSats)
     }
     // Saved baskets and waiting payments, one line for both.
@@ -965,29 +964,29 @@ export default defineComponent({
       }
     }
     function productDiscount(product) {
-      return productDiscountLabel(product, { now: clock.value, money: (minor, currency) => formatKioskMoney(minor, currency, proxy.$i18n.locale), t, locale: proxy.$i18n.locale })
+      return productDiscountLabel(product, { now: clock.value, money: formatKioskMoney, t, locale: proxy.$i18n.locale })
     }
     /** A basket line's icon and its category's colour: the product's as it is now, else the line's own category. */
     function lookOf(item) {
       return kioskLook(merchant.products.find(product => product.id === item.productId) || item, merchant.categoryStyles)
     }
-    const fullUnitPrice = item => formatKioskMoney(item.priceMinor, item.currency, proxy.$i18n.locale)
+    const fullUnitPrice = item => formatKioskMoney(item.priceMinor, item.currency)
     /** Up to this many different products, the basket shows what is in it; with more it is a button with a count. */
     const BASKET_CHIPS = 4
     const basketShowsContents = computed(() => basketHasItems.value && draft.value.items.length <= BASKET_CHIPS)
     const basketLabel = computed(() => `${t('Basket')}, ${count(itemCount.value, '1 item', '{n} items')}`)
     function productPrice(product) {
-      return formatKioskMoney(product.priceMinor, product.currency, proxy.$i18n.locale)
+      return formatKioskMoney(product.priceMinor, product.currency)
     }
     function unitPrice(item) {
       return item.unit === 'sats'
         ? displaySats(item.unitSats)
-        : formatKioskMoney(itemUnitMinor(charged(item)), item.currency, proxy.$i18n.locale)
+        : formatKioskMoney(itemUnitMinor(charged(item)), item.currency)
     }
     function itemPrice(item) {
       return item.unit === 'sats'
         ? displaySats(item.unitSats * item.qty)
-        : formatKioskMoney(itemUnitMinor(charged(item)) * item.qty, item.currency, proxy.$i18n.locale)
+        : formatKioskMoney(itemUnitMinor(charged(item)) * item.qty, item.currency)
     }
     const basketDisplay = computed(() =>
       basketQuote.value
@@ -995,8 +994,7 @@ export default defineComponent({
         : draft.value.items.every(item => item.unit === 'fiat')
           ? formatKioskMoney(
               basketItems.value.reduce((sum, item) => sum + itemUnitMinor(item) * item.qty, 0),
-              fiatCurrency.value,
-              proxy.$i18n.locale
+              fiatCurrency.value
             )
           : t('Price unavailable')
     )
@@ -1005,7 +1003,7 @@ export default defineComponent({
       if (!item) return ''
       return item.unit === 'sats'
         ? displaySats(item.unitSats)
-        : formatKioskMoney(item.priceMinor, item.currency, proxy.$i18n.locale)
+        : formatKioskMoney(item.priceMinor, item.currency)
     })
     // What Charge takes: the basket and a typed amount not yet added.
     const chargeTotalLabel = computed(() =>
@@ -1017,9 +1015,7 @@ export default defineComponent({
     // Tips are asked after Charge; round-up targets are part of the tip
     // screen, so they are offered only with tipping on.
     const offersTip = computed(() => store.kioskTipEnabled)
-    const decimalMark = computed(
-      () => new Intl.NumberFormat(proxy.$i18n.locale).formatToParts(1.1).find(part => part.type === 'decimal')?.value || '.'
-    )
+    const decimalMark = phoneDecimalMark()
     /**
      * The bill the tip screen asks about, in the unit it was rung up in:
      * cents for a bill in the till's currency, sats for one keyed in Bitcoin.
@@ -1032,7 +1028,7 @@ export default defineComponent({
       return {
         fiat,
         units: fiat ? quote.totalMinor : quote.totalSats,
-        format: units => (fiat ? formatKioskMoney(units, quote.currency, proxy.$i18n.locale) : displaySats(units))
+        format: units => (fiat ? formatKioskMoney(units, quote.currency) : displaySats(units))
       }
     })
     /** A sale's discount as KioskDiscountTag takes it, or null: its rate (a percentage) and what it saves. */
@@ -1040,8 +1036,8 @@ export default defineComponent({
       if (!sale?.discountSats) return null
       const fiat = sale.discountMinor > 0 && sale.items.some(item => item.unit === 'fiat')
       return {
-        rate: sale.discount?.kind === 'percent' ? `${sale.discount.percent.toLocaleString(proxy.$i18n.locale)}\u00a0%` : '',
-        amount: fiat ? formatKioskMoney(sale.discountMinor, sale.currency, proxy.$i18n.locale) : displaySats(sale.discountSats)
+        rate: sale.discount?.kind === 'percent' ? formatPercent(sale.discount.percent) : '',
+        amount: fiat ? formatKioskMoney(sale.discountMinor, sale.currency) : displaySats(sale.discountSats)
       }
     }
     /** The sale on the keypad as it would be charged with the till's discount, or null without one. */
@@ -1052,7 +1048,7 @@ export default defineComponent({
         const sale = buildSaleSnapshot({ items: chargeItems.value, currency: fiatCurrency.value, rate: fiatRate.value, walletId: store.kioskWalletId || 'till', discount: shopDiscount.value })
         if (!sale.discountSats) return null
         const fiat = sale.totalMinor > 0 && (isFiatMode.value || entryMode.value === 'products')
-        return { tag: discountTagOf(sale), full: quotedLabel(quote), charged: fiat ? formatKioskMoney(sale.totalMinor, sale.currency, proxy.$i18n.locale) : displaySats(sale.totalSats) }
+        return { tag: discountTagOf(sale), full: quotedLabel(quote), charged: fiat ? formatKioskMoney(sale.totalMinor, sale.currency) : displaySats(sale.totalSats) }
       } catch {
         return null
       }
@@ -1335,8 +1331,8 @@ export default defineComponent({
         delete document.body.dataset.kioskPrint
       }
     }
-    const money = (minor, currency) => formatKioskMoney(minor, currency, proxy.$i18n.locale)
-    const count = (n, one, many) => kioskCountLabel(t, n, one, many, proxy.$i18n.locale)
+    const money = formatKioskMoney
+    const count = (n, one, many) => kioskCountLabel(t, n, one, many)
     // The receipt on screen is what the customer sees; sharing hands them the same lines as text.
     async function shareCurrentReceipt() {
       if (activeOrder.value?.status !== 'paid') return

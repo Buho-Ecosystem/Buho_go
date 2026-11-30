@@ -750,7 +750,7 @@ test('the limits line names the range before the first digit, waits below the mi
     await vm.loadFiatRates()
     typed(vm, '')
     vm.toggleCurrency()
-    const eur = (value) => `EUR ${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+    const eur = (value) => amountFormatting.formatFiatAmount(value, 'EUR')
     assert.equal(vm.limitsLine, `Between ${eur(0.8)} and ${eur(400)}`)
     walletState.useBip177Format = false
     assert.equal(sheet(range).limitsLine, `Between ${n(1000)}\u00a0sats and ${n(500000)}\u00a0sats`)

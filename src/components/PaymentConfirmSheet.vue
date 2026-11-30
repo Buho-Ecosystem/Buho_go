@@ -581,9 +581,8 @@
 import { useWalletStore } from '../stores/wallet'
 import { mapState } from 'pinia'
 import { fiatRatesService } from '../utils/fiatRates.js'
-import { approximately, formatAmount, formatFiatAmount, formatPaymentAmount, paymentAmountParts, fiatDecimals } from '../utils/amountFormatting.js'
-import { normalizePaymentAmountInput, formatPaymentAmountDraft, caretAcrossGrouping, decimalOf } from '../utils/paymentAmountInput.js'
-import { FIAT_SYMBOLS } from '../utils/fiatCurrencies.js'
+import { approximately, decimalMark, formatAmount, formatFiatAmount, formatNumber, formatPaymentAmount, paymentAmountParts, fiatDecimals } from '../utils/amountFormatting.js'
+import { normalizePaymentAmountInput, formatPaymentAmountDraft, caretAcrossGrouping } from '../utils/paymentAmountInput.js'
 import { keptAmount, switchAmountUnit } from '../utils/amountSwitch.js'
 import SlideToSend from './SlideToSend.vue'
 import BrantaVerificationDetails from './BrantaVerificationDetails.vue'
@@ -1020,9 +1019,6 @@ export default {
     fiatCurrencyCode() {
       return (this.preferredFiatCurrency || 'USD').toUpperCase()
     },
-    fiatSymbol() {
-      return FIAT_SYMBOLS[this.fiatCurrencyCode] || (this.fiatCurrencyCode + ' ')
-    },
     /**
      * The price every fiat figure here is converted with: the display
      * currency's rate as the rates service judges it current (at most an
@@ -1095,10 +1091,10 @@ export default {
     },
 
     amountPlaceholder() {
-      if (this.isLocalDenomination) return this.payoutCurrency.decimals > 0 ? '0.00' : '0'
+      if (this.isLocalDenomination) return formatNumber(0, { digits: this.payoutCurrency.decimals > 0 ? 2 : 0 })
       if (this.currentCurrency === 'sats') return '0'
-      if (this.currentCurrency === 'btc')  return '0.00000000'
-      return (0).toFixed(fiatPrecision(this))
+      if (this.currentCurrency === 'btc')  return formatNumber(0, { digits: 8 })
+      return formatNumber(0, { digits: fiatPrecision(this) })
     },
 
     // The red line under the amount: only an amount that cannot be read.
@@ -1183,14 +1179,14 @@ export default {
     limitFigures() {
       if (this.isLocalDenomination) {
         const { maxSendable, code } = this.payoutCurrency
-        const written = (amount) => (amount ? `${amount.toLocaleString()}\u00a0${code}` : '')
+        const written = (amount) => (amount ? `${formatNumber(amount, { maxDigits: 3 })}\u00a0${code}` : '')
         return { min: written(this.localMinimum), max: written(maxSendable) }
       }
       const figures = (written) => ({ min: this.minSats ? written(this.minSats, Math.ceil) : '', max: this.maxSats ? written(this.maxSats, Math.floor) : '' })
       // No current rate: the sat bounds below.
       if (this.denominationMode === 'fiat' && this.fiatRate) {
         const scale = 10 ** fiatPrecision(this)
-        return figures((sats, round) => formatFiatAmount(round(sats * this.fiatRate / 100000000 * scale) / scale, this.fiatCurrencyCode, { symbol: this.fiatSymbol }))
+        return figures((sats, round) => formatFiatAmount(round(sats * this.fiatRate / 100000000 * scale) / scale, this.fiatCurrencyCode))
       }
       if (this.denominationMode === 'btc') return figures((sats) => formatPaymentAmount(sats, { kind: 'btc' }))
       // The same form as the amount, the fee and the total: "₿ 1" or "1 sats".
@@ -1254,7 +1250,7 @@ export default {
       const randAbove = this.fiatCurrencyCode === 'ZAR' && this.currentCurrency === 'sats'
         && !this.isLocalDenomination && !!this.fiatEquivalent
       if (randAbove) return ''
-      return `${FIAT_SYMBOLS.ZAR || 'R'}${z}`
+      return formatFiatAmount(Number(z), 'ZAR')
     },
 
     // ───── Fee estimate ─────
@@ -1377,7 +1373,7 @@ export default {
         return `≈\u00a0${formatPaymentAmount(sats, { kind: 'sats', bip177: !!this.useBip177Format })}`
       }
       const currency = this.fiatCurrencyCode
-      return approximately(formatFiatAmount(sats * rate / 100000000, currency, { symbol: FIAT_SYMBOLS[currency] }))
+      return approximately(formatFiatAmount(sats * rate / 100000000, currency))
     },
 
     // A converted figure says so on the anchor too, not only in the rows.
@@ -1837,7 +1833,7 @@ export default {
         : this.isLocalDenomination ? this.payoutCurrency.decimals || 0 : fiatPrecision(this)
       const input = event?.target
       const result = normalizePaymentAmountInput(this.displayAmount, {
-        locales: amountLocales(this), precision, caret: input?.selectionStart, decimalMark: decimalEdit ? decimalOf() : null,
+        locales: amountLocales(this), precision, caret: input?.selectionStart, decimalMark: decimalEdit ? decimalMark() : null,
       })
       this.amountInputError = !!result.error
       this.amountInputPartial = !result.error && !result.complete

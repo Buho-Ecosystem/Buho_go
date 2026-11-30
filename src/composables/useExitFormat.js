@@ -1,15 +1,16 @@
 /**
  * Formatting shared by the emergency exit surfaces. Numbers always come
  * from a quote or the chain; these helpers only shape them for a sentence,
- * in the person's locale.
+ * numbers as the phone writes them, dates in the app's language.
  */
 import { isSameDay } from '../utils/exitKit.js';
+import { formatNumber } from '../utils/amountFormatting.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
-export function formatSats(value, locale) {
-  return Math.round(Number(value || 0)).toLocaleString(locale);
+export function formatSats(value) {
+  return formatNumber(Math.round(Number(value || 0)));
 }
 
 export function formatDay(timestamp, locale) {

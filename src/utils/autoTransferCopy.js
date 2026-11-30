@@ -8,28 +8,22 @@
  * no "withdrawal" for what is a transfer.
  */
 
-import { formatSatoshis } from './amountFormatting.js';
+import { formatFiatAmount, formatSatoshis } from './amountFormatting.js';
 import { abbreviateDestination } from './clipboardSuggestion.js';
 import { DESTINATION_KIND, OUTCOME, PAUSED, isStuckWait, ruleStatus } from './autoTransfer.js';
 
 /**
  * @typedef {object} CopyContext
  * @property {(key: string, values?: object) => string} t
- * @property {string} [locale]
+ * @property {string} [locale]    the app's language, for words and dates
  * @property {boolean} [bip177]   the app's ₿ format (else "sats")
  * @property {object[]} [wallets]
  */
 
-/** An amount as typed: "$500.00" or "₿ 500,000" / "500,000 sats". */
-export function formatRuleAmount(amount, { locale = 'en-US', bip177 = true } = {}) {
+/** An amount as typed, as the phone writes it: "$500.00" or "₿ 500,000" / "500,000 sats". */
+export function formatRuleAmount(amount, { bip177 = true } = {}) {
   if (!amount) return '';
-  if (amount.fiat != null) {
-    try {
-      return new Intl.NumberFormat(locale, { style: 'currency', currency: amount.currency }).format(amount.fiat);
-    } catch {
-      return `${amount.fiat} ${amount.currency}`;
-    }
-  }
+  if (amount.fiat != null) return formatFiatAmount(amount.fiat, amount.currency);
   return formatSatoshis(amount.sats, bip177);
 }
 

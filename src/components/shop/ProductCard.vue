@@ -52,6 +52,7 @@
 
 <script>
 import { Icon } from '@iconify/vue';
+import { formatNumber } from '../../utils/amountFormatting.js';
 import { ORDER_KIND } from '../../services/nadanada/orders.js';
 
 /**
@@ -152,13 +153,7 @@ export default {
       const useGb = bytes >= 1e9;
       const value = useGb ? bytes / 1e9 : bytes / 1e6;
       const digits = value < 10 && !Number.isInteger(value) ? 1 : 0;
-      let text;
-      try {
-        text = new Intl.NumberFormat(this.$i18n?.locale || undefined, {
-          maximumFractionDigits: digits,
-        }).format(value);
-      } catch { text = value.toFixed(digits); }
-      return `${text} ${useGb ? 'GB' : 'MB'}`;
+      return `${formatNumber(value, { maxDigits: digits })} ${useGb ? 'GB' : 'MB'}`;
     },
 
     shortDate(iso) {

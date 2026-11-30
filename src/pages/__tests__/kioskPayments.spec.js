@@ -175,7 +175,7 @@ test('a discount comes off before the tip is asked, and every screen is given th
   assert.equal(h.vm.state, 'tipping');
   assert.equal(h.vm.tipBill.units, 900, 'the tip is asked about the discounted bill');
   const tag = h.vm.discountTagOf(h.vm.billQuote);
-  assert.match(tag.rate, /^10\s%$/);
+  assert.match(tag.rate, /^10\s?%$/, 'the percentage as the phone writes it');
   await h.vm.createCharge({ type: 'percent', units: 90, percent: 10 }); await h.settle();
   assert.equal(h.created[0].amount, 990);
   const sale = h.merchant.currentOrder;

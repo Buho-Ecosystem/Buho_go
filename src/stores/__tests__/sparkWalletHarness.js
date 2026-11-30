@@ -30,6 +30,7 @@ import * as nwcAtRest from '../../utils/nwcAtRest.js';
 import * as trackedSendService from '../../services/trackedSend.js';
 import * as openSendLookup from '../../services/openSendLookup.js';
 import { loadOpenSends } from './openSendsHarness.js';
+import * as amountFormatting from '../../utils/amountFormatting.js';
 
 export const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 export const OTHER_PHRASE = 'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong';
@@ -204,7 +205,7 @@ export function createHarness({ evidence = {}, connect = null, storage = {}, exi
     '../boot/i18n': { i18n: { global: { t: (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? name) } } },
     '../utils/claimedDeposits.js': { createClaimedDepositRegistry: () => ({ has: () => false, add() {} }) },
     '../utils/txCache.js': { clearCachedTransactions: () => {} },
-    '../utils/fiatRates.js': { fiatRatesService: { formatFiatAmount: (amount, currency) => `${currency} ${amount.toFixed(2)}` } },
+    '../utils/amountFormatting.js': amountFormatting,
     './cloudBackup.js': { useCloudBackupStore: () => ({ noteWalletsChanged: () => { calls.backupNotes += 1; } }) },
     ...extraDeps,
   };

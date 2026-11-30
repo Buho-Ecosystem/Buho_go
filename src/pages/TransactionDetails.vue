@@ -727,8 +727,7 @@
 
 <script>
 import { fiatRatesService } from '../utils/fiatRates.js';
-import { fiatSymbol } from '../utils/fiatCurrencies.js';
-import { approximately, formatAmount, formatAmountWithPrefix, plainSpaces } from '../utils/amountFormatting.js';
+import { approximately, formatAmount, formatAmountWithPrefix, formatFiatAmount, plainSpaces, formatNumber } from '../utils/amountFormatting.js';
 import { useWalletStore } from '../stores/wallet';
 import { useAddressBookStore } from '../stores/addressBook';
 import { useTransactionMetadataStore } from '../stores/transactionMetadata';
@@ -1765,7 +1764,7 @@ export default {
 
     /** Currency-symbol formatting shared by the fiat rows. */
     formatFiatValue(amount, currency) {
-      return fiatRatesService.formatFiatAmount(Number(amount), currency || 'USD');
+      return formatFiatAmount(Number(amount), currency || 'USD');
     },
 
     /**
@@ -1775,10 +1774,8 @@ export default {
     getSettlementRateDisplay() {
       const snap = this.transaction?.fiatAtSettlement;
       if (!snap || !Number.isFinite(Number(snap.rate))) return null;
-      // The device's number format, as every fiat figure.
-      const formatted = Number(snap.rate).toLocaleString(undefined, { maximumFractionDigits: 0 });
-      const symbol = snap.currency ? fiatSymbol(snap.currency) : '';
-      return `${symbol}${formatted}`;
+      // Written as every fiat figure, in whole units.
+      return snap.currency ? formatFiatAmount(Number(snap.rate), snap.currency, { digits: 0 }) : formatNumber(Number(snap.rate));
     },
 
     /**

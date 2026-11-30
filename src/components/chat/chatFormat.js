@@ -4,6 +4,7 @@
  */
 
 import { REQUEST_STATE } from '../../services/dm/constants.js'
+import { formatAmount } from '../../utils/amountFormatting.js'
 
 /** Emoji offered in the message menu, in display order. */
 export const REACTION_EMOJIS = Object.freeze(['👍', '❤️', '😂', '🙏', '🎉'])
@@ -46,10 +47,9 @@ export function formatWhen(unixSeconds, nowMs = Date.now(), locale) {
   })
 }
 
-/** "5,000 sats" or "₿ 5,000" (the user's BIP-177 setting). Sats are whole numbers. */
-export function formatSats(amountSats, bip177 = true, locale) {
-  const formatted = Math.abs(Number.isFinite(amountSats) ? amountSats : 0).toLocaleString(locale)
-  return bip177 ? `₿ ${formatted}` : `${formatted} sats`
+/** "5,000 sats" or "₿ 5,000" (the user's BIP-177 setting), as every Bitcoin amount is written. */
+export function formatSats(amountSats, bip177 = true) {
+  return formatAmount(Number.isFinite(amountSats) ? amountSats : 0, bip177)
 }
 
 /**

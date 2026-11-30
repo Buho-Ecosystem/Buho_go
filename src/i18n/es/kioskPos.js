@@ -214,7 +214,7 @@ export default {
   "A tip of {amount}?": "¿Una propina de {amount}?",
   "That is more than the bill of {amount}.": "Es más que la cuenta de {amount}.",
   "Yes, that is right": "Sí, es correcto",
-  "Discount {percent} %": "Descuento {percent} %",
+  "Discount {percent}": "Descuento {percent}",
   "Percentage": "Porcentaje",
   "Fixed amount": "Importe fijo",
   "Use a percentage above 0 and below 100.": "Usa un porcentaje mayor que 0 y menor que 100.",

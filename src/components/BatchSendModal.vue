@@ -218,7 +218,7 @@
                   type="text"
                   inputmode="decimal"
                   class="amount-input"
-                  :placeholder="currency === 'sats' ? '0' : (0).toFixed(fiatDigits)"
+                  :placeholder="amountPlaceholder"
                   @input="onAmountInput"
                   @blur="formatAmount"
                 />
@@ -669,7 +669,7 @@
 import { assertPaymentInput } from '../utils/lud23.js';
 import { ref, computed, watch, nextTick, getCurrentInstance } from 'vue'
 import { normalizePaymentAmountInput, formatPaymentAmountDraft } from '../utils/paymentAmountInput.js'
-import { approximately, formatPaymentAmount, fiatDecimals } from '../utils/amountFormatting.js'
+import { approximately, formatNumber, formatPaymentAmount, fiatDecimals } from '../utils/amountFormatting.js'
 import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, feeReserveSats, paymentFeeText, paymentTotalText } from '../utils/payingWallets.js'
 import { canWalletPay } from '../utils/walletCapabilities'
 import { useQuasar } from 'quasar'
@@ -816,9 +816,18 @@ const hasSparkOnlySelected = computed(() => {
 const typedBeforeSwitch = computed(() => keptAmount(amountKept.value, { value: amountDisplay.value, unit: currency.value }))
 /** An amount below fiat's last digit converts to "0.00": the field says "less than" instead. */
 const showsTinyAmount = computed(() => !!typedBeforeSwitch.value && currency.value === 'fiat' && !(Number(amountDisplay.value) > 0))
-const amountFieldValue = computed(() => (showsTinyAmount.value
-  ? `<\u00a0${formatPaymentAmountDraft((10 ** -fiatDigits.value).toFixed(fiatDigits.value))}`
-  : amountDisplay.value))
+const amountPlaceholder = computed(() => formatNumber(0, { digits: currency.value === 'sats' ? 0 : fiatDigits.value }))
+/**
+ * The field in the phone's number format: a draft that reads one way only
+ * ("2.50") is written with the phone's decimal mark, as the send field does.
+ * Anything else stays exactly as typed.
+ */
+const amountFieldValue = computed(() => {
+  if (showsTinyAmount.value) return `<\u00a0${formatPaymentAmountDraft((10 ** -fiatDigits.value).toFixed(fiatDigits.value))}`
+  const typed = amountDisplay.value
+  const read = normalizePaymentAmountInput(typed, { locales: [proxy.$i18n?.locale, undefined], precision: currency.value === 'sats' ? 0 : fiatDigits.value })
+  return !read.error && read.value === typed ? formatPaymentAmountDraft(typed) : typed
+})
 
 const amountPerRecipient = computed(() => {
   if (reviewedAmount.value !== null) return reviewedAmount.value

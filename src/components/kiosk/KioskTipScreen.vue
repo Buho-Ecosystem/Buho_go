@@ -53,7 +53,7 @@
           :disabled="!interactive"
           @click="choice = { type: 'percent', percent: option.percent }"
         >
-          <span class="tip-tile-main">{{ option.percent }}%</span>
+          <span class="tip-tile-main">{{ formatPercent(option.percent) }}</span>
           <span class="tip-tile-sub">{{ written(option.tip) }}</span>
         </button>
         <button
@@ -155,6 +155,7 @@
 import { computed, ref, watch } from 'vue'
 import KioskDiscountTag from './KioskDiscountTag.vue'
 import { keyOwnTotal, ownTotalState, readOwnTotal, tipOf, tipOffer } from '../../utils/kioskTips.js'
+import { formatPercent } from '../../utils/amountFormatting.js'
 
 const props = defineProps({
   /** The bill after a discount, in its smallest unit: cents, or sats. */

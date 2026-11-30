@@ -109,7 +109,7 @@ export default {
     category() { this.scrollTo(0); },
     scrollTop(value) { this.scrollTo(value); },
     basketCount(value, old) {
-      if (value !== old && !this.manage) this.announcement = kioskCountLabel((key, values) => this.$t(key, values), value, '1 item in basket', '{n} items in basket', this.$i18n.locale);
+      if (value !== old && !this.manage) this.announcement = kioskCountLabel((key, values) => this.$t(key, values), value, '1 item in basket', '{n} items in basket');
     },
   },
   mounted() { this.scrollTo(this.scrollTop); },
