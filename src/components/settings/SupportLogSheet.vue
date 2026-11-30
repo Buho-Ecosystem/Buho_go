@@ -4,15 +4,15 @@
 
   Three views in one sheet:
   - main: what is in the log and what never is, as two short lists; how far
-    back to share; View log; Share; and the one sentence that protects people
-    from someone posing as support.
+    back to share; View log; Share and Save file; and the one sentence that
+    protects people from someone posing as support.
   - log: the lines themselves, by day, readable before anything is shared;
     all of them or only the problems.
   - clear: asked once, saying what is lost.
 
   What is shown is what is shared: both come from the same lines, cut by the
-  same period (utils/supportReport.js). Nothing is ever sent on its own; the
-  phone's share sheet is the only way out.
+  same period (utils/supportReport.js). Nothing is ever sent on its own: the
+  phone's share sheet and its save dialog are the only ways out.
 -->
 <template>
   <q-dialog
@@ -70,9 +70,14 @@
         <p v-if="!count" class="log-note" role="status">{{ emptyNote }}</p>
         <p v-if="problem" class="log-note log-note--problem" role="alert">{{ problem }}</p>
 
-        <button type="button" class="log-primary" :disabled="!count || sharing" @click="share">
-          <q-spinner v-if="sharing" size="20px" />
+        <!-- Two ways out, both in the person's hands: to another app, or into a file on the phone. -->
+        <button v-if="canShare" type="button" class="log-primary" :disabled="!count || !!handing" @click="handOver('share')">
+          <q-spinner v-if="handing === 'share'" size="20px" />
           <template v-else><Icon icon="tabler:share-2" width="20" height="20" />{{ $t('Share log') }}</template>
+        </button>
+        <button type="button" :class="canShare ? 'log-secondary' : 'log-primary'" :disabled="!count || !!handing" @click="handOver('save')">
+          <q-spinner v-if="handing === 'save'" size="20px" />
+          <template v-else><Icon icon="tabler:download" width="20" height="20" />{{ $t('Save file') }}</template>
         </button>
         <!-- A share sheet cannot fill in who the mail goes to: the address is here to read and to copy. -->
         <button type="button" class="log-address" :aria-label="$t('Copy {address}', { address: SUPPORT_ADDRESS })" @click="copyAddress">
@@ -146,7 +151,10 @@ const open = computed({ get: () => props.modelValue, set: (value) => emit('updat
 const view = ref('main');
 const period = ref(DEFAULT_LOG_PERIOD);
 const problemsOnly = ref(false);
-const sharing = ref(false);
+/** Which hand-over is running: 'share', 'save' or ''. */
+const handing = ref('');
+/** Whether this phone or browser can hand a file to another app at all. */
+const canShare = canShareFile({ filename: 'log.txt', data: 'log', mimeType: MIME.txt });
 const problem = ref('');
 /** The log as it stood when the sheet opened, and that moment: every figure on the sheet goes by these two. */
 const entries = ref([]);
@@ -174,10 +182,15 @@ const days = computed(() => logByDay(
   { now: now.value, locale: proxy.$i18n.locale, today: t('Today'), yesterday: t('Yesterday') }
 ));
 
-/** The file is built from the lines the sheet shows, and handed to the phone's share sheet. */
-async function share() {
-  if (sharing.value || !count.value) return;
-  sharing.value = true;
+/**
+ * Build the file from the lines the sheet shows, and hand it over: to
+ * another app through the share sheet, or into a file where the person
+ * chooses. Closing either dialog is not an error and changes nothing.
+ * @param {'share'|'save'} way
+ */
+async function handOver(way) {
+  if (handing.value || !count.value) return;
+  handing.value = way;
   problem.value = '';
   try {
     let version = '';
@@ -197,14 +210,21 @@ async function share() {
         code,
       }),
     };
-    const mail = supportMail({ code, version, platform, t });
-    // Where files cannot be shared (some browsers), the file is saved instead.
-    if (canShareFile(file)) await shareFile({ ...file, title: mail.subject, text: mail.text });
-    else await saveFile(file);
-  } catch {
-    problem.value = t("The file couldn't be shared. Try again.");
+    if (way === 'share') {
+      const mail = supportMail({ code, version, platform, t });
+      await shareFile({ ...file, title: mail.subject, text: mail.text });
+    } else {
+      const { saved } = await saveFile(file);
+      if (saved) $q.notify({ message: t('Log saved'), timeout: 2500, position: 'top' });
+    }
+  } catch (error) {
+    problem.value = way === 'share'
+      ? t("The file couldn't be shared. Try again.")
+      : error?.code === 'UNAVAILABLE'
+        ? t('This device has no app for saving files. Use Share instead.')
+        : t("The file couldn't be saved. Try again.");
   } finally {
-    sharing.value = false;
+    handing.value = '';
   }
 }
 
@@ -262,6 +282,9 @@ function clear() {
 .log-primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 54px; margin-top: 4px; border: 0; border-radius: 14px; background: var(--btn-primary-bg); color: var(--btn-primary-fg); font: 700 16px 'Manrope', sans-serif; cursor: pointer; transition: opacity 0.15s ease, transform 0.1s ease; }
 .log-primary:active:not(:disabled) { transform: scale(0.98); }
 .log-primary:disabled { opacity: 0.35; cursor: default; }
+.log-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 50px; border: 1.5px solid var(--border-card); border-radius: 14px; background: transparent; color: var(--text-primary); font: 700 15px 'Manrope', sans-serif; cursor: pointer; transition: opacity 0.15s ease, transform 0.1s ease; }
+.log-secondary:active:not(:disabled) { transform: scale(0.98); }
+.log-secondary:disabled { opacity: 0.35; cursor: default; }
 .log-primary--danger { background: var(--color-negative); color: #fff; }
 .log-address { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 8px; min-height: 44px; margin: 0 4px; padding: 0; border: 0; background: transparent; color: var(--text-secondary); font: 500 13.5px/1.4 'Manrope', sans-serif; cursor: pointer; }
 .log-address b { color: var(--text-primary); font-weight: 700; }

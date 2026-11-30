@@ -3360,4 +3360,6 @@ export default {
   "(Please write a sentence or two here.)": "(Please write a sentence or two here.)",
   "The attached log holds no recovery phrase, keys, addresses or names.": "The attached log holds no recovery phrase, keys, addresses or names.",
   "BuhoGO support never asks for your recovery phrase.": "BuhoGO support never asks for your recovery phrase.",
+  "Save file": "Save file",
+  "Log saved": "Log saved",
 }

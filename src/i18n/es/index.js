@@ -3357,4 +3357,6 @@ export default {
   "(Please write a sentence or two here.)": "(Escribe aquí una o dos frases.)",
   "The attached log holds no recovery phrase, keys, addresses or names.": "El registro adjunto no contiene frase de recuperación, claves, direcciones ni nombres.",
   "BuhoGO support never asks for your recovery phrase.": "El soporte de BuhoGO nunca pide tu frase de recuperación.",
+  "Save file": "Guardar archivo",
+  "Log saved": "Registro guardado",
 }
