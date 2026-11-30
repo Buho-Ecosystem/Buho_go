@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildSaleSnapshot, emptyKioskMerchant, exportKioskBundle, formatKioskMoney, kioskCountLabel, kioskReceiptText, kioskSalesCsv, normalizeKioskDraft, normalizeKioskOrder, priceBasket, readKioskBundle } from '../kioskMerchant.js';
+import { buildSaleSnapshot, kioskDiscountSats, kioskReceiptFigures, normalizeKioskDiscount, emptyKioskMerchant, exportKioskBundle, formatKioskMoney, kioskCountLabel, kioskReceiptText, kioskSalesCsv, normalizeKioskDraft, normalizeKioskOrder, priceBasket, readKioskBundle } from '../kioskMerchant.js';
 
 const sats = value => ({ id: `sats-${value}`, name: 'Amount', unit: 'sats', unitSats: value, qty: 1 });
 const fiat = (id, priceMinor) => ({ id, name: 'Coffee', unit: 'fiat', priceMinor, currency: 'USD', qty: 1 });
@@ -77,4 +77,53 @@ test('a shared receipt is plain text with the sold lines, extras, total and the 
   ].join('\n'));
   assert.equal(kioskCountLabel(t, 1, '1 paid sale', '{n} paid sales'), '1 paid sale');
   assert.equal(kioskCountLabel((key, values) => key.replace('{n}', values.n), 10000, '1 paid sale', '{n} paid sales', 'de'), '10.000 paid sales');
+});
+
+test('a discount comes off the bill first, is kept apart in the sale, and a tip is added to what is left', () => {
+  // A bill of 20.00 at 100,000 per bitcoin is 20,000 sats.
+  const bill = { items: [fiat('one', 2000)], currency: 'USD', rate: 100_000, walletId: 'wallet' };
+  const plain = buildSaleSnapshot(bill);
+  assert.deepEqual([plain.baseSats, plain.discountSats, plain.discount, plain.totalSats, plain.totalMinor], [20_000, 0, null, 20_000, 2000], 'no discount: nothing changes');
+
+  const five = buildSaleSnapshot({ ...bill, discount: { kind: 'percent', percent: 5 } });
+  assert.deepEqual([five.discountSats, five.discountMinor, five.totalSats, five.totalMinor, five.subtotalMinor], [1000, 100, 19_000, 1900, 2000]);
+  assert.deepEqual(five.discount, { kind: 'percent', percent: 5 });
+  // With a tip of 1,900 sats (10 % of the discounted bill) on top.
+  const tipped = buildSaleSnapshot({ ...bill, discount: { kind: 'percent', percent: 5 }, tipSats: 1900, tipPercent: 10 });
+  assert.deepEqual([tipped.totalSats, tipped.totalMinor], [20_900, 2090]);
+
+  const fixed = buildSaleSnapshot({ ...bill, discount: { kind: 'fixed', minor: 250 } });
+  assert.deepEqual([fixed.discountSats, fixed.discountMinor, fixed.totalSats, fixed.totalMinor], [2500, 250, 17_500, 1750]);
+
+  // The saved sale reads back as it was, and one whose figures were changed does not.
+  const saved = { ...tipped, id: 'sale', createdAt: 1, status: 'preparing', attempts: [] };
+  const read = normalizeKioskOrder(saved);
+  assert.deepEqual([read.discountSats, read.discountMinor, read.discount, read.totalSats], [1000, 100, { kind: 'percent', percent: 5 }, 20_900]);
+  assert.throws(() => normalizeKioskOrder({ ...saved, discountSats: 2000 }), /total does not match/);
+  assert.throws(() => normalizeKioskOrder({ ...saved, discountMinor: 5 }), /frozen quote/);
+  // A sale saved before discounts existed still reads.
+  const { discount, discountSats, discountMinor, ...before } = { ...plain, id: 'old', createdAt: 1, status: 'preparing', attempts: [] };
+  assert.equal(normalizeKioskOrder(before).discountSats, 0);
+
+  // The receipt names it apart from the total, and the export carries it.
+  const figures = kioskReceiptFigures(read, { money: (minor) => `€${(minor / 100).toFixed(2)}`, bitcoin: (value) => `₿${value}` });
+  assert.deepEqual([figures.subtotal, figures.discount, figures.discountPercent, figures.tip, figures.total], ['€20.00', '€1.00', 5, '€1.90', '€20.90']);
+  const text = kioskReceiptText(read, { t: (key) => key, money: (minor) => `€${(minor / 100).toFixed(2)}`, bitcoin: (value) => `₿${value}` });
+  assert.match(text, /Items {2}€20\.00\nDiscount {2}-€1\.00\nTip {2}€1\.90/);
+  assert.match(kioskSalesCsv([read]).split('\r\n')[1], /"100","1000"$/);
+  assert.match(kioskSalesCsv([normalizeKioskOrder(before)]).split('\r\n')[1], /"",""$/);
+});
+
+test('what counts as a discount, and how much it takes', () => {
+  assert.deepEqual(normalizeKioskDiscount({ kind: 'percent', percent: '7.55' }), { kind: 'percent', percent: 7.6 }, 'one decimal');
+  for (const none of [null, {}, { kind: 'percent', percent: 0 }, { kind: 'percent', percent: 100 }, { kind: 'percent', percent: -5 }, { kind: 'fixed', minor: 0 }, { kind: 'fixed', minor: 1.5 }, { kind: 'other', percent: 5 }]) {
+    assert.equal(normalizeKioskDiscount(none), null, JSON.stringify(none));
+  }
+  assert.equal(kioskDiscountSats({ kind: 'percent', percent: 5 }, { baseSats: 20_000 }), 1000);
+  assert.equal(kioskDiscountSats({ kind: 'percent', percent: 5 }, { baseSats: 7 }), 0, 'rounds to nothing on a tiny bill');
+  // A fixed amount needs a price, and never takes the whole bill.
+  assert.equal(kioskDiscountSats({ kind: 'fixed', minor: 250 }, { baseSats: 20_000, rate: 100_000 }), 2500);
+  assert.equal(kioskDiscountSats({ kind: 'fixed', minor: 250 }, { baseSats: 20_000, rate: 0 }), 0);
+  assert.equal(kioskDiscountSats({ kind: 'fixed', minor: 5000 }, { baseSats: 20_000, rate: 100_000 }), 19_999, 'at least one sat is left to charge');
+  assert.equal(kioskDiscountSats({ kind: 'percent', percent: 50 }, { baseSats: 1 }), 0);
 });

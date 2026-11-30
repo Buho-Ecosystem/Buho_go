@@ -16,6 +16,7 @@
     </div>
     <div v-if="hasExtras" class="kiosk-receipt__totals">
       <div><span>{{ $t('Items') }}</span><strong>{{ figures.subtotal }}</strong></div>
+      <div v-if="figures.discount"><span>{{ figures.discountPercent ? $t('Discount {percent} %', { percent: figures.discountPercent.toLocaleString($i18n.locale) }) : $t('Discount') }}</span><strong>-{{ figures.discount }}</strong></div>
       <div v-if="sale.tipSats || sale.tipMinor"><span>{{ $t('Tip') }}</span><strong>{{ figures.tip }}</strong></div>
       <div v-if="sale.roundUpSats || sale.roundUpMinor"><span>{{ $t('Round-up') }}</span><strong>{{ figures.roundUp }}</strong></div>
     </div>
@@ -42,7 +43,7 @@ export default {
   },
   computed: {
     confirmed() { return this.paid || this.sale.status === 'paid'; },
-    hasExtras() { return Boolean(this.sale.tipSats || this.sale.tipMinor || this.sale.roundUpSats || this.sale.roundUpMinor); },
+    hasExtras() { return Boolean(this.sale.tipSats || this.sale.tipMinor || this.sale.roundUpSats || this.sale.roundUpMinor || this.sale.discountSats); },
     figures() { return kioskReceiptFigures(this.sale, { money: this.formatCurrency, bitcoin: this.formatSats }); },
     defaultPrimary() { return this.figures.total; },
     dateText() {

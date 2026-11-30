@@ -48,6 +48,8 @@
         <span>{{ secondary }}</span>
         <Icon v-if="fiatRate" icon="tabler:arrows-up-down" width="16" height="16" class="amount-keypad__swap" />
       </button>
+      <!-- What belongs to the amount itself sits directly under it (the till's discount). -->
+      <slot name="under-amount" />
     </div>
 
     <slot />

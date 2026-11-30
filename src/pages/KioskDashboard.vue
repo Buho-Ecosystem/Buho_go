@@ -32,6 +32,7 @@
         :amount="paymentAmount"
         :secondary="paymentShowsFiat ? displaySats(activeOrder.totalSats) : ''"
         :duplicate="!!activeOrder?.duplicatePayment"
+        :discount="discountTagOf(activeOrder)"
         :paused="showCurrentReceipt"
         :dark="$q.dark.isActive"
         :origin="paidOrigin"
@@ -45,6 +46,8 @@
           <p class="pos-qr-label">{{ $t('kiosk.waitingForPayment') }}</p>
           <div ref="paymentAmountEl" class="pos-qr-amount-lg">{{ paymentAmount }}</div>
           <small v-if="paymentShowsFiat" class="pos-state-sub">{{ displaySats(activeOrder.totalSats) }}</small>
+          <!-- The amount is lower than the bill on purpose: the discount is named here too. -->
+          <KioskDiscountTag v-if="discountTagOf(activeOrder)" class="pos-pay-discount" v-bind="discountTagOf(activeOrder)" />
         </template>
 
         <!-- The card's PIN, asked on this screen. Mounted for the whole sale
@@ -167,6 +170,7 @@
         :format="tipBill.format"
         :percents="store.kioskTipValues"
         :round-up="store.kioskRoundUpEnabled"
+        :discount="discountTagOf(billQuote)"
         :decimal-mark="decimalMark"
         :interactive="tipInteractive"
         @confirm="createCharge"
@@ -253,6 +257,15 @@
           @swap-unit="swapAmount"
           @swap-unavailable="explainMissingRate"
         >
+          <!-- With a discount, under the amount: the full total struck
+               through beside what is charged, and the tag every screen
+               names it with. -->
+          <template v-if="keypadDiscount" #under-amount>
+            <div class="pos-discount">
+              <span class="pos-discount__amounts"><s>{{ keypadDiscount.full }}</s> {{ keypadDiscount.charged }}</span>
+              <KioskDiscountTag :rate="keypadDiscount.tag.rate" :amount="keypadDiscount.tag.amount" />
+            </div>
+          </template>
           <template #actions>
             <div class="pos-actions">
               <button
@@ -477,6 +490,7 @@ import KioskProducts from '../components/kiosk/KioskProducts.vue'
 import KioskReceipt from '../components/kiosk/KioskReceipt.vue'
 import KioskPaidScreen from '../components/kiosk/KioskPaidScreen.vue'
 import KioskTipScreen from '../components/kiosk/KioskTipScreen.vue'
+import KioskDiscountTag from '../components/kiosk/KioskDiscountTag.vue'
 import { shareContent } from '../utils/share.js'
 import QRCode from 'qrcode'
 import WithdrawAuthorization from '../components/WithdrawAuthorization.vue'
@@ -488,7 +502,7 @@ import { safeWithdrawError } from '../services/lnurlWithdraw.js'
 
 export default defineComponent({
   name: 'KioskDashboard',
-  components: { KioskPinPad, AmountKeypad, KioskProducts, KioskReceipt, KioskPaidScreen, KioskTipScreen, WithdrawAuthorization, CardFace },
+  components: { KioskPinPad, AmountKeypad, KioskProducts, KioskReceipt, KioskPaidScreen, KioskTipScreen, KioskDiscountTag, WithdrawAuthorization, CardFace },
   setup() {
     const router = useRouter(),
       store = useWalletStore(),
@@ -528,7 +542,7 @@ export default defineComponent({
       cardPinChecking = ref(false),
       cardProblem = ref(''),
       nfcReady = ref(false)
-    // The sale as quoted, before any tip: what the tip screen asks about.
+    // The sale as quoted with its discount, before any tip: what the tip screen asks about.
     const billQuote = ref(null),
       tipInteractive = ref(true)
     const quotedItems = ref([]),
@@ -597,7 +611,7 @@ export default defineComponent({
       !walletReady.value
         ? t('kiosk.connecting')
         : totalSatsForCharge.value > 0
-          ? `${t('kiosk.charge')} ${quotedLabel(chargeQuote.value)}`
+          ? `${t('kiosk.charge')} ${keypadDiscount.value?.charged || quotedLabel(chargeQuote.value)}`
           : t('kiosk.enterAmount')
     )
     const paymentShowsFiat = computed(
@@ -954,6 +968,7 @@ export default defineComponent({
     /**
      * The bill the tip screen asks about, in the unit it was rung up in:
      * cents for a bill in the till's currency, sats for one keyed in Bitcoin.
+     * It is what is left after a discount, so every tip counts from that.
      */
     const tipBill = computed(() => {
       const quote = billQuote.value
@@ -963,6 +978,28 @@ export default defineComponent({
         fiat,
         units: fiat ? quote.totalMinor : quote.totalSats,
         format: units => (fiat ? formatKioskMoney(units, quote.currency, proxy.$i18n.locale) : displaySats(units))
+      }
+    })
+    /** A sale's discount as KioskDiscountTag takes it, or null: its rate (a percentage) and what it saves. */
+    function discountTagOf(sale) {
+      if (!sale?.discountSats) return null
+      const fiat = sale.discountMinor > 0 && sale.items.some(item => item.unit === 'fiat')
+      return {
+        rate: sale.discount?.kind === 'percent' ? `${sale.discount.percent.toLocaleString(proxy.$i18n.locale)}\u00a0%` : '',
+        amount: fiat ? formatKioskMoney(sale.discountMinor, sale.currency, proxy.$i18n.locale) : displaySats(sale.discountSats)
+      }
+    }
+    /** The sale on the keypad as it would be charged with the till's discount, or null without one. */
+    const keypadDiscount = computed(() => {
+      const quote = chargeQuote.value
+      if (!quote || !store.kioskDiscount) return null
+      try {
+        const sale = buildSaleSnapshot({ items: chargeItems.value, currency: fiatCurrency.value, rate: fiatRate.value, walletId: store.kioskWalletId || 'till', discount: store.kioskDiscount })
+        if (!sale.discountSats) return null
+        const fiat = sale.totalMinor > 0 && (isFiatMode.value || entryMode.value === 'products')
+        return { tag: discountTagOf(sale), full: quotedLabel(quote), charged: fiat ? formatKioskMoney(sale.totalMinor, sale.currency, proxy.$i18n.locale) : displaySats(sale.totalSats) }
+      } catch {
+        return null
       }
     })
     async function proceedToTipOrCharge() {
@@ -977,7 +1014,8 @@ export default defineComponent({
           currency: fiatCurrency.value,
           rate: quotedRate.value,
           walletId: store.kioskWalletId,
-          walletName: kioskWalletName.value
+          walletName: kioskWalletName.value,
+          discount: store.kioskDiscount
         })
         if (offersTip.value) localStage.value = 'tipping'
         else await createCharge()
@@ -1003,6 +1041,7 @@ export default defineComponent({
           rate: quotedRate.value,
           walletId: store.kioskWalletId,
           walletName: kioskWalletName.value,
+          discount: store.kioskDiscount,
           tipSats: tip?.type === 'roundup' ? 0 : extraSats,
           roundUpSats: tip?.type === 'roundup' ? extraSats : 0,
           tipPercent: tip?.type === 'percent' ? tip.percent : null
@@ -1337,6 +1376,8 @@ export default defineComponent({
       billQuote,
       tipBill,
       decimalMark,
+      discountTagOf,
+      keypadDiscount,
       displaySats,
       productPrice,
       itemPrice,
@@ -2302,6 +2343,26 @@ input:focus-visible {
 }
 .kiosk-light .pos-add-btn {
   background: rgba(5, 149, 115, 0.05);
+}
+.pos-discount {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.pos-discount__amounts {
+  font: 700 1rem 'Manrope', sans-serif;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.pos-discount__amounts s {
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.pos-pay-discount {
+  margin: 10px 0 14px;
 }
 .pos-charge-btn {
   flex: 1;

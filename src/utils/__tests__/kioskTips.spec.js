@@ -83,4 +83,11 @@ test('a fiat tip is charged so that the sale shows it to the cent it was offered
   }
   assert.equal(kioskSatsForExtra(0, 75_000), 0)
   assert.equal(kioskSatsForExtra(184, 0), 0, 'no price, nothing to charge it as')
+  // With a discount first: the tip counts from what is left, and the total still shows to the cent.
+  const discounted = buildSaleSnapshot({ items: [fiat(2000)], currency: 'EUR', rate: 75_000, walletId: 'till', discount: { kind: 'percent', percent: 5 } })
+  assert.equal(discounted.totalMinor, 1900)
+  const offer = tipOffer({ billUnits: discounted.totalMinor, fiat: true, percents: [10], roundUp: true })
+  assert.deepEqual([offer.percents[0].tip, offer.targets], [190, [2000, 2500, 3000]])
+  const paid = buildSaleSnapshot({ items: [fiat(2000)], currency: 'EUR', rate: 75_000, walletId: 'till', discount: { kind: 'percent', percent: 5 }, roundUpSats: kioskSatsForExtra(100, 75_000) })
+  assert.deepEqual([paid.subtotalMinor, paid.discountMinor, paid.roundUpMinor, paid.totalMinor], [2000, 100, 100, 2000])
 })

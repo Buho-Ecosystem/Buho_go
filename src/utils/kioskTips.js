@@ -3,8 +3,10 @@
  * choice adds, and how a customer's own total is keyed and read.
  *
  * Everything counts in the bill's own smallest unit: cents when the bill is
- * in the till's currency, sats when it was keyed in Bitcoin. A percentage, a
- * round-up target and an own total replace each other: one tip, never two.
+ * in the till's currency, sats when it was keyed in Bitcoin. The bill here is
+ * what is left after a discount (utils/kioskMerchant), so every choice counts
+ * from the discounted bill. A percentage, a round-up target and an own total
+ * replace each other: one tip, never two.
  *
  * Pure: no store, no Vue, no formatting.
  */
@@ -30,7 +32,7 @@ export function percentTip(billUnits, percent) {
 /**
  * What the screen offers on a bill.
  * @param {object} input
- * @param {number} input.billUnits the bill, in its smallest unit
+ * @param {number} input.billUnits the bill after a discount, in its smallest unit
  * @param {boolean} input.fiat cents (true) or sats
  * @param {number[]} [input.percents] the merchant's percentages
  * @param {boolean} [input.roundUp] whether round-up targets are offered
