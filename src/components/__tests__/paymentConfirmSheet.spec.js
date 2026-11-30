@@ -20,6 +20,7 @@ import * as Vue from 'vue'
 import * as ServerRenderer from 'vue/server-renderer'
 import * as amountFormatting from '../../utils/amountFormatting.js'
 import * as paymentAmountInput from '../../utils/paymentAmountInput.js'
+import * as amountSwitch from '../../utils/amountSwitch.js'
 import * as payingWallets from '../../utils/payingWallets.js'
 import { safeBrantaUrl, brantaAvatar } from '../../utils/branta.js'
 import '../../__tests__/memoryStorage.js'
@@ -69,6 +70,7 @@ const baseDeps = {
   '../providers/WalletFactory': { WALLET_TYPE_LABELS: { spark: 'Spark', nwc: 'NWC', lnbits: 'LNbits', arkade: 'Arkade' } },
   '../utils/amountFormatting.js': amountFormatting,
   '../utils/paymentAmountInput.js': paymentAmountInput,
+  '../utils/amountSwitch.js': amountSwitch,
   '../utils/payingWallets.js': payingWallets,
 }
 
@@ -1177,5 +1179,61 @@ test('an amount typed in fiat is turned into Bitcoin only at a rate fetched with
   } finally {
     delete walletState.preferredFiatCurrency
     delete walletState.denominationCurrency
+  }
+})
+
+test('switching the unit keeps the amount: converted, restored as typed on the way back, and cleared only without a rate', async () => {
+  Object.assign(ratesService, { rates: { EUR: 80000 }, rateTimes: { EUR: Date.now() }, lastUpdate: new Date(), ratesAvailable: true })
+  const vm = {
+    ...ConfirmSheet.methods, ...ConfirmSheet.data.call({ payment: null }), $t: t, $emit() {},
+    $refs: {}, $nextTick: (next) => next?.(), show: true, payment: { amount: { mode: 'free' } }, verb: 'send', walletCanPay: true, commitGate: true, payingWallets: [],
+  }
+  for (const [name, compute] of Object.entries(ConfirmSheet.computed)) {
+    if (typeof compute === 'function' && !(name in vm)) Object.defineProperty(vm, name, { get: compute.bind(vm) })
+  }
+  const state = () => [vm.displayAmount, vm.currentCurrency, vm.amountInSats]
+  walletState.preferredFiatCurrency = 'EUR'
+  try {
+    vm.resetForFreshOpen()
+    await vm.loadFiatRates()
+
+    // Typed in Bitcoin: the currency figure is rounded, the amount is not.
+    vm.onAmountChange({ target: { value: '6251' } })
+    vm.toggleCurrency()
+    assert.deepEqual(state(), ['5.00', 'eur', 6251])
+    assert.equal(vm.fiatEquivalent, `≈\u00a0₿\u00a0${n(6251)}`)
+    vm.toggleCurrency()
+    assert.deepEqual(state(), ['6251', 'sats', 6251], 'back without an edit: exactly what was typed')
+
+    // Typed in the currency: there and back again.
+    vm.toggleCurrency()
+    vm.onAmountChange({ target: { value: '5.00' } })
+    assert.deepEqual(state(), ['5.00', 'eur', 6250], 'an edit makes the figure on screen the amount')
+    vm.toggleCurrency()
+    assert.deepEqual(state(), ['6250', 'sats', 6250])
+    vm.toggleCurrency()
+    assert.deepEqual(state(), ['5.00', 'eur', 6250])
+
+    // Below the currency's last digit: "less than", never zero, and still payable.
+    vm.toggleCurrency()
+    vm.onAmountChange({ target: { value: '3' } })
+    vm.toggleCurrency()
+    assert.equal(vm.amountFieldValue, `<\u00a0${(0.01).toLocaleString()}`)
+    assert.equal(vm.amountInSats, 3)
+    // The first key starts a new amount.
+    const key = { inputType: 'insertText', data: '7', target: { value: '< 0.017' } }
+    vm.onAmountChange(key)
+    assert.deepEqual([key.target.value, vm.displayAmount], ['7', '7'])
+
+    // The rate goes while a Bitcoin amount is shown in the currency: it stays, in Bitcoin.
+    vm.toggleCurrency()
+    vm.onAmountChange({ target: { value: '6251' } })
+    vm.toggleCurrency()
+    ratesService.rateTimes = { EUR: Date.now() - 3 * 60 * 60 * 1000 }
+    vm.rateClock = Date.now()
+    ConfirmSheet.watch.fiatUnavailable.call(vm, vm.fiatUnavailable)
+    assert.deepEqual(state(), ['6251', 'sats', 6251])
+  } finally {
+    delete walletState.preferredFiatCurrency
   }
 })

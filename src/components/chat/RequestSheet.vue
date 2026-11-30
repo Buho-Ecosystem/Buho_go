@@ -53,6 +53,7 @@
         v-else
         v-model="amount"
         v-model:fiat="inFiat"
+        v-model:kept="kept"
         class="request-sheet__keypad"
         :fiat-code="keypadCurrency"
         :fiat-rate="keypadRate"
@@ -146,7 +147,8 @@ export default {
   },
   emits: ['update:modelValue', 'open-address', 'submit'],
   data() {
-    return { amount: '', inFiat: false, note: '', noteOpen: false }
+    // kept: what was typed before the unit was switched (utils/amountSwitch.js).
+    return { amount: '', inFiat: false, kept: null, note: '', noteOpen: false }
   },
   computed: {
     titleId() { return `request-title-${this.$.uid}` },
@@ -155,7 +157,7 @@ export default {
     keypadRate() { return this.fiatCode ? this.fiatRate : 0 },
     keypadCurrency() { return (this.fiatCode || 'usd').toLowerCase() },
     amountSats() {
-      return keypadSats(this.amount, { fiat: this.inFiat, rate: this.keypadRate })
+      return keypadSats(this.amount, { fiat: this.inFiat, rate: this.keypadRate, kept: this.kept })
     },
     amountError() {
       if (!this.amountSats) return ''

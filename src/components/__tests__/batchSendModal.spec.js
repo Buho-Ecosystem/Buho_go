@@ -13,6 +13,7 @@ import { transformSync } from 'esbuild'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import * as Vue from 'vue'
 import * as amountFormatting from '../../utils/amountFormatting.js'
+import * as amountSwitch from '../../utils/amountSwitch.js'
 import * as paymentAmountInput from '../../utils/paymentAmountInput.js'
 import * as payingWallets from '../../utils/payingWallets.js'
 import * as paymentOutcome from '../../utils/paymentOutcome.js'
@@ -71,6 +72,7 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store 
     '../utils/lud23.js': { assertPaymentInput() {} },
     '../utils/paymentAmountInput.js': paymentAmountInput,
     '../utils/amountFormatting.js': amountFormatting,
+    '../utils/amountSwitch.js': amountSwitch,
     '../utils/payingWallets.js': payingWallets,
     '../utils/paymentOutcome.js': paymentOutcome,
     '../utils/fiatRates.js': { fiatRatesService: { freshRate: () => 0, convertFiatToSatsSync: () => null, formatSatsAsFiat: () => '', getRates: async () => ({}) } },

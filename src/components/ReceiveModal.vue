@@ -365,6 +365,7 @@
           v-else-if="showAmountKeypadView"
           v-model="keypadValue"
           v-model:fiat="isFiatMode"
+          v-model:kept="keypadKept"
           :fiat-code="fiatCode"
           :fiat-rate="fiatRate"
           :bip177="walletStore.useBip177Format !== false"
@@ -567,6 +568,8 @@ export default {
       // digits only in sats mode). The actual sats amount is computed.
       keypadValue: '',
       isFiatMode: false,
+      // What was typed before the unit was switched (utils/amountSwitch.js).
+      keypadKept: null,
       showDescriptionSheet: false,
       description: '',
       isCreatingInvoice: false,
@@ -638,7 +641,7 @@ export default {
      * mode parses the integer directly.
      */
     amountInSats() {
-      return keypadSats(this.keypadValue, { fiat: this.isFiatMode, rate: this.fiatRate });
+      return keypadSats(this.keypadValue, { fiat: this.isFiatMode, rate: this.fiatRate, kept: this.keypadKept });
     },
     /**
      * Active fiat currency for the keypad's secondary display + fiat-mode
