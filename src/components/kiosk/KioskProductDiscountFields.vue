@@ -37,7 +37,7 @@
     </label>
     <div v-else-if="draft.when === 'daily'" class="discount-fields__row">
       <label>{{ $t('From') }}<input type="time" :value="draft.from" :disabled="disabled" @input="set({ from: $event.target.value })" /></label>
-      <label>{{ $t('To') }}<input type="time" :value="draft.to" :disabled="disabled" @input="set({ to: $event.target.value })" /></label>
+      <label>{{ $t('Until') }}<input type="time" :value="draft.to" :disabled="disabled" @input="set({ to: $event.target.value })" /></label>
     </div>
   </div>
 </template>

@@ -259,12 +259,15 @@ function clear() {
 .log-contents h3 { margin: 0 0 10px; color: var(--text-primary); font: 700 13px/1.3 'Manrope', sans-serif; }
 .log-contents ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .log-contents li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; color: var(--text-secondary); font: 500 12.5px/1.4 'Manrope', sans-serif; }
+/* A long word (German has them) breaks inside its column, at a syllable where the language is known. */
+.log-contents li span { min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
+.log-contents section { min-width: 0; }
 .log-contents li svg { margin-top: 1px; color: var(--brand-accent-text); }
 .log-never li svg { color: var(--text-muted); }
 
 /* How far back, and the log's own filter: the same control. */
 .log-choice { display: flex; padding: 3px; border-radius: 12px; background: var(--bg-input); }
-.log-choice button { flex: 1; min-width: 0; min-height: 44px; padding: 0 6px; border: 0; border-radius: 9px; background: transparent; color: var(--text-secondary); font: 600 13px/1.2 'Manrope', sans-serif; cursor: pointer; }
+.log-choice button { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 4px; white-space: nowrap; border: 0; border-radius: 9px; background: transparent; color: var(--text-secondary); font: 600 13px/1.2 'Manrope', sans-serif; cursor: pointer; }
 .log-choice button[aria-pressed='true'] { background: var(--bg-card); color: var(--text-primary); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
 
 .log-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 0 12px 0 16px; border: 1px solid var(--border-card); border-radius: 16px; background: var(--bg-card); color: var(--text-primary); font: 600 15px/1.3 'Manrope', sans-serif; text-align: left; cursor: pointer; }
@@ -285,7 +288,7 @@ function clear() {
 .log-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 50px; border: 1.5px solid var(--border-card); border-radius: 14px; background: transparent; color: var(--text-primary); font: 700 15px 'Manrope', sans-serif; cursor: pointer; transition: opacity 0.15s ease, transform 0.1s ease; }
 .log-secondary:active:not(:disabled) { transform: scale(0.98); }
 .log-secondary:disabled { opacity: 0.35; cursor: default; }
-.log-primary--danger { background: var(--color-negative); color: #fff; }
+.log-primary--danger { background: var(--color-negative); color: var(--color-negative-fg); }
 .log-address { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 8px; min-height: 44px; margin: 0 4px; padding: 0; border: 0; background: transparent; color: var(--text-secondary); font: 500 13.5px/1.4 'Manrope', sans-serif; cursor: pointer; }
 .log-address b { color: var(--text-primary); font-weight: 700; }
 .log-address svg { color: var(--text-muted); }
@@ -306,6 +309,6 @@ section:last-child > .log-line:last-child { border-bottom: 0; }
 .log-text b { display: inline-block; margin-right: 8px; padding: 0 6px; border-radius: 6px; background: var(--bg-input); color: var(--text-primary); font-weight: 600; }
 .log-line--warn .log-text,
 .log-line--error .log-text { color: var(--text-primary); }
-.log-line--error .log-text b { background: var(--color-negative); color: #fff; }
+.log-line--error .log-text b { background: var(--color-negative); color: var(--color-negative-fg); }
 .log-none { margin: 0; padding: 32px 8px; color: var(--text-secondary); font: 500 14px/1.5 'Manrope', sans-serif; text-align: center; }
 </style>

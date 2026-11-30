@@ -286,7 +286,9 @@ function takeOwn() {
   font-variant-numeric: tabular-nums;
 }
 .tip-top-sub { opacity: 0.8; }
-.tip-top-pill { padding: 2px 10px; border-radius: 999px; background: var(--brand-accent); color: #fff; }
+.tip-top-pill { padding: 2px 10px; border-radius: 999px; background: var(--brand-accent); color: var(--brand-accent-fg); }
+/* On the dark theme the top itself is the accent: there the pill is ink, so it still stands apart. */
+.body--dark .tip-top-pill { background: var(--btn-primary-fg); color: var(--brand-accent); }
 /* Room above the discount tag, which rises into the top. */
 .tip-top--saved { padding-bottom: 48px; }
 
@@ -341,8 +343,8 @@ function takeOwn() {
 .tip-tile-val { font-size: 0.9375rem; letter-spacing: -0.01em; }
 .tip-tile-sub { font-size: 0.6875rem; font-weight: 600; color: var(--text-muted); }
 .tip-tile--key { color: var(--text-secondary); }
-.tip-tile--on { border-color: var(--brand-accent); background: var(--brand-accent); color: #fff; }
-.tip-tile--on .tip-tile-sub { color: rgba(255, 255, 255, 0.85); }
+.tip-tile--on { border-color: var(--brand-accent); background: var(--brand-accent); color: var(--brand-accent-fg); }
+.tip-tile--on .tip-tile-sub { color: inherit; opacity: 0.85; }
 .tip-or {
   display: flex;
   align-items: center;
