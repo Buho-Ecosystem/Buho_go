@@ -5454,9 +5454,9 @@ export default {
     },
 
     /**
-     * True when the amount may be sent, else why not. A limit is worded as
-     * the sheet words it before its slide can be used (amountInvalidReason),
-     * so a refusal here can be said on the review (confirmPayment).
+     * True when the amount may be sent, else why not. The sheet holds its
+     * slide back for the same limits (amountLimitState), so this is the
+     * last check; a refusal here is said on the review (confirmPayment).
      */
     validatePaymentAmount(amount) {
       if (!this.pendingPayment) return 'No payment details';
