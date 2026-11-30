@@ -728,7 +728,7 @@
 <script>
 import { fiatRatesService } from '../utils/fiatRates.js';
 import { fiatSymbol } from '../utils/fiatCurrencies.js';
-import { formatAmount, formatAmountWithPrefix, plainSpaces } from '../utils/amountFormatting.js';
+import { approximately, formatAmount, formatAmountWithPrefix, plainSpaces } from '../utils/amountFormatting.js';
 import { useWalletStore } from '../stores/wallet';
 import { useAddressBookStore } from '../stores/addressBook';
 import { useTransactionMetadataStore } from '../stores/transactionMetadata';
@@ -1826,7 +1826,7 @@ export default {
       // For an outgoing payment with a fee, both reflect what the
       // recipient received (not the gross deducted).
       const value = fiatRatesService.formatSatsAsFiat(this.displayAmountSats, this.walletState?.preferredFiatCurrency || 'USD');
-      return value ? `≈\u00a0${this.$t('{amount} today', { amount: value })}` : '';
+      return value ? approximately(this.$t('{amount} today', { amount: value })) : '';
     },
 
     formatDateTime(timestamp) {

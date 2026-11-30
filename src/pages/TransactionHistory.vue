@@ -754,7 +754,7 @@ import ContactAvatar from '../components/AddressBook/ContactAvatar.vue';
 import { brantaAvatar } from '../utils/branta.js';
 import HiddenAmount from '../components/HiddenAmount.vue';
 import { fiatRatesService } from '../utils/fiatRates.js';
-import { formatAmount as formatAmountUtil, formatAmountWithPrefix } from '../utils/amountFormatting.js';
+import { approximately, formatAmount as formatAmountUtil, formatAmountWithPrefix } from '../utils/amountFormatting.js';
 import { useWalletStore } from '../stores/wallet';
 import { useBitcoinDepositsStore } from '../stores/bitcoinDeposits';
 import { BITCOIN_DEPOSIT_POLL_MS, AUTO_CLAIM_THRESHOLDS } from '../stores/bitcoinPreferences';
@@ -2484,7 +2484,7 @@ export default {
     fiatAtTodaysRate(sats) {
       if (this.loadingFiatRates) return '';
       const value = fiatRatesService.formatSatsAsFiat(sats, this.walletState?.preferredFiatCurrency || 'USD');
-      return value ? `≈\u00a0${this.$t('{amount} today', { amount: value })}` : '';
+      return value ? approximately(this.$t('{amount} today', { amount: value })) : '';
     },
 
     formatTime(timestamp) {

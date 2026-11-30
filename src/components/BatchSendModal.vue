@@ -669,7 +669,7 @@
 import { assertPaymentInput } from '../utils/lud23.js';
 import { ref, computed, watch, nextTick, getCurrentInstance } from 'vue'
 import { normalizePaymentAmountInput } from '../utils/paymentAmountInput.js'
-import { formatPaymentAmount, fiatDecimals } from '../utils/amountFormatting.js'
+import { approximately, formatPaymentAmount, fiatDecimals } from '../utils/amountFormatting.js'
 import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, feeReserveSats, paymentFeeText, paymentTotalText } from '../utils/payingWallets.js'
 import { canWalletPay } from '../utils/walletCapabilities'
 import { useQuasar } from 'quasar'
@@ -1070,7 +1070,7 @@ function amountText(sats) {
 /** The amount's value in fiat, marked as a conversion; nothing without a current rate. */
 function getFiatValue(sats) {
   const value = sats > 0 ? fiatRatesService.formatSatsAsFiat(sats, fiatCurrency.value, rateClock.value) : ''
-  return value ? `≈\u00a0${value}` : ''
+  return approximately(value)
 }
 
 function getContactAmount(contact) {
