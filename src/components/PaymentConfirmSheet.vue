@@ -149,7 +149,7 @@
             <div
               v-if="limitsLine || limitsHelperReserved || (verb !== 'send' && fiatEquivalent)"
               class="amount-helper"
-              :class="{ 'amount-helper--limits': amountMode === 'range', 'amount-helper--exceeded': amountLimitState === 'above' }"
+              :class="{ 'amount-helper--limits': amountMode === 'range' || minSats > 0, 'amount-helper--exceeded': amountLimitState === 'above' }"
             >
               <!-- The recipient's limits, from before the first digit. Read
                    out with the field, and at once when the amount passes the
@@ -1126,7 +1126,9 @@ export default {
       }
       const sats = this.amountInSats
       if (sats <= 0) return ''
-      if (this.amountMode === 'range' && sats < this.minSats) return 'below'
+      // A recipient's minimum (range), or one the parent sets for a free
+      // amount (`amount.minSats`: the least a Bitcoin address can be sent).
+      if (this.minSats > 0 && sats < this.minSats) return 'below'
       // The recipient's maximum (range), or one the parent sets for a free
       // amount (`amount.maxSats`).
       return (this.amountMode === 'range' || this.maxSats > 0) && sats > this.maxSats ? 'above' : ''
@@ -1216,15 +1218,19 @@ export default {
      * before the first digit: "Between ₿ 1,000 and ₿ 500,000", or "At least
      * ₿ 1,000" when the wallet cannot reach the maximum. Below the minimum it
      * stays as it is (the amount is unfinished, not wrong); above the maximum
-     * it says so, in red (amountLimitState). A fixed amount has none, and a
-     * free one only when it passes the maximum the parent set.
+     * it says so, in red (amountLimitState). A fixed amount has none. A free
+     * one names the minimum the parent set, if any (a Bitcoin address's), and
+     * speaks up when it passes the maximum.
      */
     limitsLine() {
       if (this.amountMode === 'fixed') return ''
       const { min, max } = this.limitFigures
       if (this.amountLimitState === 'above') return this.$t('At most {amount}', { amount: max })
-      if (this.amountMode !== 'range') return ''
-      if (min && max && this.maximumReachable) return this.$t('Between {min} and {max}', { min, max })
+      const ranged = this.amountMode === 'range'
+      // A free amount's maximum is the app's own ceiling, never worth naming
+      // up front; its minimum, where it has one, is.
+      if (!ranged && !min) return ''
+      if (ranged && min && max && this.maximumReachable) return this.$t('Between {min} and {max}', { min, max })
       if (min) return this.$t('At least {amount}', { amount: min })
       return max ? this.$t('At most {amount}', { amount: max }) : ''
     },

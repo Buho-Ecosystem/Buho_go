@@ -762,6 +762,12 @@ test('the limits line names the range before the first digit, waits below the mi
     assert.equal(free.limitsLine, '')
     assert.deepEqual(typed(free, '600000'), [`At most ₿\u00a0${n(500000)}`, 'above', true, false])
 
+    // A Bitcoin address has a least amount it can be sent: named like a recipient's minimum, the button waits below it.
+    const onchain = sheet({ mode: 'free', minSats: 294 })
+    assert.equal(onchain.limitsLine, `At least ₿\u00a0${n(294)}`)
+    assert.deepEqual(typed(onchain, '100'), [`At least ₿\u00a0${n(294)}`, 'below', false, false])
+    assert.deepEqual(typed(onchain, '294').slice(1), ['', false, true])
+
     // A recipient paid in their own currency: their limits, in their currency.
     const local = sheet({ mode: 'range', minSats: 1, maxSats: 100000 })
     local.payment.payoutCurrency = { code: 'KES', multiplier: 1000, decimals: 0, minSendable: 10, maxSendable: 70000 }

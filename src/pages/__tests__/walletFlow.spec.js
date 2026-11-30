@@ -22,6 +22,7 @@ import * as nwcAtRest from '../../utils/nwcAtRest.js';
 import * as nwcWallet from '../../utils/nwcWallet.js';
 import * as openSendRules from '../../utils/openSends.js';
 import * as useAllRules from '../../utils/useAll.js';
+import * as bitcoinDust from '../../utils/bitcoinDust.js';
 import { trackedSendsFor } from '../../stores/__tests__/openSendsHarness.js';
 import * as nwcReceive from '../../services/nwcReceive.js';
 import { profileInvoiceFixture } from '../../../scripts/fixtures/profileInvoice.mjs';
@@ -69,6 +70,7 @@ const component = (dependencies = {}) => evaluate('../Wallet.vue', {
   // What a payment is written down as before its wallet is asked (services/trackedSend).
   '../utils/openSends.js': openSendRules,
   '../utils/useAll.js': useAllRules,
+  '../utils/bitcoinDust.js': bitcoinDust,
   '../utils/nwcWallet.js': nwcWallet,
     '../utils/userErrors.js': userErrors,
   '../services/paymentNotifications.js': { isInternalRoute: (route) => typeof route === 'string' && route.startsWith('/') && !route.startsWith('//') },
