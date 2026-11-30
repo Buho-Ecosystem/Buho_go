@@ -276,7 +276,8 @@
                 />%</span>
             </label>
           </div>
-          <IdentityRow :label="$t('kiosk.roundUp')" :caption="$t('kiosk.roundUpDesc')" :interactive="false" wrap>
+          <!-- Round-up targets are part of the tip screen, so they are only on offer with tipping on. -->
+          <IdentityRow v-if="walletStore.kioskTipEnabled" :label="$t('kiosk.roundUp')" :caption="$t('Round-up targets are offered on the tip screen.')" :interactive="false" wrap>
             <template #trailing>
               <q-toggle
                 :model-value="walletStore.kioskRoundUpEnabled"

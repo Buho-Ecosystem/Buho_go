@@ -474,7 +474,7 @@ export const useWalletStore = defineStore('wallet', {
 
     // Kiosk — Tipping
     kioskTipEnabled: false,
-    kioskTipValues: [5, 10, 20], // tip percentages
+    kioskTipValues: [5, 10, 15, 20], // tip percentages
     kioskRoundUpEnabled: false,
 
     // Kiosk — Display
@@ -1492,7 +1492,7 @@ export const useWalletStore = defineStore('wallet', {
               kioskOwnerAccess: this.kioskOwnerAccess || false, // preserve if already unlocked this session
               kioskWalletId: parsed.kioskWalletId || null,
               kioskTipEnabled: parsed.kioskTipEnabled || false,
-              kioskTipValues: parsed.kioskTipValues || [5, 10, 20],
+              kioskTipValues: parsed.kioskTipValues || [5, 10, 15, 20],
               kioskRoundUpEnabled: parsed.kioskRoundUpEnabled || false,
               kioskDisplayCurrency: parsed.kioskDisplayCurrency || 'sats',
               sparkModelVersion,

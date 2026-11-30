@@ -70,7 +70,7 @@ async function harness(ctx, options = {}) {
     '../composables/useKioskPayments.js': { useKioskPayments: args => useKioskPayments({ ...args, monitorFactory, decodeInvoice: request => invoices.get(request), document: null }) },
     '../utils/roundUp.js': roundUp, '../utils/fiatCurrencies.js': fiat, '../utils/amountFormatting.js': amountFormatting,
     '../utils/kioskMerchant.js': merchantDomain, '../utils/amountKeypad.js': keypad,
-    '../components/KioskPinPad.vue': {}, '../components/AmountKeypad.vue': {}, '../components/kiosk/KioskProducts.vue': {}, '../components/kiosk/KioskReceipt.vue': {}, '../components/kiosk/KioskPaidScreen.vue': {},
+    '../components/KioskPinPad.vue': {}, '../components/AmountKeypad.vue': {}, '../components/kiosk/KioskProducts.vue': {}, '../components/kiosk/KioskReceipt.vue': {}, '../components/kiosk/KioskPaidScreen.vue': {}, '../components/kiosk/KioskTipScreen.vue': {},
     qrcode: { toDataURL: async () => 'data:image/png;base64,test' },
     '../components/WithdrawAuthorization.vue': {}, '../components/CardFace.vue': {},
     '../utils/nfc.js': { isNfcAvailable: async () => false },
@@ -111,7 +111,8 @@ test('tips are explicit and card acknowledgment cannot confirm payment or submit
   const h = await harness(ctx, { storeState: { kioskTipEnabled: true } });
   await h.input('100'); h.tap(); await h.settle();
   assert.equal(h.vm.state, 'tipping'); assert.equal(h.created.length, 0);
-  h.vm.selectedTipPercent = 10; await h.vm.confirmTip(); await h.settle();
+  // The tip screen answers with what was chosen and what it adds, in the bill's unit.
+  await h.vm.createCharge({ type: 'percent', units: 10, percent: 10 }); await h.settle();
   assert.equal(h.created[0].amount, 110);
   await h.vm.card.confirm({ amountSats: 110 }); await h.vm.card.confirm({ amountSats: 110 });
   assert.equal(h.authorized.length, 1); assert.equal(h.authorized[0][1], h.vm.invoiceData.paymentRequest); assert.equal(h.authorized[0][2], 110);
@@ -140,19 +141,28 @@ test('a card that failed on the request leaves the method open when that request
   assert.equal(h.merchant.sales[0].method, '', 'neither Bitcoin Card nor QR code is claimed');
 });
 
-for (const [tips, rounding, selected, expected] of [[false, false, false, 100], [true, false, false, 100], [true, false, true, 110], [false, true, true, 500], [true, true, true, 500]]) {
-  test(`tip ${tips}, round-up ${rounding}, selected ${selected} keeps exact immutable extras`, async ctx => {
+// The bill is 100 sats. Round-up targets belong to the tip screen, so they are only on offer with tipping on.
+for (const [tips, rounding, answer, expected, extras] of [
+  [false, false, null, 100, [0, 0]],
+  [true, false, { type: 'none', units: 0 }, 100, [0, 0]],
+  [true, false, { type: 'percent', units: 10, percent: 10 }, 110, [10, 0]],
+  [false, true, null, 100, [0, 0]],
+  [true, true, { type: 'roundup', units: 400 }, 500, [0, 400]],
+  [true, true, { type: 'own', units: 250 }, 350, [250, 0]],
+]) {
+  test(`tips ${tips}, round-up ${rounding}, answered ${answer?.type || 'not asked'}: the sale keeps exact extras`, async ctx => {
     const h = await harness(ctx, { storeState: { kioskTipEnabled: tips, kioskRoundUpEnabled: rounding } });
     await h.charge('100');
-    if (tips || rounding) {
+    if (answer) {
       assert.equal(h.vm.state, 'tipping');
-      if (selected) { h.vm.selectedTipPercent = tips ? 10 : 0; h.vm.useRoundUp = rounding; }
-      await h.vm.confirmTip(); await h.settle();
+      assert.deepEqual([h.vm.tipBill.units, h.vm.tipBill.fiat], [100, false], 'the bill is asked about in the unit it was keyed in');
+      await h.vm.createCharge(answer); await h.settle();
     }
     assert.equal(h.created[0].amount, expected);
     const sale = h.merchant.currentOrder;
+    assert.deepEqual([sale.tipSats, sale.roundUpSats], extras);
     assert.equal(sale.baseSats + sale.tipSats + sale.roundUpSats, expected);
-    assert.equal(sale.tipSats, selected && tips ? 10 : 0);
+    assert.equal(sale.tipPercent, answer?.type === 'percent' ? 10 : null);
   });
 }
 
