@@ -122,9 +122,9 @@
               inputmode="decimal"
               :aria-label="amountMode === 'fixed' ? `${$t('Amount')}: ${formattedConfirmAmount}` : $t('Amount')"
               class="amount-input"
-              :class="{ 'amount-input--invalid': amountInvalidReason }"
-              :aria-invalid="amountInvalidReason ? 'true' : undefined"
-              :aria-describedby="amountInvalidReason ? amountErrorId : undefined"
+              :class="{ 'amount-input--invalid': amountRefused }"
+              :aria-invalid="amountRefused ? 'true' : undefined"
+              :aria-describedby="amountDescribedBy"
               :placeholder="amountPlaceholder"
               :readonly="amountMode === 'fixed' || isSending || isComplete"
               :tabindex="amountMode === 'fixed' ? -1 : undefined"
@@ -146,8 +146,15 @@
             </div>
             <!-- Keep the denomination and its conversion together; limits
                  remain a separate helper so neither pushes the other away. -->
-            <div v-if="limitsHelperText || limitsHelperReserved || (verb !== 'send' && fiatEquivalent)" class="amount-helper">
-              <span>{{ limitsHelperText }}</span>
+            <div
+              v-if="limitsLine || limitsHelperReserved || (verb !== 'send' && fiatEquivalent)"
+              class="amount-helper"
+              :class="{ 'amount-helper--limits': amountMode === 'range', 'amount-helper--exceeded': amountLimitState === 'above' }"
+            >
+              <!-- The recipient's limits, from before the first digit. Read
+                   out with the field, and at once when the amount passes the
+                   maximum. -->
+              <span :id="amountLimitsId" :role="amountLimitState === 'above' ? 'alert' : undefined">{{ limitsLine }}</span>
               <span v-if="verb !== 'send'" class="amount-helper-convert">{{ fiatEquivalent }}</span>
             </div>
             <!-- No current exchange rate: the amount is typed in Bitcoin and
@@ -755,6 +762,13 @@ export default {
     titleId() { return `payment-confirm-title-${this.$.uid}` },
     noteId() { return `payment-note-${this.$.uid}` },
     amountErrorId() { return `payment-amount-error-${this.$.uid}` },
+    amountLimitsId() { return `payment-amount-limits-${this.$.uid}` },
+    /** The amount cannot be paid as it stands: unreadable, or above the maximum. */
+    amountRefused() { return !!this.amountInvalidReason || this.amountLimitState === 'above' },
+    /** What a screen reader hears with the field: its limits, and what is wrong with it. */
+    amountDescribedBy() {
+      return [this.limitsLine && this.amountLimitsId, this.amountInvalidReason && this.amountErrorId].filter(Boolean).join(' ') || undefined
+    },
     /** The keyboard is up: less air, so the amount, the fee and the total stay in view above it. */
     keyboardCompact() {
       return this.verb === 'send' && this.visualViewportHeight !== null
@@ -1057,47 +1071,50 @@ export default {
       return (0).toFixed(fiatPrecision(this))
     },
 
-    // Inline validation against fixed/range constraints. The keys are
-    // registered in the en-US locale (see i18n/en-US/index.js); without
-    // registration vue-i18n skips placeholder substitution and the user
-    // sees a literal "{n}" in the UI.
+    // The red line under the amount: only an amount that cannot be read.
+    // Where the amount stands against the recipient's limits is the limits
+    // line's to say (amountLimitState, limitsLine).
     amountInvalidReason() {
-      if (this.amountInputError) return this.$t('Check the amount format.')
-      if (!this.displayAmount || this.amountMode === 'fixed') return ''
-      // Local-currency mode: validate the entered LOCAL amount against the
-      // provider's own min/max. Runs before the sats>0 check below so a
-      // sub-1-sat entry still gets a clear "minimum" message instead of a
-      // silently-disabled button. The sat estimate excludes the provider fee,
-      // so the sat bounds don't line up and must not be used here.
+      return this.amountInputError ? this.$t('Check the amount format.') : ''
+    },
+
+    /**
+     * Where the typed amount stands against the recipient's limits:
+     * 'below' (not there yet: the button waits), 'above' (cannot be paid:
+     * said in red at once) or '' (in range, or nothing typed).
+     */
+    amountLimitState() {
+      if (this.amountInputError || !this.displayAmount || this.amountMode === 'fixed') return ''
+      // Typed in the recipient's currency: held to the provider's own limits
+      // in that currency. The sat estimate excludes the provider fee, so the
+      // sat bounds do not line up and must not be used here.
       if (this.isLocalDenomination) {
         const n = parseFloat(this.displayAmount)
         if (!isFinite(n) || n <= 0) return ''
-        const { minSendable, maxSendable, multiplier, code } = this.payoutCurrency
-        // Smallest local amount worth at least 1 sat — guards the case where a
-        // provider omits its local minimum (avoids a silent 0-sat dead-end).
-        const effectiveMin = minSendable || Math.max(1, Math.ceil(1000 / multiplier))
-        if (n < effectiveMin) return this.$t('Minimum is {n} {code}', { n: effectiveMin.toLocaleString(), code })
-        if (maxSendable && n > maxSendable) return this.$t('Maximum is {n} {code}', { n: maxSendable.toLocaleString(), code })
-        return ''
+        if (n < this.localMinimum) return 'below'
+        return this.payoutCurrency.maxSendable && n > this.payoutCurrency.maxSendable ? 'above' : ''
       }
       const sats = this.amountInSats
       if (sats <= 0) return ''
-      if (this.amountMode === 'range' && sats < this.minSats) {
-        return this.$t('Minimum is {amount}', { amount: reviewAmount(this, this.minSats) })
-      }
+      if (this.amountMode === 'range' && sats < this.minSats) return 'below'
       // The recipient's maximum (range), or one the parent sets for a free
-      // amount (`amount.maxSats`): said the same way, in the same place.
-      if ((this.amountMode === 'range' || this.maxSats > 0) && sats > this.maxSats) {
-        return this.$t('Maximum is {amount}', { amount: reviewAmount(this, this.maxSats) })
-      }
-      return ''
+      // amount (`amount.maxSats`).
+      return (this.amountMode === 'range' || this.maxSats > 0) && sats > this.maxSats ? 'above' : ''
+    },
+    /**
+     * The smallest amount in the recipient's currency: the provider's own
+     * minimum, or else the smallest worth at least 1 sat, so an amount below
+     * it never ends in a silent 0-sat dead end.
+     */
+    localMinimum() {
+      const { minSendable, multiplier } = this.payoutCurrency
+      return minSendable || Math.max(1, Math.ceil(1000 / multiplier))
     },
 
     isAmountAcceptable() {
       const sats = this.amountInSats
       if (sats <= 0) return false
-      if (this.amountInvalidReason) return false
-      return true
+      return !this.amountInvalidReason && !this.amountLimitState
     },
 
     canSubmit() {
@@ -1125,74 +1142,61 @@ export default {
       return !!refund.selected && same(refund.selected, refund.refusedAddress)
     },
 
-    // The left half of the amount helper row. Only range mode has bounds
-    // to show; free and fixed leave the slot empty and the conversion
-    // holds the row alone.
-    limitsHelperText() {
-      if (this.amountMode !== 'range') return ''
+    /**
+     * The recipient's limits written in the unit being typed: { min, max },
+     * '' for a limit there is none of. In a currency the minimum rounds UP to
+     * its last digit (a cent, a whole yen) and the maximum DOWN, so the line
+     * never promises an amount the sat bounds would reject.
+     */
+    limitFigures() {
       if (this.isLocalDenomination) {
-        const { minSendable, maxSendable, code } = this.payoutCurrency
-        // Only show the bounds we actually have — never "Limits 0 – 0".
-        if (!minSendable && !maxSendable) return ''
-        if (minSendable && maxSendable) {
-          return this.$t('Limits {min} – {max} {unit}', {
-            min: minSendable.toLocaleString(),
-            max: maxSendable.toLocaleString(),
-            unit: code
-          })
-        }
-        const parts = []
-        if (minSendable) parts.push(`${this.$t('Min')} ${minSendable.toLocaleString()}`)
-        if (maxSendable) parts.push(`${this.$t('Max')} ${maxSendable.toLocaleString()}`)
-        return `${parts.join(' · ')} ${code}`
+        const { maxSendable, code } = this.payoutCurrency
+        const written = (amount) => (amount ? `${amount.toLocaleString()}\u00a0${code}` : '')
+        return { min: written(this.localMinimum), max: written(maxSendable) }
       }
-      // The limits speak the denomination the user is typing in. In fiat
-      // mode the min rounds UP to the currency's last digit (a cent, a whole
-      // yen) and the max DOWN, so the row never promises an amount the sat
-      // bounds would reject.
+      const figures = (written) => ({ min: this.minSats ? written(this.minSats, Math.ceil) : '', max: this.maxSats ? written(this.maxSats, Math.floor) : '' })
+      // No current rate: the sat bounds below.
       if (this.denominationMode === 'fiat' && this.fiatRate) {
-        const currency = this.fiatCurrencyCode
         const scale = 10 ** fiatPrecision(this)
-        const inFiat = (sats) => sats * this.fiatRate / 100000000
-        const written = (value) => formatFiatAmount(value, currency, { symbol: this.fiatSymbol })
-        return this.$t('Limits {min} – {max} {unit}', {
-          min: written(Math.ceil(inFiat(this.minSats) * scale) / scale),
-          max: written(Math.floor(inFiat(this.maxSats) * scale) / scale),
-          unit: currency
-        })
-        // No current rate: the sat bounds below.
+        return figures((sats, round) => formatFiatAmount(round(sats * this.fiatRate / 100000000 * scale) / scale, this.fiatCurrencyCode, { symbol: this.fiatSymbol }))
       }
-      if (this.denominationMode === 'btc') {
-        const toBtc = (sats) => (sats / 100000000).toLocaleString(undefined, { maximumFractionDigits: 8 })
-        return this.$t('Limits {min} – {max} {unit}', {
-          min: toBtc(this.minSats),
-          max: toBtc(this.maxSats),
-          unit: 'BTC'
-        })
-      }
+      if (this.denominationMode === 'btc') return figures((sats) => formatPaymentAmount(sats, { kind: 'btc' }))
       // The same form as the amount, the fee and the total: "₿ 1" or "1 sats".
-      if (this.useBip177Format) {
-        const bitcoin = { kind: 'sats', bip177: true }
-        return this.$t('Limits {min} – {max} {unit}', {
-          min: formatPaymentAmount(this.minSats, bitcoin), max: formatPaymentAmount(this.maxSats, bitcoin), unit: '',
-        }).trim()
-      }
-      return this.$t('Limits {min} – {max} {unit}', {
-        min: this.minSats.toLocaleString(),
-        max: this.maxSats.toLocaleString(),
-        unit: 'sats'
-      })
+      return figures((sats) => formatPaymentAmount(sats, { kind: 'sats', bip177: !!this.useBip177Format }))
     },
 
-    // ───── Countdown (merchant-bounded payments) ─────
-    countdownSeconds() {
-      const s = this.payment?.countdown?.seconds
-      return typeof s === 'number' && s > 0 ? Math.floor(s) : 0
+    /**
+     * Whether the paying wallet can reach the recipient's maximum. Only then
+     * is the maximum worth naming before an amount is typed. A balance that
+     * is not known counts as reaching it; so does money coming in (redeem,
+     * charge), which no balance of ours limits.
+     */
+    maximumReachable() {
+      if (this.verb !== 'send') return true
+      const balance = this.selectedPayingWallet?.balanceSats
+      if (!Number.isFinite(balance)) return true
+      const maxSats = this.isLocalDenomination
+        ? Math.floor((this.payoutCurrency.maxSendable || 0) * this.payoutCurrency.multiplier / 1000)
+        : this.maxSats
+      return balance >= maxSats
     },
 
-    countdownIsUrgent() {
-      const threshold = this.payment?.countdown?.urgentBelow ?? 20
-      return this.countdownSeconds > 0 && this.countdownSeconds <= threshold
+    /**
+     * The one line under the amount that names the recipient's limits, from
+     * before the first digit: "Between ₿ 1,000 and ₿ 500,000", or "At least
+     * ₿ 1,000" when the wallet cannot reach the maximum. Below the minimum it
+     * stays as it is (the amount is unfinished, not wrong); above the maximum
+     * it says so, in red (amountLimitState). A fixed amount has none, and a
+     * free one only when it passes the maximum the parent set.
+     */
+    limitsLine() {
+      if (this.amountMode === 'fixed') return ''
+      const { min, max } = this.limitFigures
+      if (this.amountLimitState === 'above') return this.$t('At most {amount}', { amount: max })
+      if (this.amountMode !== 'range') return ''
+      if (min && max && this.maximumReachable) return this.$t('Between {min} and {max}', { min, max })
+      if (min) return this.$t('At least {amount}', { amount: min })
+      return max ? this.$t('At most {amount}', { amount: max }) : ''
     },
 
     formattedCountdown() {
@@ -2132,6 +2136,10 @@ export default {
 .sheet-card--send .amount-conversion { font-size: .875rem; line-height: 1.5; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 /* One line, held even while its text is still to come (limitsHelperReserved). */
 .sheet-card--send .amount-helper { justify-content: center; text-align: center; line-height: 1.5; min-height: 1.5em; }
+/* A recipient with limits: room for two lines from the start, so a longer
+   sentence or language never moves what is below while typing. */
+.sheet-card--send .amount-helper--limits { min-height: 3em; align-items: flex-start; }
+.amount-helper--exceeded > span:first-child { color: #EF4444; }
 .sheet-card--send .unit-pill:disabled { opacity: 1; }
 .sheet-card--send button:focus-visible { outline: 2px solid var(--brand-accent-text); outline-offset: 3px; }
 
