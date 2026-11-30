@@ -23,4 +23,5 @@ export default {
   "{amount} today": "{amount} heute",
   "Your balance does not cover the fee.": "Dein Guthaben reicht nicht für die Gebühr.",
   "The amount for your whole balance could not be confirmed. Try again, or enter an amount.": "Der Betrag für dein ganzes Guthaben konnte nicht bestätigt werden. Versuche es erneut oder gib einen Betrag ein.",
+  "There is nothing in {wallet} to send.": "In {wallet} ist nichts zum Senden.",
 };

@@ -23,4 +23,5 @@ export default {
   "{amount} today": "{amount} hoy",
   "Your balance does not cover the fee.": "Tu saldo no alcanza para la comisión.",
   "The amount for your whole balance could not be confirmed. Try again, or enter an amount.": "No se pudo confirmar el importe de todo tu saldo. Inténtalo de nuevo o introduce un importe.",
+  "There is nothing in {wallet} to send.": "No hay nada que enviar en {wallet}.",
 };

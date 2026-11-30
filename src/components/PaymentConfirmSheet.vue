@@ -157,6 +157,23 @@
               <span :id="amountLimitsId" :role="amountLimitState === 'above' ? 'alert' : undefined">{{ limitsLine }}</span>
               <span v-if="verb !== 'send'" class="amount-helper-convert">{{ fiatEquivalent }}</span>
             </div>
+            <!-- "Use all": what the paying wallet holds, and one tap to send
+                 it. Nothing is said beside it: where it cannot work it is
+                 greyed out, and a tap is answered by the parent, off the sheet. -->
+            <div v-if="useAll" class="use-all-row">
+              <span class="use-all-balance">{{ $t('Available') }} · <HiddenAmount>{{ useAll.balanceText }}</HiddenAmount></span>
+              <button
+                type="button"
+                class="use-all-pill"
+                :class="{ 'use-all-pill--off': !useAll.ready }"
+                :disabled="useAll.busy || isSending || isComplete"
+                :aria-busy="useAll.busy ? 'true' : undefined"
+                :aria-disabled="useAll.ready ? undefined : 'true'"
+                @click="$emit('use-all')"
+              >
+                {{ $t('Use all') }}
+              </button>
+            </div>
             <!-- No current exchange rate: the amount is typed in Bitcoin and
                  nothing is converted. Said in one line, never silently. -->
             <div v-if="rateNotice" class="amount-helper amount-helper--notice" role="status">{{ rateNotice }}</div>
@@ -652,6 +669,14 @@ export default {
      */
     walletCanPay: { type: Boolean, default: true },
     walletHint: { type: String, default: '' },
+    /**
+     * "Use all" for this payment: `{ balanceText, ready, busy }`, or null
+     * where there is none (the request sets the amount, or the destination
+     * brings its own). `ready` false greys it out; it can still be tapped,
+     * and the parent says why. `use-all` on tap; the parent writes the
+     * amount with setAmountSats.
+     */
+    useAll: { type: Object, default: null },
     /** Where the hint leads, as a link after its sentence ('' for none): `wallet-hint-action` on tap. */
     walletHintAction: { type: String, default: '' },
     /**
@@ -725,7 +750,7 @@ export default {
     takeoverTitle: { type: String, default: '' },
     takeoverLocked: { type: Boolean, default: false }
   },
-  emits: ['update:modelValue', 'confirm', 'cancel', 'wallet-hint-action', 'amount-changed', 'update:sendingWalletId', 'refund-pick', 'takeover-cancel', 'retry-preparation', 'retry-wallet'],
+  emits: ['update:modelValue', 'confirm', 'cancel', 'wallet-hint-action', 'use-all', 'amount-changed', 'update:sendingWalletId', 'refund-pick', 'takeover-cancel', 'retry-preparation', 'retry-wallet'],
   data() {
     return {
       showAddress: false,
@@ -2492,6 +2517,28 @@ export default {
   color: #B45309;
   box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.22);
 }
+/* "Use all": the paying wallet's balance and the one tap that sends all of
+   it, as on the Bitcoin-address panel. */
+.use-all-row { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; margin-top: 4px; }
+.use-all-balance { font-size: 12px; color: var(--text-muted); letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
+.use-all-pill {
+  border: none;
+  background: var(--brand-accent-soft);
+  color: var(--brand-accent);
+  border-radius: var(--radius-pill);
+  padding: 4px 12px;
+  min-height: 28px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.08s ease;
+}
+.use-all-pill:hover:not(:disabled) { filter: brightness(1.05); }
+.use-all-pill:active:not(:disabled) { transform: scale(0.96); }
+.use-all-pill:disabled, .use-all-pill--off { opacity: 0.4; }
+.use-all-pill:disabled { cursor: default; }
 /* The link a hint ends in: the hint's own colour, underlined, on one line. */
 .wallet-hint-action {
   padding: 0;

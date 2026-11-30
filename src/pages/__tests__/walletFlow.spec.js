@@ -21,6 +21,7 @@ import * as paymentOutcome from '../../utils/paymentOutcome.js';
 import * as nwcAtRest from '../../utils/nwcAtRest.js';
 import * as nwcWallet from '../../utils/nwcWallet.js';
 import * as openSendRules from '../../utils/openSends.js';
+import * as useAllRules from '../../utils/useAll.js';
 import { trackedSendsFor } from '../../stores/__tests__/openSendsHarness.js';
 import * as nwcReceive from '../../services/nwcReceive.js';
 import { profileInvoiceFixture } from '../../../scripts/fixtures/profileInvoice.mjs';
@@ -67,6 +68,7 @@ const component = (dependencies = {}) => evaluate('../Wallet.vue', {
   '../utils/paymentOutcome.js': paymentOutcome,
   // What a payment is written down as before its wallet is asked (services/trackedSend).
   '../utils/openSends.js': openSendRules,
+  '../utils/useAll.js': useAllRules,
   '../utils/nwcWallet.js': nwcWallet,
     '../utils/userErrors.js': userErrors,
   '../services/paymentNotifications.js': { isInternalRoute: (route) => typeof route === 'string' && route.startsWith('/') && !route.startsWith('//') },
@@ -2388,4 +2390,67 @@ test('a Bitcoin-address payment whose outcome nobody told is never offered a sec
   assert.equal(shown[1], 'Payment not confirmed');
   assert.equal(resets.length, 1, 'no slide for a payment that may have left');
   assert.deepEqual([vm.showSendSheet, vm.pendingPayment, vm.isSendingPayment], [false, null, false]);
+});
+
+test('"Use all": each kind of wallet gives the amount it can stand by, and a tap that finds none says so off the sheet', async () => {
+  const { methods, computed } = component();
+  const said = [];
+  const written = [];
+  const sheet = (over) => {
+    const vm = {
+      ...methods, $t: t, $q: { notify: ({ message }) => said.push(message) }, $refs: { sendSheetRef: { setAmountSats: (sats) => written.push(sats) } },
+      useAllBusy: false, sendInFlight: () => false, paymentIntent: null, payerWalletId: 'w', getSendingWallet: () => ({ id: 'w', name: 'Savings' }),
+      paymentSheetProps: { amount: { mode: 'free' } }, sendingWalletBalance: 34_345,
+      walletStore: { useBip177Format: true, refreshBalance: async () => true }, ...over,
+    };
+    for (const name of ['useAllPlanNow', 'sendUseAll']) Object.defineProperty(vm, name, { get: computed[name].bind(vm) });
+    return vm;
+  };
+  const tap = async (over) => { written.length = 0; said.length = 0; const vm = sheet(over); await vm.onUseAll(); return { written: [...written], said: [...said], shown: vm.sendUseAll }; };
+
+  // Spark to a Spark address: everything. To an address: the fee allowance stays behind.
+  const spark = { getSendingWalletType: () => 'spark' };
+  assert.deepEqual((await tap({ ...spark, pendingDestinationType: 'spark', pendingPayment: { sparkAddress: 'spark1x' } })).written, [34_345]);
+  assert.deepEqual((await tap({ ...spark, pendingDestinationType: 'lightning_address', pendingPayment: { lightningAddress: 'a@b.c' } })).written, [34_004]);
+  // The recipient's own maximum caps it.
+  assert.deepEqual((await tap({ ...spark, pendingDestinationType: 'lightning_address', pendingPayment: { lightningAddress: 'a@b.c' }, paymentSheetProps: { amount: { mode: 'range', minSats: 1, maxSats: 20_000 } } })).written, [20_000]);
+  // Spark and an invoice without an amount: the wallet's own quote, asked twice.
+  const quoted = [];
+  const sparkQuote = { ensureSparkConnected: async () => ({ getLightningSendFeeEstimate: async (invoice, sats) => { quoted.push(sats); return { estimatedFeeSats: sats === 34_345 ? 122 : 121 }; } }) };
+  assert.deepEqual((await tap({ ...spark, pendingDestinationType: 'amountless_invoice', pendingPayment: { invoice: 'lnbc1' }, walletStore: { refreshBalance: async () => true, ...sparkQuote } })).written, [34_223]);
+  assert.deepEqual(quoted, [34_345, 34_223]);
+
+  // LNbits: fitted to the reserve its server states for an invoice, asked for without a note or payer details.
+  const asked = [];
+  const lnbits = {
+    getSendingWalletType: () => 'lnbits', pendingDestinationType: 'lightning_address', pendingPayment: { lightningAddress: 'a@b.c' },
+    fetchLightningAddressInvoice: async (...args) => { asked.push(args); return { pr: `invoice-${args[1]}` }; },
+    walletStore: { refreshBalance: async () => true, ensureLNBitsConnected: async () => ({ getFeeReserveSats: async () => 345 }) },
+  };
+  assert.deepEqual((await tap(lnbits)).written, [34_000]);
+  assert.deepEqual(asked, [['a@b.c', 34_345, null], ['a@b.c', 34_000, null]]);
+  // A server that states no reserve: no amount is stood by, and it is said off the sheet.
+  const silent = await tap({ ...lnbits, walletStore: { refreshBalance: async () => true, ensureLNBitsConnected: async () => ({ getFeeReserveSats: async () => null }) } });
+  assert.deepEqual(silent.written, []);
+  assert.deepEqual(silent.said, ['The amount for your whole balance could not be confirmed. Try again, or enter an amount.']);
+
+  // A connected wallet decides its own fee: the app's allowance stays behind.
+  assert.deepEqual((await tap({ getSendingWalletType: () => 'nwc', pendingDestinationType: 'lightning_address', pendingPayment: { lightningAddress: 'a@b.c' } })).written, [34_004]);
+
+  // Arkade: an Arkade address costs nothing; a Bitcoin address by its quote.
+  const arkade = { getSendingWalletType: () => 'arkade' };
+  assert.deepEqual((await tap({ ...arkade, pendingDestinationType: 'arkade', pendingPayment: { arkadeAddress: 'ark1x' } })).written, [34_345]);
+  const offboard = { refreshBalance: async () => true, ensureArkadeConnected: async () => ({ getBitcoinSendFeeEstimate: async ({ amount }) => ({ fee: 400, amount, total: amount + 400 }) }) };
+  assert.deepEqual((await tap({ ...arkade, pendingDestinationType: 'bitcoin', pendingPayment: { bitcoinAddress: 'bc1q' }, walletStore: offboard })).written, [33_945]);
+  // A fee above the balance: said, not written.
+  const tooSmall = await tap({ ...arkade, pendingDestinationType: 'bitcoin', pendingPayment: { bitcoinAddress: 'bc1q' }, sendingWalletBalance: 300, walletStore: offboard });
+  assert.deepEqual([tooSmall.written, tooSmall.said], [[], ['Your balance does not cover the fee.']]);
+
+  // Nothing to send: greyed out, and a tap says why. A fixed amount has no "Use all" at all, nor has the till.
+  const empty = await tap({ ...spark, pendingDestinationType: 'spark', pendingPayment: { sparkAddress: 'spark1x' }, sendingWalletBalance: 0 });
+  assert.equal(empty.shown.ready, false);
+  assert.deepEqual([empty.written, empty.said], [[], ['There is nothing in {wallet} to send.'.replace('{wallet}', 'Savings')]]);
+  assert.equal(sheet({ ...spark, pendingDestinationType: 'lightning', pendingPayment: { invoice: 'lnbc1' }, paymentSheetProps: { amount: { mode: 'fixed', fixedSats: 2400 } } }).sendUseAll, null);
+  assert.equal(sheet({ ...spark, pendingDestinationType: 'lightning_address', pendingPayment: { lightningAddress: 'a@b.c' }, paymentIntent: { context: 'kiosk-withdraw' } }).sendUseAll, null);
+  assert.equal(sheet({ ...spark, pendingDestinationType: 'bitcoin', pendingPayment: { bitcoinAddress: 'bc1q' } }).sendUseAll, null, 'the Bitcoin-address panel brings its own');
 });

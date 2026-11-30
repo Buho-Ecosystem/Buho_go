@@ -23,4 +23,5 @@ export default {
   "{amount} today": "{amount} today",
   "Your balance does not cover the fee.": "Your balance does not cover the fee.",
   "The amount for your whole balance could not be confirmed. Try again, or enter an amount.": "The amount for your whole balance could not be confirmed. Try again, or enter an amount.",
+  "There is nothing in {wallet} to send.": "There is nothing in {wallet} to send.",
 };
