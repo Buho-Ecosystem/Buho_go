@@ -52,7 +52,9 @@
           </template>
           <template #caption>
             {{ walletRowKind(wallet) }}
-            <span v-if="wallet.id === activeWalletId" class="wallet-row-state wallet-row-state--active"> · {{ $t('Active') }}</span>
+            <!-- Sending from it is off until its exit is done: said before anything else about it. -->
+            <span v-if="walletStore.exitingWalletIds.includes(wallet.id)" class="wallet-row-state wallet-row-state--off"> · {{ $t('Emergency exit running') }}</span>
+            <span v-else-if="wallet.id === activeWalletId" class="wallet-row-state wallet-row-state--active"> · {{ $t('Active') }}</span>
             <!-- What it received since the user last looked at it (stores/unseenReceipts). -->
             <span v-else-if="unseenReceipts.forWallet(wallet.id)" class="wallet-row-state wallet-row-state--unseen"> · <span class="sr-only">{{ $t('Received since you last looked') }}</span> <HiddenAmount>+ {{ formatBalance(unseenReceipts.forWallet(wallet.id).sats) }}</HiddenAmount></span>
             <span v-else-if="walletStore.connectionEnded[wallet.id]" class="wallet-row-state wallet-row-state--off"> · {{ $t('Connection ended') }}</span>

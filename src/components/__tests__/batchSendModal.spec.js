@@ -55,7 +55,7 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store 
     ...provider,
   }
   const walletStore = Vue.reactive({
-    activeWalletId: 'wallet', activeWalletType: type,
+    activeWalletId: 'wallet', activeWalletType: type, exitingWalletIds: [],
     isActiveWalletSpark: type === 'spark', isActiveWalletArkade: type === 'arkade',
     balances: { wallet: balance }, connectedWallets: [],
     preferredFiatCurrency: 'EUR', useBip177Format: true,

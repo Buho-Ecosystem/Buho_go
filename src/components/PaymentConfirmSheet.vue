@@ -318,7 +318,10 @@
           <!-- Wallet capability hint (e.g. Bitcoin/Spark needs Spark wallet). -->
           <div v-if="!preparationActive && !walletCanPay && walletHint" class="wallet-hint" role="alert">
             <Icon icon="tabler:alert-circle" width="14" height="14" />
-            <span>{{ walletHint }}</span>
+            <span>
+              {{ walletHint }}
+              <button v-if="walletHintAction" type="button" class="wallet-hint-action" @click="$emit('wallet-hint-action')">{{ walletHintAction }}</button>
+            </span>
           </div>
           <!-- The default wallet sat this one out: who pays instead. -->
           <div v-else-if="!preparationActive && walletNotice" class="wallet-hint" role="status">
@@ -649,6 +652,8 @@ export default {
      */
     walletCanPay: { type: Boolean, default: true },
     walletHint: { type: String, default: '' },
+    /** Where the hint leads, as a link after its sentence ('' for none): `wallet-hint-action` on tap. */
+    walletHintAction: { type: String, default: '' },
     /**
      * The selected wallet cannot pay only because its connection failed:
      * with no other wallet to choose, the commit control's place offers
@@ -720,7 +725,7 @@ export default {
     takeoverTitle: { type: String, default: '' },
     takeoverLocked: { type: Boolean, default: false }
   },
-  emits: ['update:modelValue', 'confirm', 'cancel', 'amount-changed', 'update:sendingWalletId', 'refund-pick', 'takeover-cancel', 'retry-preparation', 'retry-wallet'],
+  emits: ['update:modelValue', 'confirm', 'cancel', 'wallet-hint-action', 'amount-changed', 'update:sendingWalletId', 'refund-pick', 'takeover-cancel', 'retry-preparation', 'retry-wallet'],
   data() {
     return {
       showAddress: false,
@@ -2486,6 +2491,18 @@ export default {
   background: rgba(245, 158, 11, 0.10);
   color: #B45309;
   box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.22);
+}
+/* The link a hint ends in: the hint's own colour, underlined, on one line. */
+.wallet-hint-action {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  white-space: nowrap;
+  cursor: pointer;
 }
 /* A hint that wraps keeps its icon whole, beside the first line (one
    line of 12.5px text is 17.5px tall: 2px above centres the 14px icon). */

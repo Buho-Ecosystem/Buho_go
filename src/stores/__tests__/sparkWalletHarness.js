@@ -134,7 +134,11 @@ export function createHarness({ evidence = {}, connect = null, storage = {}, exi
     return result || { balanceSats: 0, paymentCount: 0, hasUnclaimedDeposit: false, lightningAddress: null, synced: true };
   };
 
-  const exitStore = { exits, exitFor: (id) => exits[id] || null };
+  const exitStore = {
+    exits,
+    exitFor: (id) => exits[id] || null,
+    get activeWalletIds() { return Object.values(exits).filter((exit) => exit.stage !== 'done').map((exit) => exit.walletId); },
+  };
   const deps = {
     pinia: { defineStore: (_, options) => options },
     '../providers/WalletFactory': { WALLET_TYPES: { SPARK: 'spark', NWC: 'nwc', LNBITS: 'lnbits', ARKADE: 'arkade' }, createWalletProvider, inferWalletType: (w) => w.type || 'nwc' },

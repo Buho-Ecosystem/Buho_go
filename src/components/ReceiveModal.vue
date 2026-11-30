@@ -86,6 +86,12 @@
         @copy="copyPaymentCode"
       />
 
+      <!-- Money that arrives during an emergency exit is not part of it:
+           it stays in the wallet, and cannot be sent until the exit is done. -->
+      <p v-if="exitRunning" class="receive-exit-note" role="note">
+        {{ $t('Money received now stays in {wallet}. You can send it once the emergency exit is done.', { wallet: walletStore.activeWallet?.name || $t('Wallet') }) }}
+      </p>
+
       <!-- Content -->
       <q-card-section class="receive-content">
         <!-- Arkade unified Bitcoin view: ONE code carrying the on-chain
@@ -630,6 +636,10 @@ export default {
      * store is empty (fresh install, HMR state wipe, etc.) instead of
      * letting `activeWalletType` crash inside `inferWalletType(undefined)`.
      */
+    /** The receiving wallet's emergency exit is under way. */
+    exitRunning() {
+      return this.walletStore.exitingWalletIds.includes(this.walletStore.activeWalletId);
+    },
     hasActiveWallet() {
       const id = this.walletStore.activeWalletId;
       const wallets = this.walletStore.wallets || [];
@@ -2000,6 +2010,18 @@ export default {
 }
 
 /* Header */
+.receive-exit-note {
+  margin: 0 20px 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+  background: rgba(245, 158, 11, 0.10);
+  color: #B45309;
+}
+.body--dark .receive-exit-note { background: rgba(245, 158, 11, 0.12); color: #F59E0B; }
+
 .receive-header {
   padding: 0.25rem 1rem 0.5rem;
   flex-shrink: 0;

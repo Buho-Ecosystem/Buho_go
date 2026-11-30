@@ -268,6 +268,9 @@
 
         <!-- Why Spark cannot be reached, in one quiet line (#381). Never a
              card, and never the emergency exit on Home. -->
+        <!-- The wallet in view has an emergency exit under way: sending
+             from it is off, said before a payment is started. -->
+        <ExitStatusLine v-if="!walletStore.isKioskRestricted" :wallet-id="walletStore.activeWalletId" />
         <SparkStatusLine
           v-if="walletStore.isActiveWalletSpark && !walletStore.isKioskRestricted"
           :wallet-id="walletStore.activeWalletId"
@@ -449,6 +452,7 @@
       :preferred-wallet-id="paymentOnly ? paymentPreferences.preferredWalletId : null"
       :wallet-can-pay="paymentSheetWalletCanPay"
       :wallet-hint="paymentSheetWalletHint"
+      :wallet-hint-action="paymentSheetWalletHintAction"
       :wallet-notice="paymentSheetWalletNotice"
       :wallet-retryable="sendingWalletRetryable"
       :wallet-retrying="walletReconnecting"
@@ -465,6 +469,7 @@
       @update:sending-wallet-id="onSendingWalletChange"
       @retry-preparation="prepareContextualPayment"
       @retry-wallet="retrySendingWallet"
+      @wallet-hint-action="openSendingWalletExit"
       @refund-pick="onRefundPick"
       @confirm="onSendSheetConfirm"
       @cancel="onSendSheetCancel"
@@ -788,6 +793,7 @@ import BatchSendModal from '../components/BatchSendModal.vue';
 import BackupBanner from '../components/BackupBanner.vue';
 import BackupShortcut from '../components/BackupShortcut.vue';
 import SparkStatusLine from '../components/spark/SparkStatusLine.vue';
+import ExitStatusLine from '../components/spark/ExitStatusLine.vue';
 import { formatSats, whenText } from '../utils/autoTransferCopy.js';
 import AutoTransferStatusLine from '../components/autoTransfer/AutoTransferStatusLine.vue';
 import ClipboardSuggestion from '../components/ClipboardSuggestion.vue';
@@ -881,6 +887,7 @@ export default {
     BackupBanner,
     BackupShortcut,
     SparkStatusLine,
+    ExitStatusLine,
     AutoTransferStatusLine,
     ClipboardSuggestion,
     IdentityAuthDialog,
@@ -2202,30 +2209,28 @@ export default {
     },
 
     /**
-     * One plain line when the default wallet from Settings sat this payment
-     * out because it cannot reach this kind of destination: who pays instead.
-     * Silent when the caller or the person chose the wallet. On Home the
-     * wallet on screen is that default: when it cannot reach the
-     * destination, the line names the wallet that pays instead of it.
+     * One plain line when the wallet the person expects to pay sat this
+     * payment out: who pays instead, and why. The expected wallet is the one
+     * on screen on Home, and the default from Settings for a contact payment.
+     * It sits out when its emergency exit is running, or when it cannot reach
+     * this kind of destination. Silent when the caller or the person chose
+     * the wallet for a contact payment.
      */
     paymentSheetWalletNotice() {
       if (!this.pendingPayment) return '';
-      if (!this.paymentOnly) {
-        const home = this.walletStore.activeWallet;
-        const payer = this.getSendingWallet();
-        if (!home || !payer || payer.id === home.id || canWalletPay(this.walletTypeOf(home.id), this.pendingDestinationType)) return '';
-        return this.$t("{wallet} can't make this payment. {other} pays this time.", {
-          wallet: home.name || this.$t('Wallet'), other: payer.name || this.$t('Wallet'),
-        });
-      }
-      if (this.paymentIntent?.walletId || this.sendingWalletPicked) return '';
-      const preferredId = this.paymentPreferences.preferredWalletId;
-      const preferred = preferredId ? this.getWalletById(preferredId) : null;
+      if (this.paymentOnly && (this.paymentIntent?.walletId || this.sendingWalletPicked)) return '';
+      const expected = this.paymentOnly
+        ? this.getWalletById(this.paymentPreferences.preferredWalletId)
+        : this.walletStore.activeWallet;
       const payer = this.getSendingWallet();
-      if (!preferred || !payer || payer.id === preferredId || this.preferredWalletReaches(this.pendingDestinationType)) return '';
-      return this.$t("{wallet} can't make this payment. {other} pays this time.", {
-        wallet: preferred.name || this.$t('Wallet'), other: payer.name || this.$t('Wallet'),
-      });
+      if (!expected || !payer || payer.id === expected.id) return '';
+      const names = { wallet: expected.name || this.$t('Wallet'), other: payer.name || this.$t('Wallet') };
+      if (this.walletStore.exitingWalletIds.includes(expected.id)) {
+        return this.$t('{wallet} has an emergency exit running. {other} pays this time.', names);
+      }
+      return canWalletPay(this.walletTypeOf(expected.id), this.pendingDestinationType)
+        ? ''
+        : this.$t("{wallet} can't make this payment. {other} pays this time.", names);
     },
 
     // A rail problem keeps the shared switch-wallet words; a balance problem
@@ -2244,6 +2249,16 @@ export default {
       if (block.reason === 'spark_sender_mismatch') return this.sparkInvoiceProblemMessage('sender_mismatch');
       const hasAlternative = this.payingWalletEntries.some((w) => w.usable && w.id !== block.id);
       return payingWalletHint(block, this.pendingDestinationType, this.$t.bind(this), { hasAlternative });
+    },
+
+    /**
+     * A wallet held by its emergency exit: the hint ends in a link to the
+     * exit's page. Not while the till is locked, where that page is closed.
+     */
+    paymentSheetWalletHintAction() {
+      return this.sendingWalletBlock?.reason === PAYING_REASON.EXIT_RUNNING && !this.walletStore.isKioskRestricted
+        ? this.$t('See the exit')
+        : '';
     },
 
     /**
@@ -4195,6 +4210,7 @@ export default {
         destinationType,
         amountSats,
         feeReserve: knownFeeReserveSats(destinationType, knownFeeSats),
+        exitingWalletIds: this.walletStore.exitingWalletIds,
       });
     },
 
@@ -4223,10 +4239,15 @@ export default {
       return pickDefaultPayingWallet(entries)?.id || this.walletStore.activeWalletId || null;
     },
 
-    /** True when the default wallet from Settings is on this phone and can pay this kind of destination. */
+    /**
+     * True when the default wallet from Settings is on this phone, can pay
+     * this kind of destination and is not held by its emergency exit.
+     * Otherwise it steps aside and the default pick pays (paymentSheetWalletNotice says so).
+     */
     preferredWalletReaches(destinationType) {
       const preferred = this.paymentPreferences.preferredWalletId;
-      return !!preferred && !!this.getWalletById(preferred) && canWalletPay(this.walletTypeOf(preferred), destinationType);
+      return !!preferred && !!this.getWalletById(preferred) && canWalletPay(this.walletTypeOf(preferred), destinationType)
+        && !this.walletStore.exitingWalletIds.includes(preferred);
     },
 
     /**
@@ -4294,6 +4315,14 @@ export default {
       }
       // An on-chain fee quote was priced for the previous wallet.
       this.l1Fee = null;
+    },
+
+    /** From the send sheet's hint: leave the payment and open the paying wallet's emergency exit. */
+    openSendingWalletExit() {
+      const walletId = this.sendingWalletBlock?.id;
+      if (!walletId) return;
+      this.onSendSheetCancel();
+      this.$router.push(`/security/exit/${walletId}`);
     },
 
     /**

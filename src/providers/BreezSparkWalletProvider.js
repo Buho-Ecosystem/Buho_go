@@ -60,6 +60,7 @@ import { reportSparkAttempt } from '../services/sparkReachabilityCheck.js';
 import { classifyTransportFailure } from '../utils/userErrors.js';
 import { FEE_RESERVE_MIN_SATS, unquotedFeeLimitSats } from '../utils/payingWallets.js';
 import { readInvoice } from '../utils/nwcWallet.js';
+import { assertMaySend } from '../utils/sendingHold.js';
 import { PAYMENT_COMPLETION_TIMEOUT_MS, PAYMENT_FAILED, assertOnline, beforePaymentLeaves, isUnconfirmedPayment, unconfirmedPayment, withinPaymentDeadline } from '../utils/paymentOutcome.js';
 
 /**
@@ -1016,6 +1017,9 @@ export class BreezSparkWalletProvider extends WalletProvider {
    * key, Spark recognises it and does not pay a second time.
    */
   async _sendPrepared(request, { idempotencyKey = null, deadlineMs = PAYMENT_COMPLETION_TIMEOUT_MS, found = {}, refused = sparkRefusedPayment } = {}) {
+    // A wallet whose emergency exit runs does not send, on any path: a plain
+    // refusal (utils/sendingHold).
+    assertMaySend(this.walletId);
     // Without a network nothing leaves: a plain failure.
     assertOnline();
     try {
