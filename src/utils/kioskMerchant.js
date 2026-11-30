@@ -1,4 +1,5 @@
 import { normalizeKioskDiscount, normalizeScheduledDiscount, discountOffPrice } from './kioskDiscount.js';
+import { kioskIcon, normalizeCategoryStyle } from './kioskIcons.js';
 import { satsToFiat } from './amountKeypad.js';
 import { fiatToSats } from './fiatCurrencies.js';
 
@@ -69,7 +70,9 @@ export function normalizeKioskProduct(value, currency) {
   const product = { id: kioskIdentity(value.id) || newKioskId('product'), name, category: kioskText(value.category), priceMinor: kioskCount(value.priceMinor, { positive: true }), currency: productCurrency };
   // A discount of its own (utils/kioskDiscount); a product without one has no such field.
   const discount = normalizeScheduledDiscount(value.discount);
-  return discount ? { ...product, discount } : product;
+  // An icon of its own (utils/kioskIcons); without one it shows its category's.
+  const icon = kioskIcon(value.icon);
+  return { ...product, ...(icon && { icon }), ...(discount && { discount }) };
 }
 
 /** A basket stores the unit the merchant actually entered; sats never pass through cents. */
@@ -197,7 +200,7 @@ export function kioskDraftHasValue(draft) {
   return !!draft?.items?.length || Number(draft?.amountRaw) > 0 || draft?.exactSats > 0;
 }
 export function emptyKioskMerchant(currency = 'USD') {
-  return { version: KIOSK_MERCHANT_VERSION, revision: 0, setupCompleted: false, catalogCurrency: kioskCurrency(currency), entryMode: 'amount', products: [], categories: [], savedBaskets: [], draft: emptyKioskDraft(currency), activeOrderId: null, orders: [] };
+  return { version: KIOSK_MERCHANT_VERSION, revision: 0, setupCompleted: false, catalogCurrency: kioskCurrency(currency), entryMode: 'amount', products: [], categories: [], categoryStyles: {}, savedBaskets: [], draft: emptyKioskDraft(currency), activeOrderId: null, orders: [] };
 }
 
 const ATTEMPT_STATES = new Set(['creating', 'uncertain', 'waiting', 'expired', 'failed', 'paid']);
@@ -276,6 +279,12 @@ export function normalizeKioskMerchant(value, currency = 'USD', { setAside = fal
   for (const key of ['products', 'categories', 'savedBaskets', 'orders']) if (!Array.isArray(value[key])) fail('The saved register is incomplete.');
   state.products = readable('products', value.products, product => normalizeKioskProduct(product, state.catalogCurrency));
   state.categories = value.categories.map(category => kioskText(category)).filter(Boolean);
+  // How a category looks, by its name; only for categories that exist.
+  state.categoryStyles = {};
+  for (const name of state.categories) {
+    const style = normalizeCategoryStyle(value.categoryStyles?.[name]);
+    if (style) state.categoryStyles[name] = style;
+  }
   if (new Set(state.categories).size !== state.categories.length) fail('The saved catalog contains duplicate entries.');
   state.draft = normalizeKioskDraft(value.draft, state.catalogCurrency);
   state.savedBaskets = readable('savedBaskets', value.savedBaskets, basket => {

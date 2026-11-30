@@ -222,12 +222,6 @@
             <q-icon name="search" size="22px" />
           </button>
         </div>
-        <button v-if="draft.items.length" class="pos-cart-summary" @click="showCartSheet = true">
-          <span>
-            {{ itemCount }} {{ itemCount === 1 ? $t('kiosk.item') : $t('kiosk.items') }} · {{ basketDisplay }}
-          </span>
-          <q-icon name="chevron_right" size="18px" />
-        </button>
         <div v-if="card.phase.value === 'ready'" class="pos-card-held" role="status">
           {{ $t('Card held · enter the amount') }}
         </div>
@@ -293,6 +287,7 @@
             ref="productList"
             :products="merchant.products"
             :categories="merchant.categories"
+            :category-styles="merchant.categoryStyles"
             :quantities="quantities"
             :format-price="productPrice"
             :discount-of="productDiscount"
@@ -314,14 +309,31 @@
               <span class="pos-discount__amounts"><s>{{ keypadDiscount.full }}</s> {{ keypadDiscount.charged }}</span>
               <KioskDiscountTag :rate="keypadDiscount.tag.rate" :amount="keypadDiscount.tag.amount" />
             </div>
-            <button
-              class="pos-primary-btn"
-              :class="{ 'pos-btn-disabled': !canCharge }"
-              :disabled="!canCharge"
-              @click="proceedToTipOrCharge"
-            >
-              <q-icon name="receipt_long" size="20px" />{{ chargeLabel }}
+            <!-- The basket, where the sale ends. With up to four different products it shows what is in it. -->
+            <button v-if="basketShowsContents" type="button" class="pos-ticket-strip" :aria-label="basketLabel" @click="showCartSheet = true">
+              <span class="pos-ticket-strip__items" aria-hidden="true">
+                <span v-for="item in draft.items" :key="item.id" class="pos-ticket-chip" :class="{ 'pos-ticket-chip--plain': !lookOf(item).color }" :style="lookOf(item).color ? { background: lookOf(item).color } : null">
+                  <Icon :icon="`tabler:${lookOf(item).icon}`" width="18" height="18" /><b>{{ item.qty }}</b>
+                </span>
+              </span>
+              <span class="pos-ticket-strip__count">{{ count(itemCount, '1 item', '{n} items') }}</span>
+              <q-icon name="expand_less" size="20px" />
             </button>
+            <div class="pos-dock">
+              <!-- With more, the chips would not fit: the basket is a button with its count. -->
+              <button v-if="basketHasItems && !basketShowsContents" type="button" class="pos-dock-basket" :aria-label="basketLabel" @click="showCartSheet = true">
+                <Icon icon="tabler:basket" width="24" height="24" />
+                <span class="pos-dock-count" aria-hidden="true">{{ itemCount > 99 ? '99+' : itemCount }}</span>
+              </button>
+              <button
+                class="pos-primary-btn"
+                :class="{ 'pos-btn-disabled': !canCharge }"
+                :disabled="!canCharge"
+                @click="proceedToTipOrCharge"
+              >
+                <q-icon name="receipt_long" size="20px" />{{ chargeLabel }}
+              </button>
+            </div>
           </div>
         </template>
       </template>
@@ -329,23 +341,28 @@
       <q-dialog v-model="showCartSheet" position="bottom">
         <q-card class="pos-cart-sheet pos-basket-sheet">
           <div class="pos-sheet-header">
-            <strong>{{ $t('Basket') }}</strong>
+            <strong>{{ $t('Basket') }}<small class="pos-ticket-count">{{ count(itemCount, '1 item', '{n} items') }}</small></strong>
             <button class="pos-icon-btn" :aria-label="$t('Close')" @click="showCartSheet = false">
               <q-icon name="close" size="22px" />
             </button>
           </div>
           <div class="pos-basket-items">
-            <div v-for="item in draft.items" :key="item.id" class="pos-basket-row">
-              <span class="pos-basket-name">
-                {{ item.name }}<small v-if="item.qty > 1">{{ $t('{price} each', { price: unitPrice(item) }) }}</small>
+            <div v-for="item in draft.items" :key="item.id" class="pos-ticket-row">
+              <span class="pos-ticket-icon" :class="{ 'pos-ticket-icon--plain': !lookOf(item).color }" :style="lookOf(item).color ? { background: lookOf(item).color } : null" aria-hidden="true">
+                <Icon :icon="`tabler:${lookOf(item).icon}`" width="22" height="22" />
               </span>
-              <div class="pos-quantity">
+              <span class="pos-basket-name">
+                {{ item.name }}
+                <!-- A product's own discount: its full price struck through beside what it costs now. -->
+                <small><s v-if="charged(item).discount">{{ fullUnitPrice(item) }}</s> {{ unitPrice(item) }}</small>
+              </span>
+              <div class="pos-stepper">
                 <button :aria-label="$t('Remove one {name}', { name: item.name })" @click="changeQuantity(item, -1)">
-                  <q-icon name="remove" />
+                  <Icon :icon="item.qty === 1 ? 'tabler:trash' : 'tabler:minus'" width="18" height="18" />
                 </button>
                 <span>{{ item.qty }}</span>
                 <button :aria-label="$t('Add one {name}', { name: item.name })" @click="changeQuantity(item, 1)">
-                  <q-icon name="add" />
+                  <Icon icon="tabler:plus" width="18" height="18" />
                 </button>
               </div>
               <span class="pos-basket-line">{{ itemPrice(item) }}</span>
@@ -356,10 +373,15 @@
               <span class="pos-basket-line">{{ typedAmountLine }}</span>
             </div>
           </div>
+          <!-- The shop's discount as its own line, so the total below is what is charged. -->
+          <div v-if="keypadDiscount" class="pos-ticket-sums">
+            <div><span>{{ $t('Items') }}</span><span>{{ keypadDiscount.full }}</span></div>
+            <div><span>{{ $t('Discount') }} {{ keypadDiscount.tag.rate }}</span><span>-{{ keypadDiscount.tag.amount }}</span></div>
+          </div>
           <div class="pos-sheet-total">
             <!-- A tip or round-up is asked after Charge, so then this is the subtotal. -->
             <span>{{ offersTip ? $t('kiosk.subtotal') : $t('kiosk.total') }}</span>
-            <strong>{{ chargeTotalLabel }}</strong>
+            <strong>{{ keypadDiscount?.charged || chargeTotalLabel }}</strong>
           </div>
           <button
             class="pos-primary-btn"
@@ -491,6 +513,7 @@ import { keypadSats } from '../utils/amountKeypad.js'
 import { freshRate } from '../utils/fiatCurrencies.js'
 import { formatAmount } from '../utils/amountFormatting.js'
 import { productDiscountLabel } from '../utils/kioskDiscountLabel.js'
+import { kioskLook } from '../utils/kioskIcons.js'
 import { discountAt, withProductDiscounts } from '../utils/kioskDiscount.js'
 import { kioskWalletBlocker } from '../utils/walletCapabilities.js'
 import KioskPinPad from '../components/KioskPinPad.vue'
@@ -944,6 +967,15 @@ export default defineComponent({
     function productDiscount(product) {
       return productDiscountLabel(product, { now: clock.value, money: (minor, currency) => formatKioskMoney(minor, currency, proxy.$i18n.locale), t, locale: proxy.$i18n.locale })
     }
+    /** A basket line's icon and its category's colour: the product's as it is now, else the line's own category. */
+    function lookOf(item) {
+      return kioskLook(merchant.products.find(product => product.id === item.productId) || item, merchant.categoryStyles)
+    }
+    const fullUnitPrice = item => formatKioskMoney(item.priceMinor, item.currency, proxy.$i18n.locale)
+    /** Up to this many different products, the basket shows what is in it; with more it is a button with a count. */
+    const BASKET_CHIPS = 4
+    const basketShowsContents = computed(() => basketHasItems.value && draft.value.items.length <= BASKET_CHIPS)
+    const basketLabel = computed(() => `${t('Basket')}, ${count(itemCount.value, '1 item', '{n} items')}`)
     function productPrice(product) {
       return formatKioskMoney(product.priceMinor, product.currency, proxy.$i18n.locale)
     }
@@ -1407,6 +1439,11 @@ export default defineComponent({
       displaySats,
       productPrice,
       productDiscount,
+      lookOf,
+      fullUnitPrice,
+      charged,
+      basketShowsContents,
+      basketLabel,
       itemPrice,
       editAmount,
       swapAmount,
@@ -1639,23 +1676,6 @@ export default defineComponent({
   color: var(--text-secondary);
   font-size: 12px;
   margin-top: 3px;
-}
-.pos-quantity {
-  display: flex;
-  align-items: center;
-  flex: none;
-}
-.pos-quantity button {
-  width: 44px;
-  height: 44px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--bg-input);
-  color: var(--text-primary);
-}
-.pos-quantity span {
-  min-width: 30px;
-  text-align: center;
 }
 .pos-saved-row {
   display: flex;
@@ -2036,27 +2056,6 @@ input:focus-visible {
 }
 
 /* Cart summary row */
-.pos-cart-summary {
-  text-align: left;
-  border: 0;
-  color: var(--text-primary);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 4px 16px 0;
-  padding: 8px 14px;
-  min-height: 44px;
-  border-radius: 10px;
-  background: rgba(5, 149, 115, 0.06);
-  border: 1px solid rgba(5, 149, 115, 0.15);
-  cursor: pointer;
-  flex-shrink: 0;
-  -webkit-tap-highlight-color: transparent;
-  font-family: 'Manrope', sans-serif;
-}
-.kiosk-light .pos-cart-summary {
-  background: rgba(5, 149, 115, 0.04);
-}
 
 /* Cart bottom sheet */
 .pos-cart-sheet {
@@ -2078,6 +2077,7 @@ input:focus-visible {
 }
 .pos-sheet-header {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   font-family: 'Manrope', sans-serif;
   font-weight: 700;
@@ -2388,6 +2388,31 @@ input:focus-visible {
   font-weight: 600;
   color: var(--text-muted);
 }
+/* The basket, docked with Charge. */
+.pos-dock { display: flex; gap: 10px; }
+.pos-dock .pos-primary-btn { flex: 1; min-width: 0; }
+.pos-dock-basket { position: relative; flex: none; display: grid; place-items: center; width: 56px; height: 56px; border: 1.5px solid var(--border-card); border-radius: 14px; background: var(--bg-card); color: var(--text-primary); cursor: pointer; }
+.pos-dock-count { position: absolute; top: -7px; right: -7px; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--brand-accent); color: #fff; font: 750 12px 'Manrope', sans-serif; }
+.pos-ticket-strip { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; margin-bottom: 10px; padding: 6px 12px 6px 6px; border: 1.5px solid var(--border-card); border-radius: 14px; background: var(--bg-card); color: var(--text-primary); cursor: pointer; }
+.pos-ticket-strip__items { flex: 1; min-width: 0; display: flex; gap: 6px; overflow: hidden; }
+/* A coloured chip carries ink in both themes: the colours are light. */
+.pos-ticket-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 38px; padding: 0 10px; border-radius: 10px; color: #1a1a1c; font: 750 13px 'Manrope', sans-serif; font-variant-numeric: tabular-nums; }
+.pos-ticket-chip--plain,
+.pos-ticket-icon--plain { background: var(--bg-input); color: var(--text-primary); }
+.pos-ticket-strip__count { flex: none; color: var(--text-secondary); font: 600 13px 'Manrope', sans-serif; }
+/* The basket sheet. */
+.pos-ticket-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto minmax(64px, auto); align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border-card); }
+.pos-ticket-row:first-child { padding-top: 2px; }
+.pos-ticket-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; color: #1a1a1c; }
+.pos-ticket-row small { display: block; margin-top: 2px; color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pos-ticket-row small s { color: var(--text-muted); }
+.pos-ticket-row .pos-basket-line { text-align: right; font-variant-numeric: tabular-nums; }
+.pos-stepper { display: flex; align-items: center; padding: 3px; border-radius: 12px; background: var(--bg-input); font: 750 14px 'Manrope', sans-serif; }
+.pos-stepper button { display: grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 9px; background: var(--bg-card); color: var(--text-primary); cursor: pointer; }
+.pos-stepper span { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
+.pos-ticket-sums { display: grid; gap: 4px; color: var(--text-secondary); font: 600 13px 'Manrope', sans-serif; font-variant-numeric: tabular-nums; }
+.pos-ticket-sums div { display: flex; justify-content: space-between; }
+.pos-ticket-count { margin-left: 8px; color: var(--text-secondary); font-weight: 600; font-size: 13px; }
 .pos-discount--products {
   margin: 0 0 12px;
 }

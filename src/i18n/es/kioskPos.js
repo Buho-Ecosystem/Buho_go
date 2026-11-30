@@ -235,4 +235,10 @@ export default {
   "On every sale": "En cada venta",
   "On this product": "En este producto",
   "A product with a discount of its own keeps that one.": "Un producto con descuento propio conserva el suyo.",
+  "Icon": "Icono",
+  "Icon and colour": "Icono y color",
+  "Colour": "Color",
+  "Colour {n}": "Color {n}",
+  "Drinks": "Bebidas",
+  "Food": "Comida",
 };

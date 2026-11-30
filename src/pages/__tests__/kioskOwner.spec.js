@@ -5,6 +5,7 @@ import { transformSync } from 'esbuild';
 import * as Vue from 'vue';
 import * as merchantUtils from '../../utils/kioskMerchant.js';
 import * as kioskDiscount from '../../utils/kioskDiscount.js';
+import * as kioskIcons from '../../utils/kioskIcons.js';
 import * as kioskDiscountLabel from '../../utils/kioskDiscountLabel.js';
 import * as capabilities from '../../utils/walletCapabilities.js';
 import * as amountFormatting from '../../utils/amountFormatting.js';
@@ -51,7 +52,7 @@ async function mountOwner(ctx, { enabled = true, setupCompleted = enabled, walle
     '../utils/walletCapabilities.js': capabilities,
     '../utils/walletNames.js': { walletTypeLabel: value => value.type },
     '../utils/fiatCurrencies.js': { SELECTABLE_FIAT_CURRENCIES: ['EUR', 'USD'] },
-    '../utils/kioskMerchant.js': merchantUtils, '../utils/kioskDiscount.js': kioskDiscount, '../utils/kioskDiscountLabel.js': kioskDiscountLabel, '../components/kiosk/KioskProductDiscountFields.vue': {},
+    '../utils/kioskMerchant.js': merchantUtils, '../utils/kioskIcons.js': kioskIcons, '../components/kiosk/KioskIconPicker.vue': {}, '../utils/kioskDiscount.js': kioskDiscount, '../utils/kioskDiscountLabel.js': kioskDiscountLabel, '../components/kiosk/KioskProductDiscountFields.vue': {},
     '../utils/autoTransferCopy.js': { destinationLabel: () => '', statusText: () => ({ text: '' }) },
     '../directives/balanceUpdating.js': { default: {} },
   };

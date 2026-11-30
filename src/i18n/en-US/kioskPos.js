@@ -235,4 +235,10 @@ export default {
   "On every sale": "On every sale",
   "On this product": "On this product",
   "A product with a discount of its own keeps that one.": "A product with a discount of its own keeps that one.",
+  "Icon": "Icon",
+  "Icon and colour": "Icon and colour",
+  "Colour": "Colour",
+  "Colour {n}": "Colour {n}",
+  "Drinks": "Drinks",
+  "Food": "Food",
 };
