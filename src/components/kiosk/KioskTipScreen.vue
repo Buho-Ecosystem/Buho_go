@@ -53,7 +53,7 @@
           :disabled="!interactive"
           @click="choice = { type: 'percent', percent: option.percent }"
         >
-          <span class="tip-tile-main">{{ option.percent }}%</span>
+          <span class="tip-tile-main">{{ formatPercent(option.percent) }}</span>
           <span class="tip-tile-sub">{{ written(option.tip) }}</span>
         </button>
         <button
@@ -155,6 +155,7 @@
 import { computed, ref, watch } from 'vue'
 import KioskDiscountTag from './KioskDiscountTag.vue'
 import { keyOwnTotal, ownTotalState, readOwnTotal, tipOf, tipOffer } from '../../utils/kioskTips.js'
+import { formatPercent } from '../../utils/amountFormatting.js'
 
 const props = defineProps({
   /** The bill after a discount, in its smallest unit: cents, or sats. */
@@ -205,9 +206,10 @@ const own = computed(() => ownTotalState(ownTotal.value, props.billUnits))
 const ownShown = computed(() => (ownEntry.value ? ownEntry.value.replace('.', props.decimalMark) : '0'))
 // The unit's sign, on the side the amounts around carry it: read off how `format` writes nothing ("€0.00", "0,00 €", "₿ 0").
 const unitSign = computed(() => {
-  const written = String(props.format(0)).trim()
-  const sign = written.replace(/[\d.,'\s\u00a0\u202f]/g, '')
-  return /^\d/.test(written) ? { before: '', after: sign } : { before: sign, after: '' }
+  // Without the marks that only steer the direction of the text, and in whatever digits the region writes.
+  const written = String(props.format(0)).replace(/\p{Cf}/gu, '').trim()
+  const sign = written.replace(/[\p{Nd}\p{Z}.,'’٫٬]/gu, '')
+  return /^\p{Nd}/u.test(written) ? { before: '', after: sign } : { before: sign, after: '' }
 })
 
 function openOwn() {

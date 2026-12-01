@@ -3,6 +3,7 @@
  * product list: one place, so both say the same.
  */
 import { normalizeScheduledDiscount, discountOffPrice, discountRunsAt } from './kioskDiscount.js';
+import { formatPercent } from './amountFormatting.js';
 
 /**
  * @param {{ priceMinor: number, currency: string, discount?: object }} product
@@ -10,9 +11,9 @@ import { normalizeScheduledDiscount, discountOffPrice, discountRunsAt } from './
  * @param {number|Date} with_.now the till's clock
  * @param {(minor: number, currency: string) => string} with_.money
  * @param {(key: string, values?: object) => string} with_.t
- * @param {string} with_.locale
+ * @param {string} with_.locale the app's language, for the date
  * @returns {null | { running: boolean, rate: string, full: string, price: string, when: string }}
- *   `rate` "20 %" or "€0.50"; `full` the price without it; `price` the price
+ *   `rate` "20 %" or "0,50 €" (as the phone writes them); `full` the price without it; `price` the price
  *   with it; `when` "" for a discount that runs until switched off.
  */
 export function productDiscountLabel(product, { now, money, t, locale }) {
@@ -21,7 +22,7 @@ export function productDiscountLabel(product, { now, money, t, locale }) {
   const when = discount.when;
   return {
     running: discountRunsAt(when, now),
-    rate: discount.kind === 'percent' ? `${discount.percent.toLocaleString(locale)} %` : money(discount.minor, product.currency),
+    rate: discount.kind === 'percent' ? formatPercent(discount.percent) : money(discount.minor, product.currency),
     full: money(product.priceMinor, product.currency),
     price: money(product.priceMinor - discountOffPrice(discount, product.priceMinor), product.currency),
     when: !when ? ''

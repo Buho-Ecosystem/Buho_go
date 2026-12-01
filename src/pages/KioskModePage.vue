@@ -525,7 +525,7 @@
                   :disabled="busy"
                   :aria-label="$t('Price')"
                   required
-                  placeholder="0.00"
+                  :placeholder="zeroPrice"
                 />
               </label>
               <label>
@@ -687,7 +687,8 @@ import {
   kioskSaleTitle,
   kioskPaymentMethod
 } from '../utils/kioskMerchant.js'
-import { formatAmount } from '../utils/amountFormatting.js'
+import { formatAmount, formatNumber } from '../utils/amountFormatting.js'
+import { formatPaymentAmountDraft } from '../utils/paymentAmountInput.js'
 import { shareContent } from '../utils/share.js'
 import { destinationLabel, statusText as transferStatusText } from '../utils/autoTransferCopy.js'
 const normalize = value =>
@@ -768,6 +769,7 @@ export default {
     }
   },
   computed: {
+    zeroPrice() { return formatNumber(0, { digits: 2 }) },
     view() {
       return VIEWS.includes(this.$route.query.view) ? this.$route.query.view : 'home'
     },
@@ -1218,13 +1220,13 @@ export default {
       this.saleCurrency = ''
     },
     money(minor, currency) {
-      return formatKioskMoney(minor, currency, this.$i18n.locale)
+      return formatKioskMoney(minor, currency)
     },
     sats(value) {
       return formatAmount(Number(value || 0), this.walletStore.useBip177Format !== false)
     },
     countLabel(n, one, many) {
-      return kioskCountLabel((key, values) => this.$t(key, values), n, one, many, this.$i18n.locale)
+      return kioskCountLabel((key, values) => this.$t(key, values), n, one, many)
     },
     async shareReceipt(sale) {
       const text = kioskReceiptText(sale, {
@@ -1324,7 +1326,7 @@ export default {
       this.openEditor(
         'product',
         product
-          ? { icon: '', ...product, price: (product.priceMinor / 100).toFixed(2), discountDraft: discountDraftOf(product.discount) }
+          ? { icon: '', ...product, price: formatPaymentAmountDraft((product.priceMinor / 100).toFixed(2)), discountDraft: discountDraftOf(product.discount) }
           : { name: '', price: '', category: '', icon: '', discountDraft: discountDraftOf(null) }
       )
     },

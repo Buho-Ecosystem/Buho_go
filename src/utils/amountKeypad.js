@@ -86,12 +86,3 @@ export function swapKeypadUnit(value, { fiat, rate, exactSats = null, kept = nul
   const switched = switchAmountUnit({ value, unit, sats, kept: typed }, next, written);
   return { value: switched.value, fiat: !fiat, sats, kept: switched.kept };
 }
-
-/** "1234567.5" becomes "1,234,567.5": groups the whole part, keeps the typed decimals. */
-export function groupFiatInput(value, locale = 'en-US') {
-  if (!value) return '0';
-  const [whole, decimals] = String(value).split('.');
-  const grouped = Number(whole || 0).toLocaleString(locale);
-  const separator = new Intl.NumberFormat(locale).formatToParts(1.1).find(part => part.type === 'decimal')?.value || '.';
-  return decimals !== undefined ? `${grouped}${separator}${decimals}` : grouped;
-}

@@ -23,7 +23,7 @@
  */
 
 import { isCounterpartyError } from './errorOrigin.js';
-import { formatAmount } from './amountFormatting.js';
+import { formatAmount, formatNumber } from './amountFormatting.js';
 import { nwcErrorText } from './nwcErrors.js';
 import { PAYMENT_NOT_STARTED, PAYMENT_UNCONFIRMED, isUnconfirmedPayment } from './paymentOutcome.js';
 
@@ -391,7 +391,7 @@ export function formatInsufficientBalanceBreakdown(parts, t) {
   if (!Number.isFinite(balance) || !Number.isFinite(required)) {
     return translate('Not enough funds.');
   }
-  const fmt = new Intl.NumberFormat('en-US').format;
+  const fmt = (sats) => formatNumber(sats);
   const lines = [
     translate('Not enough funds.'),
     `${translate('Balance')}: ${fmt(balance)} ${translate('sats')}`,

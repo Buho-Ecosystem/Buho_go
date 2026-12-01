@@ -123,6 +123,7 @@
 
 <script setup>
 import { computed, getCurrentInstance, ref } from 'vue';
+import { formatNumber } from '../../utils/amountFormatting.js';
 import { copyToClipboard, useQuasar } from 'quasar';
 import { Capacitor } from '@capacitor/core';
 import { useWalletStore } from '../../stores/wallet';
@@ -174,7 +175,7 @@ function load() {
 const counts = computed(() => periodCounts(entries.value, now.value));
 const count = computed(() => counts.value[period.value] || 0);
 const chosen = computed(() => entriesIn(entries.value, period.value, now.value));
-const countLabel = computed(() => (!count.value ? t('No entries') : count.value === 1 ? t('1 entry') : t('{n} entries', { n: count.value.toLocaleString(proxy.$i18n.locale) })));
+const countLabel = computed(() => (!count.value ? t('No entries') : count.value === 1 ? t('1 entry') : t('{n} entries', { n: formatNumber(count.value) })));
 const periodTitle = computed(() => t(PERIODS.find((choice) => choice.id === period.value).label));
 const emptyNote = computed(() => (counts.value.all ? t('Nothing was recorded in this time. Choose a longer one.') : t('Nothing has been recorded yet.')));
 const days = computed(() => logByDay(

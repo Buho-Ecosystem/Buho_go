@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildSaleSnapshot, kioskDiscountSats, kioskReceiptFigures, normalizeKioskDiscount, emptyKioskMerchant, exportKioskBundle, formatKioskMoney, kioskCountLabel, kioskReceiptText, kioskSalesCsv, normalizeKioskDraft, normalizeKioskOrder, priceBasket, readKioskBundle } from '../kioskMerchant.js';
+import { formatFiatAmount, formatNumber } from '../amountFormatting.js';
 
 const sats = value => ({ id: `sats-${value}`, name: 'Amount', unit: 'sats', unitSats: value, qty: 1 });
 const fiat = (id, priceMinor) => ({ id, name: 'Coffee', unit: 'fiat', priceMinor, currency: 'USD', qty: 1 });
@@ -58,8 +59,9 @@ test('duplicate basket identities and altered quoted line prices are rejected', 
 });
 
 test('catalog hundredths remain visible for currencies whose locale usually hides decimals', () => {
-  assert.equal(formatKioskMoney(125, 'JPY', 'en-US'), '¥1.25');
-  assert.equal(formatKioskMoney(125, 'USD', 'en-US'), '$1.25');
+  // Written by the app's one formatter (amountFormatting.spec.js proves the regions): always two decimals at the till.
+  assert.equal(formatKioskMoney(125, 'JPY'), formatFiatAmount(1.25, 'JPY', { digits: 2 }));
+  assert.equal(formatKioskMoney(125, 'USD'), formatFiatAmount(1.25, 'USD'));
 });
 
 test('a shared receipt is plain text with the sold lines, extras, total and the Bitcoin received', () => {
@@ -76,7 +78,7 @@ test('a shared receipt is plain text with the sold lines, extras, total and the 
     `Paid in Bitcoin  ₿ ${sale.totalSats}`,
   ].join('\n'));
   assert.equal(kioskCountLabel(t, 1, '1 paid sale', '{n} paid sales'), '1 paid sale');
-  assert.equal(kioskCountLabel((key, values) => key.replace('{n}', values.n), 10000, '1 paid sale', '{n} paid sales', 'de'), '10.000 paid sales');
+  assert.equal(kioskCountLabel((key, values) => key.replace('{n}', values.n), 10000, '1 paid sale', '{n} paid sales'), `${formatNumber(10000)} paid sales`);
 });
 
 test('a discount comes off the bill first, is kept apart in the sale, and a tip is added to what is left', () => {

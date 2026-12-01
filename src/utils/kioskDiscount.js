@@ -15,8 +15,10 @@
  *                                             two times, on the till's clock;
  *                                             "22:00 to 02:00" runs over midnight
  *
- * Pure: no store, no Vue, no formatting. The clock is always passed in.
+ * Pure: no store, no Vue. The clock is always passed in. The one figure it
+ * writes is the form's own draft, in the phone's decimal mark.
  */
+import { formatPaymentAmountDraft } from './paymentAmountInput.js';
 
 /**
  * A discount the merchant gives on a sale: a percentage of the bill, or a
@@ -108,7 +110,8 @@ const localMoment = (ms) => { const d = new Date(ms); return `${d.getFullYear()}
 
 /**
  * A discount as the form holds it: every field a string, so what
- * the merchant typed stays as typed.
+ * the merchant typed stays as typed. A saved figure is written with the
+ * phone's decimal mark; the form reads either mark back.
  * `{ on, kind, value, when: 'always'|'until'|'daily', until, from, to }`
  */
 export function discountDraftOf(discount) {
@@ -117,7 +120,7 @@ export function discountDraftOf(discount) {
   return {
     on: !!discount,
     kind: discount?.kind || 'percent',
-    value: !discount ? '' : discount.kind === 'percent' ? String(discount.percent) : (discount.minor / 100).toFixed(2),
+    value: !discount ? '' : formatPaymentAmountDraft(discount.kind === 'percent' ? String(discount.percent) : (discount.minor / 100).toFixed(2)),
     when: when?.kind || 'always',
     until: when?.kind === 'until' ? localMoment(when.until) : '',
     from: when?.kind === 'daily' ? when.from : '17:00',

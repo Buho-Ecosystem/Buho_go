@@ -217,7 +217,7 @@
                 :class="$q.dark.isActive ? 'amount-number-dark' : 'amount-number-light'"
                 :title="$t('Fiat rates unavailable')"
                 :aria-label="$t('Fiat rates unavailable')"
-              >{{ balancePrefix }}--</span>
+              >{{ balancePrefix }}--{{ balanceSuffix }}</span>
               <NumberFlow
                 v-else
                 :key="walletStore.activeWalletId"
@@ -753,8 +753,7 @@ import {resolveNostrLightningTarget} from '../services/nostrPaymentTarget';
 import {Invoice} from '@getalby/lightning-tools';
 import {parseLightningInvoice} from '../utils/lightningInvoice.js';
 import {fiatRatesService} from '../utils/fiatRates.js';
-import {fiatSymbol} from '../utils/fiatCurrencies.js';
-import {approximately, formatMainBalance as formatMainBalanceUtil, formatAmount} from '../utils/amountFormatting.js';
+import { approximately, formatAmount, formatFiatAmount, formatMainBalance as formatMainBalanceUtil, fiatAffixes, fiatDecimals } from '../utils/amountFormatting.js';
 import {haptics} from '../utils/haptics.js';
 import { PAYMENT_FAILED, PAYMENT_LOOKUP_WAIT_MS, PAYMENT_OUTCOME, beforePaymentLeaves, outcomeOfError, outcomeOfResult } from '../utils/paymentOutcome.js';
 import {isNfcAvailable} from '../utils/nfc.js';
@@ -1268,7 +1267,7 @@ export default {
       if (!Number.isSafeInteger(sats) || sats <= 0) return '';
       const currency = this.walletStore.preferredFiatCurrency || 'USD';
       const fiat = fiatRatesService.convertSatsToFiatSync(sats, currency);
-      return fiat == null ? '' : approximately(fiatRatesService.formatFiatAmount(fiat, currency), this.$t('about'));
+      return fiat == null ? '' : approximately(formatFiatAmount(fiat, currency), this.$t('about'));
     },
 
     /** Direction vocabulary is shared with the transaction list. */
@@ -1515,7 +1514,7 @@ export default {
       if (fiat === null || fiat === undefined) return '';
       // "about $0.02" matches the reference mock's softer tone vs an
       // exact value, which is appropriate for a preview.
-      const fiatPart = approximately(fiatRatesService.formatFiatAmount(fiat, currency), this.$t('about'));
+      const fiatPart = approximately(formatFiatAmount(fiat, currency), this.$t('about'));
       // Append a compact fee note when there's a fee to surface, so
       // the home widget visibly reconciles "I sent X, the network
       // took Y" without needing a new row. Parens (not a "+"
@@ -2436,23 +2435,23 @@ export default {
 
     balanceNumberFormat() {
       if (this.currentDisplayMode === 'fiat') {
-        return { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+        const digits = fiatDecimals(this.preferredFiatCurrency);
+        return { minimumFractionDigits: digits, maximumFractionDigits: digits };
       }
       // Both BIP-177 and legacy: whole integers with thousands grouping
       return { useGrouping: true, maximumFractionDigits: 0 };
     },
 
+    // In a currency the sign stands where the phone's region puts it: "$1,234.50" or "1.234,50 €".
     balancePrefix() {
-      if (this.currentDisplayMode === 'fiat') {
-        return fiatSymbol(this.preferredFiatCurrency);
-      }
+      if (this.currentDisplayMode === 'fiat') return fiatAffixes(this.preferredFiatCurrency).before;
       // "₿ 1,234" with a no-break space, as every other Bitcoin figure is written.
       if (this.walletStore.useBip177Format) return '₿\u00a0';
       return '';
     },
 
     balanceSuffix() {
-      if (this.currentDisplayMode === 'fiat') return '';
+      if (this.currentDisplayMode === 'fiat') return fiatAffixes(this.preferredFiatCurrency).after;
       if (this.walletStore.useBip177Format) return '';
       return '\u00a0sats';
     },
@@ -4068,22 +4067,6 @@ export default {
       this.walletStore.setBalanceHidden(true);
     },
 
-    formatMainBalance(balance) {
-      switch (this.currentDisplayMode) {
-        case 'bitcoin':
-          // Use utility for BIP-177 or Legacy format
-          return formatMainBalanceUtil(balance, this.walletStore.useBip177Format);
-        case 'fiat':
-          const btcAmount = balance / 100000000;
-          const rate = this.walletStore.exchangeRates?.[this.walletStore.preferredFiatCurrency?.toLowerCase()];
-          if (!rate) return '--';
-          const fiatValue = btcAmount * rate;
-          return fiatValue.toFixed(2);
-        default:
-          return formatMainBalanceUtil(balance, this.walletStore.useBip177Format);
-      }
-    },
-
     getFiatCurrencyIcon() {
       const currency = this.walletStore.preferredFiatCurrency || 'USD';
       const iconMap = {
@@ -4138,7 +4121,7 @@ export default {
           return '--';
         }
 
-        return fiatRatesService.formatFiatAmount(fiatAmount, currency);
+        return formatFiatAmount(fiatAmount, currency);
       } catch (error) {
         console.error('Error getting fiat value:', error);
 
@@ -4156,7 +4139,7 @@ export default {
           return '--';
         }
 
-        return fiatRatesService.formatFiatAmount(btcAmount * rate, currency);
+        return formatFiatAmount(btcAmount * rate, currency);
       }
     },
 
@@ -4851,7 +4834,7 @@ export default {
         const currency = this.walletStore.preferredFiatCurrency || 'USD';
         const fiatAmount = await fiatRatesService.convertSatsToFiat(amount, currency);
         if (fiatAmount !== null) {
-          this.withdrawConfirmedFiat = approximately(fiatRatesService.formatFiatAmount(fiatAmount, currency));
+          this.withdrawConfirmedFiat = approximately(formatFiatAmount(fiatAmount, currency));
         }
       } catch (e) {
         // Fiat conversion optional
@@ -6742,7 +6725,7 @@ export default {
             currency,
           );
           if (fiat !== null) {
-            this.sendSuccessFiat = approximately(fiatRatesService.formatFiatAmount(fiat, currency));
+            this.sendSuccessFiat = approximately(formatFiatAmount(fiat, currency));
           }
         } catch (err) {
           // Fiat is decorative here; never let it block the modal.

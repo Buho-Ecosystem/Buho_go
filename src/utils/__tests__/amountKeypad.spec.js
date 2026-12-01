@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyKeypadKey, swapKeypadUnit, keypadSats, groupFiatInput } from '../amountKeypad.js'
+import { applyKeypadKey, swapKeypadUnit, keypadSats } from '../amountKeypad.js'
 test('exact tiny Bitcoin entries survive display-only fiat round trips', () => {
   for (const sats of [1,8,10,101]) {
     const fiat = swapKeypadUnit(String(sats), { fiat:false,rate:73456,exactSats:sats })
@@ -17,7 +17,6 @@ test('fiat and Bitcoin keys preserve their own precision and ignore no-op edits'
   assert.equal(applyKeypadKey('','del',{fiat:false}),'')
   assert.equal(applyKeypadKey('1','-',{fiat:false}),'1')
   assert.equal(keypadSats('0.01',{fiat:true,rate:73456}),13)
-  assert.equal(groupFiatInput('1234.5','de-DE'),'1.234,5')
 })
 test('a missing rate keeps nonzero drafts; an empty fiat draft can return to sats', () => {
   assert.equal(swapKeypadUnit('1',{fiat:false,rate:0}),null)

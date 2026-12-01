@@ -2,6 +2,7 @@ import { normalizeKioskDiscount, normalizeScheduledDiscount, discountOffPrice } 
 import { kioskIcon, normalizeCategoryStyle } from './kioskIcons.js';
 import { satsToFiat } from './amountKeypad.js';
 import { fiatToSats } from './fiatCurrencies.js';
+import { formatFiatAmount, formatNumber } from './amountFormatting.js';
 
 export const KIOSK_MERCHANT_VERSION = 1;
 export const KIOSK_MERCHANT_KEY = 'buhoGO_kiosk_merchant_v1';
@@ -324,9 +325,10 @@ export function migrateLegacyKioskParked(saved, currency = 'USD') {
   });
 }
 
-export function formatKioskMoney(minor, currency, locale = 'en-US') {
+/** A till amount (in cents) as the phone writes money, always with its two decimals. */
+export function formatKioskMoney(minor, currency) {
   if (minor == null) return '';
-  return new Intl.NumberFormat(locale, { style: 'currency', currency: kioskCurrency(currency), minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(minor / 100);
+  return formatFiatAmount(minor / 100, kioskCurrency(currency), { digits: 2 });
 }
 
 /**
@@ -354,10 +356,10 @@ export function kioskPaymentMethod(sale) {
 /**
  * Count copy with a singular key, the app's way of saying "1 sale" and
  * "{n} sales" (the locale files hold no plural forms). The number uses the
- * locale's grouping, so it reads like the amounts beside it: "10,000 sales".
+ * phone's grouping, so it reads like the amounts beside it: "10,000 sales".
  */
-export function kioskCountLabel(t, n, one, many, locale) {
-  return n === 1 ? t(one) : t(many, { n: new Intl.NumberFormat(locale || undefined).format(n) });
+export function kioskCountLabel(t, n, one, many) {
+  return n === 1 ? t(one) : t(many, { n: formatNumber(n) });
 }
 
 /**

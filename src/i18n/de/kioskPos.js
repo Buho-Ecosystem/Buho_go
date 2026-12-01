@@ -214,7 +214,7 @@ export default {
   "A tip of {amount}?": "{amount} Trinkgeld?",
   "That is more than the bill of {amount}.": "Das ist mehr als die Rechnung über {amount}.",
   "Yes, that is right": "Ja, das stimmt",
-  "Discount {percent} %": "Rabatt {percent} %",
+  "Discount {percent}": "Rabatt {percent}",
   "Percentage": "Prozent",
   "Fixed amount": "Fester Betrag",
   "Use a percentage above 0 and below 100.": "Verwende einen Prozentsatz über 0 und unter 100.",

@@ -19,7 +19,7 @@
           inputmode="decimal"
           autocomplete="off"
           :disabled="disabled"
-          :placeholder="draft.kind === 'percent' ? '20' : '0.00'"
+          :placeholder="draft.kind === 'percent' ? '20' : zeroPrice"
           :aria-label="draft.kind === 'percent' ? $t('Percentage') : $t('Fixed amount')"
           @input="set({ value: $event.target.value })"
         /><span aria-hidden="true">{{ draft.kind === 'percent' ? '%' : currency }}</span>
@@ -43,6 +43,9 @@
 </template>
 
 <script setup>
+import { formatNumber } from '../../utils/amountFormatting.js'
+
+const zeroPrice = formatNumber(0, { digits: 2 })
 const props = defineProps({
   /** The draft, as `discountDraftOf` makes it. */
   draft: { type: Object, required: true },

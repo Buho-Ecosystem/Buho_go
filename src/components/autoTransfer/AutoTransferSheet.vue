@@ -143,7 +143,6 @@
           class="at-keypad"
           :fiat-code="keypad.currency.toLowerCase()"
           :fiat-rate="rateFor(keypad.currency)"
-          :locale="$i18n.locale"
           :bip177="walletStore.useBip177Format !== false"
         >
           <div v-if="view === 'threshold' && !keypad.fiat && suggestions.length" class="at-chips">
@@ -241,6 +240,7 @@
 
 <script>
 import { Icon } from '@iconify/vue';
+import { formatNumber } from '../../utils/amountFormatting.js';
 import AmountKeypad from '../AmountKeypad.vue';
 import QrScanSheet from '../QrScanSheet.vue';
 import WalletBrandMark from '../WalletBrandMark.vue';
@@ -503,7 +503,7 @@ export default {
       return balance?.known === false ? '' : formatSats(balance?.balance ?? 0, this.ctx);
     },
     compact(sats) {
-      return new Intl.NumberFormat(this.$i18n.locale, { notation: 'compact' }).format(sats);
+      return formatNumber(sats, { compact: true });
     },
     destinationText(destination) {
       return destinationLabel(destination, this.ctx);

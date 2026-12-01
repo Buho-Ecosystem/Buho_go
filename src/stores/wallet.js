@@ -34,7 +34,7 @@ import { lightningAddressErrorKind } from '../utils/lightningAddressErrors.js';
 import { useAutoWithdrawStore } from './autoWithdraw';
 import { usePaymentPreferencesStore } from './paymentPreferences.js';
 import { useNotificationsStore } from './notifications';
-import { formatAmount } from '../utils/amountFormatting.js';
+import { formatAmount, formatFiatAmount } from '../utils/amountFormatting.js';
 import { internalTransferTransactionId } from '../utils/internalTransferDetails.js';
 import { paymentHashOf, sdkProvesUnclaimed } from '../utils/breezPayments.js';
 import { Invoice } from '@getalby/lightning-tools';
@@ -661,7 +661,7 @@ export const useWalletStore = defineStore('wallet', {
       const rate = Number(state.exchangeRates?.[currency.toLowerCase()]);
       const amount = Number(sats);
       if (!(rate > 0) || !Number.isFinite(amount)) return '';
-      return fiatRatesService.formatFiatAmount((amount / 100000000) * rate, currency);
+      return formatFiatAmount((amount / 100000000) * rate, currency);
     },
 
     /**
