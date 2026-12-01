@@ -204,12 +204,18 @@ export function paymentAmountParts(sats, denomination = {}, { locale } = {}) {
 
 /**
  * A payment amount on one line: "₿ 2,407", "2,407 sats", "0.00002407 BTC" or
- * "≈ 1.87 EUR". Number and unit never break apart at a line end.
+ * "≈ $1.87". An amount in a currency carries its sign as every fiat figure
+ * does. Number and unit never break apart at a line end.
  */
 export function formatPaymentAmount(sats, denomination, options) {
   const { number, unit, approximate } = paymentAmountParts(sats, denomination, options)
-  const value = unit === '₿' ? `₿${NBSP}${number}` : `${number}${NBSP}${unit}`
-  return approximate ? approximately(value) : value
+  if (approximate) {
+    // "< 0.01" keeps its "less than" in front of the sign: "< $0.01".
+    const less = number.startsWith('<')
+    const written = withFiatSign(less ? number.slice(2) : number, unit, options)
+    return less ? `<${NBSP}${written}` : approximately(written)
+  }
+  return unit === '₿' ? `₿${NBSP}${number}` : `${number}${NBSP}${unit}`
 }
 
 /**

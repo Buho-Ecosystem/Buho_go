@@ -25,11 +25,11 @@ test('BTC keeps every satoshi across the safe integer range', () => {
 
 test('converted amounts are marked approximate and never round a real fee to zero', () => {
   const usd = { kind: 'fiat', code: 'USD', rate: 85000, decimals: 2 }
-  assert.equal(formatPaymentAmount(2400, usd, { locale: 'en-US' }), `≈${NBSP}2.04${NBSP}USD`)
-  assert.equal(formatPaymentAmount(2400, usd, { locale: 'de' }), `≈${NBSP}2,04${NBSP}USD`)
-  assert.equal(formatPaymentAmount(1, usd, { locale: 'en-US' }), `<${NBSP}0.01${NBSP}USD`)
+  assert.equal(formatPaymentAmount(2400, usd, { locale: 'en-US' }), `≈${NBSP}$2.04`)
+  assert.equal(formatPaymentAmount(2400, usd, { locale: 'de' }), `≈${NBSP}2,04${NBSP}$`)
+  assert.equal(formatPaymentAmount(1, usd, { locale: 'en-US' }), `<${NBSP}$0.01`)
   const kes = { kind: 'local', code: 'KES', multiplier: 1000, decimals: 2 }
-  assert.equal(formatPaymentAmount(10, kes, { locale: 'en-US' }), `≈${NBSP}10.00${NBSP}KES`)
+  assert.equal(formatPaymentAmount(10, kes, { locale: 'en-US' }), `≈${NBSP}KSh${NBSP}10.00`)
   // A rate that is not there falls back to Bitcoin, never to a made-up figure.
   assert.equal(formatPaymentAmount(10, { kind: 'fiat', code: 'USD', rate: 0, bip177: true }, { locale: 'en-US' }), `₿${NBSP}10`)
 })

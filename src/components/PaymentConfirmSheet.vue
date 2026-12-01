@@ -581,7 +581,7 @@
 import { useWalletStore } from '../stores/wallet'
 import { mapState } from 'pinia'
 import { fiatRatesService } from '../utils/fiatRates.js'
-import { approximately, formatAmount, formatFiatAmount, formatNumber, formatPaymentAmount, paymentAmountParts, fiatDecimals } from '../utils/amountFormatting.js'
+import { approximately, formatAmount, formatFiatAmount, formatNumber, formatPaymentAmount, paymentAmountParts, fiatDecimals, withFiatSign } from '../utils/amountFormatting.js'
 import { normalizePaymentAmountInput, formatPaymentAmountDraft, caretAcrossGrouping, typedDecimalMark } from '../utils/paymentAmountInput.js'
 import { keptAmount, switchAmountUnit } from '../utils/amountSwitch.js'
 import SlideToSend from './SlideToSend.vue'
@@ -1179,7 +1179,7 @@ export default {
     limitFigures() {
       if (this.isLocalDenomination) {
         const { maxSendable, code } = this.payoutCurrency
-        const written = (amount) => (amount ? `${formatNumber(amount, { maxDigits: 3 })}\u00a0${code}` : '')
+        const written = (amount) => (amount ? withFiatSign(formatNumber(amount, { maxDigits: 3 }), code) : '')
         return { min: written(this.localMinimum), max: written(maxSendable) }
       }
       const figures = (written) => ({ min: this.minSats ? written(this.minSats, Math.ceil) : '', max: this.maxSats ? written(this.maxSats, Math.floor) : '' })

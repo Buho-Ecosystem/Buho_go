@@ -772,9 +772,10 @@ test('the limits line names the range before the first digit, waits below the mi
     const local = sheet({ mode: 'range', minSats: 1, maxSats: 100000 })
     local.payment.payoutCurrency = { code: 'KES', multiplier: 1000, decimals: 0, minSendable: 10, maxSendable: 70000 }
     local.currentCurrency = 'KES'
-    assert.equal(local.limitsLine, `Between ${n(10)}\u00a0KES and ${n(70000)}\u00a0KES`)
+    const kes = (value) => amountFormatting.withFiatSign(n(value), 'KES')
+    assert.equal(local.limitsLine, `Between ${kes(10)} and ${kes(70000)}`)
     assert.deepEqual(typed(local, '5').slice(1), ['below', false, false])
-    assert.deepEqual(typed(local, '80000').slice(0, 2), [`At most ${n(70000)}\u00a0KES`, 'above'])
+    assert.deepEqual(typed(local, '80000').slice(0, 2), [`At most ${kes(70000)}`, 'above'])
   } finally {
     delete walletState.preferredFiatCurrency
     walletState.useBip177Format = true
@@ -976,7 +977,7 @@ test('legacy sats and BIP177 stay consistent and small converted fees never pret
     assert.equal(ConfirmSheet.computed.totalRowValueText.call(vm), useBip177Format ? `₿\u00a0${n(2407)}` : `${n(2407)}\u00a0sats`)
   }
   const fiat = { currentCurrency: 'usd', fiatCurrencyCode: 'USD', fiatRate: 85000, payment: { feeEstimate: { sats: 1 } } }
-  assert.equal(ConfirmSheet.computed.feeRowValueText.call(fiat), `<\u00a0${(0.01).toLocaleString()}\u00a0USD`)
+  assert.equal(ConfirmSheet.computed.feeRowValueText.call(fiat), `<\u00a0${amountFormatting.withFiatSign((0.01).toLocaleString(), 'USD')}`)
   // The anchor of a fixed amount shown in fiat is a conversion too, and says so.
   const anchor = { currentCurrency: 'usd', fiatCurrencyCode: 'USD', fiatRate: 100000, fixedSats: 2400 }
   assert.equal(ConfirmSheet.computed.fixedAmountDisplay.call(anchor), `≈\u00a0${(2.4).toLocaleString(undefined, { minimumFractionDigits: 2 })}`)
