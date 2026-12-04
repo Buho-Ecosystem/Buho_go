@@ -55,6 +55,15 @@ for (const [type, label, available, lightning, holder, watched] of kinds) {
   });
 }
 
+test('wallet labels, receipt watching and open-send lookup work without Object.hasOwn', async (t) => {
+  t.mock.method(Object, 'hasOwn', () => { throw new Error('Unavailable on this runtime'); });
+  const wallets = [{ id: 'real', type: 'nwc' }, { id: 'future', type: 'constructor' }];
+  assert.equal(walletTypeLabel(wallets[0]), 'NWC');
+  assert.equal(walletTypeLabel(wallets[1]), '');
+  assert.deepEqual(createWalletWatch({ wallets: () => wallets }).watched(), [wallets[0]]);
+  assert.deepEqual(await createOpenSendLookup({})({ walletType: 'constructor' }), { state: 'unknown' });
+});
+
 test('older wallets are identified by their connection data, and an explicit kind wins', () => {
   const cases = [
     [{ nwcUrl: 'nostr+walletconnect://test' }, 'nwc'],

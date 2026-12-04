@@ -51,5 +51,5 @@ export function walletNameCopy(problem, t) {
 /** The kind of wallet in words, for a caption: "Spark", "LNbits", "NWC". */
 export function walletTypeLabel(wallet) {
   const type = inferWalletType(wallet);
-  return Object.hasOwn(WALLET_TYPE_LABELS, type) ? WALLET_TYPE_LABELS[type] : '';
+  return Object.prototype.hasOwnProperty.call(WALLET_TYPE_LABELS, type) ? WALLET_TYPE_LABELS[type] : '';
 }

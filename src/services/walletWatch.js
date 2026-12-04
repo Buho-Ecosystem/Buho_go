@@ -87,7 +87,7 @@ const URGENT = new Set(['hint', 'resume', 'online', 'added']);
 /** Triggers after which a channel may have died while the app was away. */
 const RETURNED = new Set(['resume', 'online']);
 
-const isWatched = (wallet) => Object.hasOwn(PAYMENTS, wallet?.type);
+const isWatched = (wallet) => Object.prototype.hasOwnProperty.call(PAYMENTS, wallet?.type);
 
 /**
  * How each wallet type is watched and read. Spark has its own lifecycle.

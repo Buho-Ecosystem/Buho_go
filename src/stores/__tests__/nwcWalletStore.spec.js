@@ -315,12 +315,13 @@ test('a connection saved with upper-case hex is stored once in lower case, the o
 
 // ── Connection strings at rest ────────────────────────────────────────────
 
-test('a connection string is saved encrypted and opened again on the next start', async () => {
-  const plainSave = JSON.stringify({ wallets: [{ id: 'hub', type: 'nwc', name: 'Hub', nwcUrl: URL_A, metadata: {} }], activeWalletId: 'hub' });
-  const first = createHarness({ storage: { buhoGO_wallet_store: plainSave } });
+test('a legacy connection with an empty kind is sealed on migration and opens on the next start', async () => {
+  const plainSave = JSON.stringify({ wallets: [{ id: 'hub', type: '', name: 'Hub', nwcUrl: URL_A, metadata: {} }], activeWalletId: 'hub' });
+  const first = createHarness({ validate: true, storage: { buhoGO_wallet_store: plainSave } });
   first.store.connectWallet = async () => null;
   await first.store.initialize();
   assert.equal(first.store.wallets[0].nwcUrl, URL_A, 'plain in memory, for every screen');
+  assert.equal(first.saved().wallets[0].type, 'nwc');
   const written = first.local.getItem('buhoGO_wallet_store');
   // The harness's envelope stand-in stays readable; utils/nwcAtRest.spec proves real encryption.
   assert.equal(first.saved().wallets[0].nwcUrl, withStandInSecret(URL_A), 'the string is saved only with a stand-in for its secret');
@@ -328,7 +329,7 @@ test('a connection string is saved encrypted and opened again on the next start'
   const legacy = JSON.parse(first.local.getItem('buhoGO_wallet_state'));
   assert.equal(legacy.connectedWallets[0].nwcString, undefined, 'nor in the copy for old versions');
 
-  const next = createHarness({ storage: { buhoGO_wallet_store: written } });
+  const next = createHarness({ validate: true, storage: { buhoGO_wallet_store: written } });
   next.store.connectWallet = async () => null;
   await next.store.initialize();
   assert.equal(next.store.wallets[0].nwcUrl, URL_A);
