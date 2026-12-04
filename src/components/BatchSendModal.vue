@@ -322,14 +322,14 @@
             <div class="balance-details">
               <div class="balance-item">
                 <span class="balance-label">{{ $t('Available') }}</span>
-                <span class="balance-value">{{ amountText(walletBalance) }}</span>
+                <span class="balance-value">{{ availableBalanceText }}</span>
               </div>
               <div class="balance-item balance-sending">
                 <span class="balance-label">{{ $t('Sending') }}</span>
                 <span class="balance-value">-{{ amountText(totalAmount) }}</span>
               </div>
-              <div class="balance-divider"></div>
-              <div class="balance-item balance-remaining">
+              <div v-if="remainingBalance !== null" class="balance-divider"></div>
+              <div v-if="remainingBalance !== null" class="balance-item balance-remaining">
                 <span class="balance-label">{{ remainingLabel }}</span>
                 <span class="balance-value" :class="{ 'value-warning': isOverSafeLimit, 'value-error': isOverBalance }">
                   {{ amountText(Math.max(0, remainingBalance)) }}
@@ -502,11 +502,11 @@
           <div class="summary-section">
             <SuccessCheckmark
               :animate="step === 5"
-              :accent="failedCount > 0 ? 'orange' : 'green'"
+              :accent="allSent ? 'green' : 'orange'"
             />
 
             <div class="summary-label">
-              {{ failedCount === 0 ? $t('Batch complete') : $t('Batch finished') }}
+              {{ allSent ? $t('Batch complete') : $t('Batch finished') }}
             </div>
 
             <div class="summary-total">
@@ -686,7 +686,7 @@ import { lnurlToUrl } from '../utils/addressUtils'
 import { resolveSuccessAction, formatSuccessActionUrl } from '../utils/successAction.js'
 import { openInAppBrowser } from '../utils/inAppBrowser.js'
 import { buildPaymentError, formatInsufficientBalanceBreakdown } from '../utils/userErrors'
-import { isUnconfirmedPayment } from '../utils/paymentOutcome.js'
+import { isUnconfirmedPayment, outcomeOfResult, PAYMENT_FAILED, PAYMENT_OUTCOME, unconfirmedPayment } from '../utils/paymentOutcome.js'
 import { describeSend } from '../utils/openSends.js'
 import { capabilitiesOf, openSendFactsOf } from '../utils/nwcWallet.js'
 import ContactAvatar from './AddressBook/ContactAvatar.vue'
@@ -766,7 +766,14 @@ const themeClass = computed(() => $q.dark.isActive ? 'theme-dark' : 'theme-light
 const payer = shallowRef(null)
 const isSparkWallet = computed(() => payer.value?.type === WALLET_TYPES.SPARK)
 const isArkadeWallet = computed(() => payer.value?.type === WALLET_TYPES.ARKADE)
-const walletBalance = computed(() => walletStore.balances[payer.value?.id] || 0)
+const payerGrants = computed(() => capabilitiesOf(payer.value?.wallet))
+const balanceNotShared = computed(() => payer.value?.type === WALLET_TYPES.NWC && payerGrants.value.known && !payerGrants.value.balance)
+const walletBalance = computed(() => balanceNotShared.value ? null : walletStore.balances[payer.value?.id] ?? null)
+const balanceUnavailable = computed(() => walletBalance.value === null && !balanceNotShared.value)
+const availableBalanceText = computed(() => {
+  if (balanceNotShared.value) return t('Not shared')
+  return balanceUnavailable.value ? t('Unavailable') : amountText(walletBalance.value)
+})
 // The store marks removals in a plain Set. Dispatch must read it again after awaits.
 function payerProblem() {
   const owner = payer.value
@@ -775,12 +782,12 @@ function payerProblem() {
   if (walletStore.exitingWalletIds.includes(owner.id)) {
     return t('{wallet} cannot send while its emergency exit runs.', { wallet: owner.wallet.name || t('Wallet') })
   }
-  const grants = capabilitiesOf(owner.wallet)
+  const grants = payerGrants.value
   if (!grants.send) {
     const reason = grants.receive ? PAYING_REASON.RECEIVE_ONLY : PAYING_REASON.SEND_NOT_ALLOWED
     return payingWalletHint({ name: owner.wallet.name, reason }, 'lightning', t, { hasAlternative: false })
   }
-  return ''
+  return balanceUnavailable.value ? t("The balance couldn't be checked.") : ''
 }
 
 function requirePayer() {
@@ -878,7 +885,7 @@ const totalAmount = computed(() => {
 })
 
 const remainingBalance = computed(() => {
-  return walletBalance.value - totalAmount.value
+  return walletBalance.value === null ? null : walletBalance.value - totalAmount.value
 })
 
 // The fees are not part of this figure, and the label says so unless every
@@ -887,12 +894,12 @@ const batchIsFeeFree = computed(() => selectedContacts.value.length > 0
   && selectedContacts.value.every(contact => rowCost(contact).kind === 'free'))
 const remainingLabel = computed(() => (batchIsFeeFree.value ? t('Remaining') : t('Remaining before fees')))
 
-const isOverBalance = computed(() => totalAmount.value > walletBalance.value)
+const isOverBalance = computed(() => walletBalance.value !== null && totalAmount.value > walletBalance.value)
 // The amounts fit, but with the app's fee reserve for each paying row
 // (feeReserveSats, for a Spark wallet the limit its sends are held to) they
 // may not: said as a warning, without a figure.
 const isOverSafeLimit = computed(() => {
-  if (isOverBalance.value || batchIsFeeFree.value || totalAmount.value <= 0) return false
+  if (walletBalance.value === null || isOverBalance.value || batchIsFeeFree.value || totalAmount.value <= 0) return false
   const reserve = selectedContacts.value.reduce((sum, contact) => (
     rowCost(contact).kind === 'free' ? sum : sum + feeReserveSats(getContactAmount(contact))
   ), 0)
@@ -907,6 +914,7 @@ const allContactsHaveAmount = computed(() => {
 })
 
 const canProceedFromAmount = computed(() => {
+  if (balanceUnavailable.value || !Number.isSafeInteger(totalAmount.value)) return false
   if (customAmountsMode.value) {
     return allContactsHaveAmount.value && !isOverBalance.value
   }
@@ -1022,6 +1030,7 @@ const completedCount = computed(() => {
 const successCount = computed(() => {
   return paymentResults.value.filter(r => r.status === 'success').length
 })
+const allSent = computed(() => successCount.value === paymentResults.value.length)
 
 const failedCount = computed(() => {
   return paymentResults.value.filter(r => r.status === 'failed' || r.status === 'skipped').length
@@ -1453,6 +1462,7 @@ const BATCH_TARGET_FIELD = Object.freeze({ spark: 'sparkAddress', arkade: 'arkad
 function nwcPaymentService(walletId, nwc, hand) {
   return new LightningPaymentService(nwc, {
     ...walletStore.nwcPayOptions(walletId),
+    beforeSend: requirePayer,
     // The invoice about to be paid: what the payment is looked up by later.
     onInvoice: (invoice) => hand.noteInvoice?.(openSendFactsOf(invoice)),
   })
@@ -1485,8 +1495,8 @@ async function startBatch() {
     return cost.kind === 'exact' ? sum + cost.sats : sum
   }, 0)
   const totalRequired = totalAmount.value + quotedFees
-  const currentBalance = Number(walletBalance.value) || 0
-  if (totalRequired > currentBalance) {
+  const currentBalance = walletBalance.value
+  if (currentBalance !== null && totalRequired > currentBalance) {
     const breakdown = formatInsufficientBalanceBreakdown(
       { balance: currentBalance, required: totalRequired },
       t,
@@ -1529,12 +1539,8 @@ async function startBatch() {
     const result = paymentResults.value[i]
     result.status = 'sending'
 
-    // LUD-09: the branches below each record what this recipient returned —
-    // `action` is the parsed successAction (only an LNURL-pay callback carries
-    // one) and `payment` is the settled payment, whose preimage decrypts an
-    // `aes` secret. Both are consumed once, after the branch succeeds.
+    // An LNURL-pay callback may supply a successAction to resolve after settlement.
     let action = null
-    let payment = null
 
     try {
       requirePayer()
@@ -1548,19 +1554,19 @@ async function startBatch() {
         payment: { [BATCH_TARGET_FIELD[addressType]]: address },
         walletId, walletType, amountSats: result.amount, context: 'batch',
       })
-      const earlier = await walletStore.trackedSend(openSend, async (hand) => {
+      const settled = await walletStore.trackedSend(openSend, async (hand) => {
         // A retry lookup or a reconnect may finish after the wallet was removed.
         requirePayer()
         const provider = await walletStore.ensureWalletConnectedForTransfer(walletId)
         requirePayer()
+        let payment
         // Handle Spark address type (only works with Spark wallet)
         if (addressType === 'spark') {
           if (walletType !== WALLET_TYPES.SPARK) {
             result.status = 'skipped'
             result.error = t('Requires Spark')
           } else {
-            await provider.transferToSparkAddress(address, result.amount, { idempotencyKey: hand.key })
-            result.status = 'success'
+            payment = await provider.transferToSparkAddress(address, result.amount, { idempotencyKey: hand.key })
           }
         }
         // Handle Arkade address type (only works with Arkade wallet)
@@ -1569,8 +1575,7 @@ async function startBatch() {
             result.status = 'skipped'
             result.error = t('Requires Arkade')
           } else {
-            await provider.transferToArkadeAddress({ arkadeAddress: address, amount: result.amount })
-            result.status = 'success'
+            payment = await provider.transferToArkadeAddress({ arkadeAddress: address, amount: result.amount })
           }
         }
         // Handle Lightning address type
@@ -1580,14 +1585,12 @@ async function startBatch() {
             // successAction at its own callback boundary.
             payment = await provider.payLightningAddress(address, result.amount, '', null, { idempotencyKey: hand.key })
             action = payment?.successAction || null
-            result.status = 'success'
           } else if (walletType === WALLET_TYPES.LNBITS || walletType === WALLET_TYPES.ARKADE) {
             const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
             requirePayer()
             action = successAction
             hand.noteInvoice(openSendFactsOf(invoice))
             payment = await provider.payInvoice({ invoice })
-            result.status = 'success'
           } else if (walletType === WALLET_TYPES.NWC) {
             // NWC: pay over the wallet's connection. Its payLightningAddress
             // parses the successAction at its own callback boundary.
@@ -1596,7 +1599,6 @@ async function startBatch() {
             requirePayer()
             payment = await lightningService.sendPayment(paymentData, result.amount)
             action = payment?.successAction || null
-            result.status = 'success'
           } else {
             throw new Error('Unsupported wallet type')
           }
@@ -1611,9 +1613,7 @@ async function startBatch() {
             // at medium speed (batch rows have no fee picker) with the quote
             // the review showed: the wallet refuses a fee above it, so what
             // was confirmed is the most that is paid. The fee rides on top so
-            // the recipient gets the row's amount, and "success" means the
-            // request was accepted - the broadcast follows on the service's
-            // schedule, same as the single-send flow.
+            // the recipient gets the row's amount.
             const quote = result.feeQuote
             if (!quote?.feeQuoteId) {
               throw new Error('No withdrawal fee quote available right now. Please try again.')
@@ -1627,7 +1627,6 @@ async function startBatch() {
               deductFeeFromWithdrawalAmount: false,
               idempotencyKey: hand.key
             })
-            result.status = 'success'
           }
         }
         // Handle LNURL static pay link. Resolve it to a BOLT11 invoice first —
@@ -1651,24 +1650,27 @@ async function startBatch() {
           } else {
             payment = await provider.payInvoice(walletType === WALLET_TYPES.SPARK ? { invoice, idempotencyKey: hand.key } : { invoice })
           }
-          result.status = 'success'
         } else {
           result.status = 'skipped'
           result.error = t('Unknown type')
         }
+        // Keep the row's hash or idempotency key in the ledger until settlement.
+        const outcome = outcomeOfResult(payment)
+        if (outcome === PAYMENT_OUTCOME.PENDING) {
+          throw unconfirmedPayment('Payment not confirmed', { paymentHash: payment.paymentHash })
+        }
+        if (outcome === PAYMENT_OUTCOME.FAILED) {
+          throw Object.assign(new Error('Payment failed'), { code: PAYMENT_FAILED })
+        }
+        return payment
       })
-      // An earlier try of this row turned out to be made: nothing was sent now.
-      if (earlier) {
-        payment = earlier
-        result.status = 'success'
-      }
 
-      // Update last used on success
-      if (result.status === 'success') {
+      if (result.status !== 'skipped') {
+        result.status = 'success'
         // LUD-09: resolve the recipient's message now that the payment has
         // settled (an `aes` secret needs the preimage). Never throws — a
         // decryption failure comes back flagged, not raised.
-        result.successAction = await resolveSuccessAction(action, payment?.preimage)
+        result.successAction = await resolveSuccessAction(action, settled?.preimage)
 
         // Queue a pending metadata link so the tx, once it surfaces in
         // history, is stamped with the contact/address, the recipient's
@@ -1713,8 +1715,8 @@ async function startBatch() {
 
   // The batch's outcome, felt once; a cancel was the user's own doing.
   if (isComplete.value && !isCancelled.value) {
-    if (failedCount.value === 0) haptics.success()
-    else if (successCount.value > 0) haptics.warning()
+    if (allSent.value) haptics.success()
+    else if (successCount.value > 0 || unconfirmedResults.value.length) haptics.warning()
     else haptics.error()
   }
 
