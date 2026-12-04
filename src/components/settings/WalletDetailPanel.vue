@@ -259,7 +259,7 @@ const props = defineProps({
   /** Spark only: whether on-chain deposits join the balance by themselves (null hides the switch). */
   autoAddDeposits: { type: Boolean, default: null },
 });
-const isNwc = computed(() => (props.wallet.type || 'nwc') === 'nwc');
+const isNwc = computed(() => (props.wallet.type) === 'nwc');
 const onPhone = computed(() => walletKind(props.wallet) === WALLET_KIND.ON_PHONE);
 const sharesBalance = computed(() => capabilitiesOf(props.wallet).balance);
 const emit = defineEmits(['back', 'switch', 'reconnect', 'remove', 'backup', 'copy-address', 'change-address', 'move-address', 'auto-transfer', 'copy-arkade', 'share-arkade', 'lnbits-address', 'auto-add', 'auto-add-info']);

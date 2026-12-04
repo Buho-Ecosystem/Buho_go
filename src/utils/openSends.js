@@ -14,6 +14,8 @@
  * services/trackedSend.js. Pure and free of stores: tested on its own.
  */
 
+import { supportsWalletType } from './walletKinds.js';
+
 /** A record without an expiry of its own is kept this long. */
 export const OPEN_SEND_WINDOW_MS = 60 * 60 * 1000;
 
@@ -93,7 +95,7 @@ export function sendFingerprint({ walletId, target, amountSats, payoutKey = '' }
  * @param {object} input
  * @param {object} input.payment the payment on the screen
  * @param {string} input.walletId the wallet that pays
- * @param {string} input.walletType its kind; anything unknown is a connected wallet
+ * @param {string} input.walletType its kind
  * @param {number} input.amountSats
  * @param {{ code: string, amount: number }|null} [input.payout] the recipient's own currency
  * @param {{ paymentHash?: string|null, expiresAt?: number|null }|null} [input.invoice]
@@ -103,9 +105,10 @@ export function sendFingerprint({ walletId, target, amountSats, payoutKey = '' }
 export function describeSend({ payment, walletId, walletType, amountSats, payout = null, invoice = null, context = 'send' }) {
   const target = sendTargetOf(payment);
   if (!target || !walletId) return null;
+  if (!supportsWalletType(walletType)) throw new Error('Unsupported wallet type');
   return {
     walletId,
-    walletType: ['spark', 'lnbits', 'arkade'].includes(walletType) ? walletType : 'nwc',
+    walletType,
     target,
     amountSats,
     payoutKey: payoutKeyOf(payout),

@@ -24,7 +24,9 @@
  * newer version opens it again.
  */
 
-const isNwc = (wallet) => (wallet?.type || 'nwc') === 'nwc';
+import { inferWalletType } from './walletKinds.js';
+
+const isNwc = (wallet) => inferWalletType(wallet) === 'nwc';
 
 /** The plain string a wallet carries, or null: one rule for sealing and for asking whether all is sealed. */
 const plainUrlOf = (wallet) => (isNwc(wallet) && typeof wallet.nwcUrl === 'string' && wallet.nwcUrl) || null;

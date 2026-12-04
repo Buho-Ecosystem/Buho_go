@@ -21,6 +21,7 @@
  */
 
 import { canWalletPay, canWalletReceiveLightning } from './walletCapabilities.js';
+import { inferWalletType, supportsWalletType } from './walletKinds.js';
 import { FEE_LIMIT_HOLDER, feeLimitHolder } from './payingWallets.js';
 import { classifyDestination, normalizeDestination } from './clipboardSuggestion.js';
 import { isCounterpartyError } from './errorOrigin.js';
@@ -175,11 +176,13 @@ export function readDestination(text, walletType) {
 
 /** How a transfer from a wallet of `sourceType` to `destination` travels. */
 export function routeFor(sourceType, destination, destinationWallet = null) {
+  if (!supportsWalletType(sourceType)) return null;
   switch (destination?.kind) {
     case DESTINATION_KIND.SPARK: return ROUTE.SPARK;
     case DESTINATION_KIND.ARKADE: return ROUTE.ARKADE;
     case DESTINATION_KIND.BITCOIN: return ROUTE.BITCOIN;
     case DESTINATION_KIND.WALLET:
+      if (!supportsWalletType(inferWalletType(destinationWallet))) return null;
       return sourceType === 'spark' && destinationWallet?.type === 'spark' ? ROUTE.SPARK : ROUTE.LIGHTNING;
     default: return ROUTE.LIGHTNING;
   }
@@ -291,11 +294,13 @@ export function wouldLoop(startId, proposed, rules) {
  */
 export function destinationProblem({ source, destination, wallets = [], rules = {} }) {
   if (!source || !destination?.kind) return DESTINATION_PROBLEM.UNKNOWN;
-  const sourceType = source.type || 'nwc';
+  const sourceType = inferWalletType(source);
+  if (!supportsWalletType(sourceType)) return DESTINATION_PROBLEM.CANNOT_PAY;
   if (destination.kind === DESTINATION_KIND.WALLET) {
     const target = wallets.find((w) => w.id === destination.walletId);
     if (!target) return DESTINATION_PROBLEM.MISSING;
     if (target.id === source.id) return DESTINATION_PROBLEM.SELF;
+    if (!supportsWalletType(inferWalletType(target))) return DESTINATION_PROBLEM.CANNOT_RECEIVE;
     if (routeFor(sourceType, destination, target) === ROUTE.LIGHTNING) {
       if (!canWalletPay(sourceType, 'lightning_address')) return DESTINATION_PROBLEM.CANNOT_PAY;
       if (!canWalletReceiveLightning(target)) return DESTINATION_PROBLEM.CANNOT_RECEIVE;

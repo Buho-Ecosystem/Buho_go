@@ -3031,7 +3031,7 @@ export const useWalletStore = defineStore('wallet', {
         // The same connection twice, however it is spelled, is never useful.
         // (The same *wallet* through a second connection is the person's
         // call; the setup page asks before getting here.)
-        const sameConnection = this.wallets.find((w) => (w.type || WALLET_TYPES.NWC) === WALLET_TYPES.NWC
+        const sameConnection = this.wallets.find((w) => w.type === WALLET_TYPES.NWC
           && parseNwcConnection(w.nwcUrl).pubkey === parsed.pubkey);
         if (sameConnection) {
           throw codedError('WALLET_ALREADY_CONNECTED', 'This wallet is already connected');
@@ -3677,7 +3677,8 @@ export const useWalletStore = defineStore('wallet', {
         return this.providers[walletId];
       }
 
-      return this._connectNwc(wallet);
+      if (wallet.type === WALLET_TYPES.NWC) return this._connectNwc(wallet);
+      throw new Error('Unsupported wallet type');
     },
 
     /**
@@ -3692,12 +3693,12 @@ export const useWalletStore = defineStore('wallet', {
      * @returns {Promise<object>} the wallet's NostrWebLNProvider
      */
     async nwcConnection(walletId) {
-      const live = this.connectionStates[walletId]?.nwcInstance;
-      if (live) return live;
       const wallet = this.wallets.find((w) => w.id === walletId);
-      if (!wallet || (wallet.type || WALLET_TYPES.NWC) !== WALLET_TYPES.NWC) {
+      if (!wallet || wallet.type !== WALLET_TYPES.NWC) {
         throw new Error('Not an NWC wallet');
       }
+      const live = this.connectionStates[walletId]?.nwcInstance;
+      if (live) return live;
       return this._connectNwc(wallet);
     },
 
@@ -3771,7 +3772,7 @@ export const useWalletStore = defineStore('wallet', {
           delete this.providers[walletId];
         }
         if (wallet?.type === WALLET_TYPES.ARKADE) this.arkadeMaintaining = false;
-      } else if (state) {
+      } else if (wallet?.type === WALLET_TYPES.NWC && state) {
         closeNwc(state.nwcInstance);
       }
 
@@ -3872,7 +3873,7 @@ export const useWalletStore = defineStore('wallet', {
       if (!wallet) return;
       // Publish the balance independently of ancillary wallet information.
       await this.refreshBalance(walletId);
-      if ((wallet.type || WALLET_TYPES.NWC) === WALLET_TYPES.NWC) {
+      if (wallet.type === WALLET_TYPES.NWC) {
         // NWC: who the wallet is, what this connection may do, its limit.
         await this.refreshNwcDetails(walletId);
         return;
@@ -4045,10 +4046,7 @@ export const useWalletStore = defineStore('wallet', {
      * @returns {Object|null} The NWC instance or null
      */
     getActiveNWC() {
-      if (!this.activeWalletId) return null;
-      const wallet = this.wallets.find(w => w.id === this.activeWalletId);
-      if (wallet?.type === WALLET_TYPES.SPARK) return null;
-      return this.connectionStates[this.activeWalletId]?.nwcInstance || null;
+      return this.getNWC(this.activeWalletId);
     },
 
     /**
@@ -4058,7 +4056,7 @@ export const useWalletStore = defineStore('wallet', {
      */
     getNWC(walletId) {
       const wallet = this.wallets.find(w => w.id === walletId);
-      if (wallet?.type === WALLET_TYPES.SPARK) return null;
+      if (wallet?.type !== WALLET_TYPES.NWC) return null;
       return this.connectionStates[walletId]?.nwcInstance || null;
     },
 
@@ -4078,7 +4076,8 @@ export const useWalletStore = defineStore('wallet', {
       ) {
         return this.providers[walletId] || null;
       }
-      return this.connectionStates[walletId]?.nwcInstance || null;
+      if (wallet.type === WALLET_TYPES.NWC) return this.connectionStates[walletId]?.nwcInstance || null;
+      return null;
     },
 
     /**
@@ -4222,7 +4221,7 @@ export const useWalletStore = defineStore('wallet', {
           }
         } else {
           valid = false;
-          console.warn(`[validateWallets] Setting aside wallet "${wallet.name}" (${wallet.id}): unknown type ${wallet.type}`);
+          console.warn(`[validateWallets] Setting aside wallet "${wallet.name}" (${wallet.id}): unsupported type ${wallet.type}`);
         }
         if (!valid) unusable.push(wallet);
         return valid;
@@ -4356,7 +4355,7 @@ export const useWalletStore = defineStore('wallet', {
       const wallet = this.wallets.find(w => w.id === walletId);
       if (!wallet) throw new Error('Wallet not found');
 
-      const isNwc = (wallet.type || WALLET_TYPES.NWC) === WALLET_TYPES.NWC;
+      const isNwc = wallet.type === WALLET_TYPES.NWC;
       if (isNwc && !capabilitiesOf(wallet).receive) {
         throw nwcError(NWC_ERROR.RECEIVE_NOT_ALLOWED, 'This connection cannot create invoices');
       }
@@ -4414,7 +4413,7 @@ export const useWalletStore = defineStore('wallet', {
       const wallet = this.wallets.find(w => w.id === walletId);
       if (!wallet) throw new Error('Wallet not found');
       const provider = await this.ensureWalletConnectedForTransfer(walletId);
-      if ((wallet.type || WALLET_TYPES.NWC) === WALLET_TYPES.NWC) {
+      if (wallet.type === WALLET_TYPES.NWC) {
         return lookupNwcInvoice(provider, paymentHash, { methods: wallet.metadata?.methods });
       }
       return provider.lookupInvoice(paymentHash, options);
@@ -4441,7 +4440,7 @@ export const useWalletStore = defineStore('wallet', {
         return await this.ensureLNBitsConnected(walletId);
       }
 
-      if ((wallet.type || WALLET_TYPES.NWC) === WALLET_TYPES.NWC) {
+      if (wallet.type === WALLET_TYPES.NWC) {
         return this.nwcConnection(walletId);
       }
 
@@ -4553,8 +4552,8 @@ export const useWalletStore = defineStore('wallet', {
         throw new Error('Failed to connect wallets');
       }
 
-      const fromType = fromWallet.type?.toLowerCase() || 'nwc';
-      const toType = toWallet.type?.toLowerCase() || 'nwc';
+      const fromType = fromWallet.type;
+      const toType = toWallet.type;
       const transferMemo = memo || `Transfer from ${fromWallet.name}`;
 
       // Fast path: Spark → Spark uses native zero-fee transfer, bypassing
@@ -4567,7 +4566,7 @@ export const useWalletStore = defineStore('wallet', {
       // receiving wallet names it, since each try gets a new invoice.
       const openSend = {
         walletId: fromWalletId,
-        walletType: ['spark', 'lnbits', 'arkade'].includes(fromType) ? fromType : 'nwc',
+        walletType: fromType,
         target: { kind: 'wallet', value: toWalletId },
         amountSats,
         context: stamp.source === 'auto-transfer' ? 'auto-transfer' : 'transfer',
@@ -4616,6 +4615,7 @@ export const useWalletStore = defineStore('wallet', {
                 ...(hand.key ? { idempotencyKey: hand.key } : {}),
               });
             }
+            if (fromType !== 'nwc') throw new Error('Unsupported wallet type');
             // NWC: proof-checked, never resent on its own (services/nwcPayment).
             return payWithNwc(fromProvider, invoice, this.nwcPayOptions(fromWalletId));
           });
@@ -4841,7 +4841,7 @@ export const useWalletStore = defineStore('wallet', {
      */
     _noteConnection(walletId, error = null) {
       const wallet = this.wallets.find((w) => w.id === walletId);
-      const type = wallet?.type || WALLET_TYPES.NWC;
+      const type = wallet?.type;
       if (!error) {
         if (!this.connectionEnded[walletId]) return;
         delete this.connectionEnded[walletId];
@@ -4939,7 +4939,7 @@ export const useWalletStore = defineStore('wallet', {
           connectedWallets: listed.map((w) => ({
             id: w.id,
             name: w.name,
-            type: w.type || 'nwc',
+            type: w.type,
             balance: this.balances[w.id] || 0,
           })),
           activeWalletId: this.activeWalletId,

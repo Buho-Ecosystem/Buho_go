@@ -1206,7 +1206,7 @@ export default {
         await this.startSparkEventMonitor();
       } else if (this.isLNBitsWallet) {
         await this.startLNBitsPollingMonitor();
-      } else {
+      } else if (this.walletStore.activeWalletType === 'nwc') {
         this.startNWCReceiveMonitor();
       }
     },
@@ -1660,10 +1660,12 @@ export default {
           this.startArkadeNativeMonitor();
           this.isCreatingInvoice = false;
           return;
-        } else {
+        } else if (walletType === 'nwc') {
           // Reuse the same NIP-47 invoice path as transfers and the kiosk.
           // It preserves the hash and expiry that WebLN.makeInvoice drops.
           invoice = await this.walletStore.createInvoiceDetailsOnWallet(walletId, invoiceParams.amount, invoiceParams.description);
+        } else {
+          throw new Error('Unsupported wallet type');
         }
 
         if (!current()) return;

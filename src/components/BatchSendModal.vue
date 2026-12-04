@@ -666,6 +666,7 @@
 </template>
 
 <script setup>
+import { supportsWalletType, WALLET_TYPES } from '../utils/walletKinds.js'
 import { assertPaymentInput } from '../utils/lud23.js';
 import { ref, computed, watch, nextTick, getCurrentInstance } from 'vue'
 import { normalizePaymentAmountInput, formatPaymentAmountDraft } from '../utils/paymentAmountInput.js'
@@ -714,7 +715,6 @@ const transactionMetadataStore = useTransactionMetadataStore()
 // ─────────────────────────────────────────────────────────────
 const totalSteps = 5
 const DEFAULT_AVATAR_COLOR = '#3B82F6'
-const WALLET_TYPES = { SPARK: 'spark', ARKADE: 'arkade', LNBITS: 'lnbits', NWC: 'nwc' }
 
 // ─────────────────────────────────────────────────────────────
 // State
@@ -1537,8 +1537,8 @@ async function startBatch() {
         throw new Error('Wallet not connected')
       }
 
-      if (!walletType) {
-        throw new Error('Unknown wallet type')
+      if (!supportsWalletType(walletType)) {
+        throw new Error('Unsupported wallet type')
       }
 
       const address = result.contact.address || result.contact.lightningAddress

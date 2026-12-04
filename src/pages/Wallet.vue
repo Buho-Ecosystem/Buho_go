@@ -1243,7 +1243,7 @@ export default {
       const owner = walletId ? this.walletStore.getProvider(walletId) : null;
       const epoch = walletId ? this.walletStore.walletEpoch(walletId) : 0;
       return {
-        walletId, wallet, walletType: wallet?.type || 'nwc', owner,
+        walletId, wallet, walletType: wallet?.type, owner,
         epoch,
         isCurrent: () => this.walletStore.activeWalletId === walletId
           && this.walletStore.wallets.includes(wallet)
@@ -4185,7 +4185,7 @@ export default {
     walletTypeOf(walletId) {
       const wallet = this.getWalletById(walletId);
       if (!wallet || wallet.id === this.walletStore.activeWalletId) return this.walletStore.activeWalletType;
-      return wallet.type || 'nwc';
+      return wallet.type;
     },
 
     /** A wallet's known balance in sats (the canonical balance state); null while unknown. */
@@ -4400,6 +4400,7 @@ export default {
         // Less than the address can be sent is nothing to send: the fee takes it.
         return found && found.amountSats < bitcoinDustLimit(payment.bitcoinAddress) ? { amountSats: 0 } : found;
       }
+      if (this.getSendingWalletType() !== 'spark') return null;
       // A Spark wallet and an invoice that names no amount.
       const provider = await this.walletStore.ensureSparkConnected(walletId);
       return useAllByQuote(balance, async (sats) => {
@@ -4734,8 +4735,7 @@ export default {
         // Both expose a provider `lookupInvoice(hash)`; the generic polling
         // monitor confirms the reverse-swap / invoice settling into the wallet.
         this.startWithdrawPollingMonitor(invoice, amountSats);
-      } else {
-        // NWC
+      } else if (walletType === 'nwc') {
         this.startWithdrawNWCPollingMonitor(invoice, amountSats);
       }
     },
@@ -5693,7 +5693,8 @@ export default {
           if (walletType === 'spark') return this.sendSparkPayment(amount, comment, payout, sendingWalletId, payerData, payment, hand);
           if (walletType === 'arkade') return this.sendArkadePayment(amount, comment, payout, sendingWalletId, payerData, payment);
           if (walletType === 'lnbits') return this.sendLNBitsPayment(amount, comment, payout, sendingWalletId, payerData, payment, hand);
-          return this.sendNWCPayment(amount, comment, sendingWalletId, payerData, payment, hand);
+          if (walletType === 'nwc') return this.sendNWCPayment(amount, comment, sendingWalletId, payerData, payment, hand);
+          throw new Error('Unsupported wallet type');
         });
         // How the send ended, read once (utils/paymentOutcome.js). A wallet
         // that hands back a failed payment has said it was not made.
@@ -6666,7 +6667,7 @@ export default {
       // that went out from the automatic pick shows no interest in a default.
       this.defaultWalletCandidate = this.paymentOnly && isCompleted && !this.paymentIntent?.walletId && this.sendingWalletPicked
         && this.paymentPreferences.shouldPrompt && this.walletStore.wallets.length > 1 && this.isPaymentIdentityCurrent()
-        && payer ? { id: payer.id, name: payer.name || this.$t('Wallet'), type: payer.type || 'nwc' } : null;
+        && payer ? { id: payer.id, name: payer.name || this.$t('Wallet'), type: payer.type } : null;
       // Money left: felt once the payment completed, never while it routes.
       if (isCompleted) haptics.success();
 

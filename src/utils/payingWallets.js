@@ -21,6 +21,7 @@
  * so it runs under plain Node like walletCapabilities.
  */
 
+import { inferWalletType } from './walletKinds.js'
 import { canWalletPay, canWalletReceiveLightning, destinationKind, walletSwitchHint } from './walletCapabilities.js'
 import { capabilitiesOf } from './nwcWallet.js'
 
@@ -96,13 +97,14 @@ export const FEE_LIMIT_HOLDER = Object.freeze({ APP: 'app', SERVER: 'server', NO
  *   'none'    NWC: a pay request has no field for a limit, so the wallet
  *             behind the connection alone decides what a route may cost.
  *             Arkade: its Lightning is out of service (walletCapabilities).
- * @param {string} [walletType] a wallet saved without one is an NWC connection
- * @returns {'app'|'server'|'none'}
+ * @param {string} [walletType] the paying wallet kind
+ * @returns {'app'|'server'|'none'|null}
  */
 export function feeLimitHolder(walletType) {
   if (walletType === 'spark') return FEE_LIMIT_HOLDER.APP
   if (walletType === 'lnbits') return FEE_LIMIT_HOLDER.SERVER
-  return FEE_LIMIT_HOLDER.NONE
+  if (walletType === 'nwc' || walletType === 'arkade') return FEE_LIMIT_HOLDER.NONE
+  return null
 }
 
 /**
@@ -212,8 +214,7 @@ export function listPayingWallets({
   const entries = (Array.isArray(wallets) ? wallets : [])
     .filter((wallet) => wallet && wallet.id)
     .map((wallet) => {
-      // Wallets saved before the `type` field existed were NWC (inferWalletType).
-      const type = wallet.type || 'nwc'
+      const type = inferWalletType(wallet)
       const balanceSats = normalizeBalance(balances?.[wallet.id])
       const state = connectionStates?.[wallet.id]
 

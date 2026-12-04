@@ -19,6 +19,7 @@ import * as nwcWalletUtils from '../../utils/nwcWallet.js'
 import * as paymentAmountInput from '../../utils/paymentAmountInput.js'
 import * as payingWallets from '../../utils/payingWallets.js'
 import * as paymentOutcome from '../../utils/paymentOutcome.js'
+import * as walletKinds from '../../utils/walletKinds.js'
 import * as walletCapabilities from '../../utils/walletCapabilities.js'
 
 const file = readFileSync(new URL('../BatchSendModal.vue', import.meta.url), 'utf8')
@@ -71,6 +72,7 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store 
   })
   const module = { exports: {} }
   const dependencies = {
+    '../utils/walletKinds.js': walletKinds,
     vue: Vue,
     quasar: { useQuasar: () => ({ dark: { isActive: false } }) },
     '../utils/lud23.js': { assertPaymentInput() {} },

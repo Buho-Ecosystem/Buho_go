@@ -5,6 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
+import { inferWalletType, WALLET_TYPES } from '../../utils/walletKinds.js';
 import * as balanceState from '../../utils/balanceState.js';
 import * as backupStatus from '../../utils/backupStatus.js';
 import * as sparkAccounts from '../../utils/sparkAccounts.js';
@@ -147,7 +148,7 @@ export function createHarness({ evidence = {}, connect = null, storage = {}, exi
   };
   const deps = {
     pinia: { defineStore: (_, options) => options },
-    '../providers/WalletFactory': { WALLET_TYPES: { SPARK: 'spark', NWC: 'nwc', LNBITS: 'lnbits', ARKADE: 'arkade' }, createWalletProvider, inferWalletType: (w) => w.type || 'nwc' },
+    '../providers/WalletFactory': { WALLET_TYPES, createWalletProvider, inferWalletType },
     '../utils/deviceCrypto': { encryptString: encrypt, decryptString: decrypt, isOldPinFormat: async () => false },
     '../utils/balanceState.js': balanceState,
     '../utils/backupStatus.js': backupStatus,
