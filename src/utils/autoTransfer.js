@@ -21,6 +21,7 @@
  */
 
 import { canWalletPay, canWalletReceiveLightning } from './walletCapabilities.js';
+import { capabilitiesOf } from './nwcWallet.js';
 import { inferWalletType, supportsWalletType } from './walletKinds.js';
 import { FEE_LIMIT_HOLDER, feeLimitHolder } from './payingWallets.js';
 import { classifyDestination, normalizeDestination } from './clipboardSuggestion.js';
@@ -295,7 +296,7 @@ export function wouldLoop(startId, proposed, rules) {
 export function destinationProblem({ source, destination, wallets = [], rules = {} }) {
   if (!source || !destination?.kind) return DESTINATION_PROBLEM.UNKNOWN;
   const sourceType = inferWalletType(source);
-  if (!supportsWalletType(sourceType)) return DESTINATION_PROBLEM.CANNOT_PAY;
+  if (!capabilitiesOf(source).send) return DESTINATION_PROBLEM.CANNOT_PAY;
   if (destination.kind === DESTINATION_KIND.WALLET) {
     const target = wallets.find((w) => w.id === destination.walletId);
     if (!target) return DESTINATION_PROBLEM.MISSING;

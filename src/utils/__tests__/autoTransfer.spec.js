@@ -88,6 +88,13 @@ test('a transfer moves what is above the amount kept, less the fee, and nothing 
   assert.equal(transferAmount({ ...rule, thresholdSats: 0, balanceSats: 9e9 }), 0, 'no threshold: never');
 });
 
+test('a receive-only connection cannot fund a rule paying an address or another wallet', () => {
+  const source = { ...hub, metadata: { methods: ['get_balance', 'make_invoice'] } };
+  for (const destination of [{ kind: 'wallet', walletId: savings.id }, { kind: 'lightning', address: LN }]) {
+    assert.equal(destinationProblem({ source, destination, wallets }), DESTINATION_PROBLEM.CANNOT_PAY);
+  }
+});
+
 test('a destination must be one this wallet can pay, and never itself or a loop', () => {
   const check = (source, destination, rules = {}) => destinationProblem({ source, destination, wallets, rules });
   assert.equal(check(shop, { kind: 'wallet', walletId: 'savings' }), null);
