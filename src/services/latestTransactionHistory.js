@@ -6,12 +6,13 @@
  * wallet store and invalidates this preview read through its selection guard.
  */
 import { listNwcPayments } from './nwcReceive.js';
+import { inferWalletType } from '../utils/walletKinds.js';
 import { capabilitiesOf } from '../utils/nwcWallet.js';
 import { paymentTimeMs } from './recipientPayments.js';
 
 export async function readLatestTransactionHistory({ wallet, walletType, owner }, { limit = 20, receipt = null } = {}) {
-  const type = walletType || wallet?.type || 'nwc';
-  if (!capabilitiesOf(wallet).history) return { rows: [], unsupported: true };
+  const type = inferWalletType(wallet) ?? walletType;
+  if (!capabilitiesOf({ ...wallet, type }).history) return { rows: [], unsupported: true };
   if (!owner) throw Object.assign(new Error('Wallet is not connected'), { code: 'NOT_CONNECTED' });
   let result;
   let receiptOrderingUnknown = false;

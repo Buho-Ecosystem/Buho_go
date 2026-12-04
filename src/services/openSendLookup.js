@@ -59,7 +59,7 @@ export function createOpenSendLookup(walletStore, { waitMs = PAYMENT_LOOKUP_WAIT
   };
 
   return async function lookup(record) {
-    const byKind = ask[record?.walletType];
+    const byKind = Object.prototype.hasOwnProperty.call(ask, record?.walletType) && ask[record.walletType];
     if (!byKind) return UNKNOWN;
     try {
       return await within(byKind(record), waitMs);

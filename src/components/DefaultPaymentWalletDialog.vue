@@ -5,7 +5,7 @@
            screen; the two answers below it never leave the screen. -->
       <div class="default-wallet-body">
         <!-- The wallet's own mark: the question is about this wallet. -->
-        <span class="default-wallet-icon"><WalletBrandMark :type="walletType || 'nwc'" :size="28" color="currentColor" /></span>
+        <span class="default-wallet-icon"><WalletBrandMark :type="walletType" :size="28" color="currentColor" /></span>
         <I18nT :id="titleId" tag="h2" keypath="Use {name} when you pay contacts?" scope="global">
           <template #name><strong>{{ walletName }}</strong></template>
         </I18nT>

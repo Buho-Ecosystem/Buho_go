@@ -1829,18 +1829,24 @@ export default {
       this.transactions = [];
     },
 
-    async loadFirstBatch() {
-      console.log('Loading first batch of transactions...');
-
+    async loadWalletBatch() {
       if (this.walletStore.isActiveWalletSpark) {
         await this.loadSparkTransactionsBatch();
       } else if (this.walletStore.isActiveWalletArkade) {
         await this.loadArkadeTransactionsBatch();
       } else if (this.walletStore.isActiveWalletLNBits) {
         await this.loadLNBitsTransactionsBatch();
-      } else {
+      } else if (this.walletStore.isActiveWalletNWC) {
         await this.loadNWCTransactionsBatch();
+      } else {
+        this.hasMoreTransactions = false;
       }
+    },
+
+    async loadFirstBatch() {
+      console.log('Loading first batch of transactions...');
+
+      await this.loadWalletBatch();
 
       console.log(`First batch loaded: ${this.transactions.length} transactions`);
     },
@@ -1863,15 +1869,7 @@ export default {
 
           const beforeCount = this.transactions.length;
 
-          if (this.walletStore.isActiveWalletSpark) {
-            await this.loadSparkTransactionsBatch();
-          } else if (this.walletStore.isActiveWalletArkade) {
-            await this.loadArkadeTransactionsBatch();
-          } else if (this.walletStore.isActiveWalletLNBits) {
-            await this.loadLNBitsTransactionsBatch();
-          } else {
-            await this.loadNWCTransactionsBatch();
-          }
+          await this.loadWalletBatch();
 
           const afterCount = this.transactions.length;
           const fetchedInBatch = afterCount - beforeCount;
@@ -2181,15 +2179,7 @@ export default {
 
       this.isLoadingMore = true;
       try {
-        if (this.walletStore.isActiveWalletSpark) {
-          await this.loadSparkTransactionsBatch();
-        } else if (this.walletStore.isActiveWalletArkade) {
-          await this.loadArkadeTransactionsBatch();
-        } else if (this.walletStore.isActiveWalletLNBits) {
-          await this.loadLNBitsTransactionsBatch();
-        } else {
-          await this.loadNWCTransactionsBatch();
-        }
+        await this.loadWalletBatch();
       } catch (error) {
         console.error('Error loading more transactions:', error);
       } finally {

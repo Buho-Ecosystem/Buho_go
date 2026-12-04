@@ -1,10 +1,11 @@
+import { inferWalletType, WALLET_TYPES, WALLET_TYPE_LABELS } from '../utils/walletKinds.js';
+export { inferWalletType, WALLET_TYPES, WALLET_TYPE_LABELS };
 import { isAddressRequest } from '../utils/lud23.js';
 import { lightningAddressCase } from '../utils/merchantQR.js';
 /**
  * WalletFactory - Creates wallet provider instances
  *
- * Factory pattern for instantiating the correct wallet provider
- * based on wallet type (spark or nwc).
+ * Selects the provider for a configured wallet.
  */
 
 import { BreezSparkWalletProvider } from './BreezSparkWalletProvider';
@@ -28,7 +29,7 @@ import { isSilentPaymentAddress,
  * Create a wallet provider instance based on wallet type
  * @param {Object} wallet - Wallet configuration object
  * @param {string} wallet.id - Wallet ID
- * @param {string} wallet.type - Wallet type ('spark' or 'nwc')
+ * @param {string} wallet.type - Wallet type
  * @param {string} [wallet.nwcUrl] - NWC connection URL (for NWC wallets)
  * @param {Object} [wallet.connectionData] - Connection data (for Spark wallets)
  * @returns {WalletProvider} The appropriate wallet provider instance
@@ -38,7 +39,7 @@ export function createWalletProvider(wallet) {
     throw new Error('Invalid wallet configuration: missing id');
   }
 
-  const type = wallet.type || inferWalletType(wallet);
+  const type = inferWalletType(wallet);
 
   switch (type) {
     case 'spark':
@@ -89,44 +90,11 @@ export function createWalletProvider(wallet) {
         ...wallet
       });
 
+    case 'lnd':
+      throw new Error('LND is not available yet');
     default:
       throw new Error(`Unknown wallet type: ${type}`);
   }
-}
-
-/**
- * Infer wallet type from wallet data (for backward compatibility)
- * @param {Object} wallet - Wallet object
- * @returns {string} 'spark' or 'nwc'
- */
-export function inferWalletType(wallet) {
-  if (wallet.type) {
-    return wallet.type;
-  }
-
-  // Arkade and Spark both store an encrypted mnemonic, so disambiguate on the
-  // Arkade-only `arkServerUrl` marker BEFORE falling through to Spark.
-  if (wallet.connectionData?.encryptedMnemonic && wallet.connectionData?.arkServerUrl) {
-    return 'arkade';
-  }
-
-  // Check for Spark-specific properties
-  if (wallet.connectionData?.encryptedMnemonic) {
-    return 'spark';
-  }
-
-  // Check for LNBits-specific properties
-  if (wallet.connectionData?.serverUrl && wallet.connectionData?.walletId && wallet.connectionData?.adminKey) {
-    return 'lnbits';
-  }
-
-  // Check for NWC-specific properties
-  if (wallet.nwcUrl) {
-    return 'nwc';
-  }
-
-  // Default to NWC for backward compatibility
-  return 'nwc';
 }
 
 // `isSparkAddress` / `isArkadeAddress` are re-exported from addressUtils — no wrapper needed.
@@ -262,24 +230,6 @@ export function parsePaymentDestination(input) {
 
   return withBip21({ type: 'unknown', valid: false });
 }
-
-/**
- * Wallet type constants
- */
-export const WALLET_TYPES = {
-  SPARK: 'spark',
-  NWC: 'nwc',
-  LNBITS: 'lnbits',
-  ARKADE: 'arkade'
-};
-
-/** Provider names as shown in the UI; brand names, so they are not translated. */
-export const WALLET_TYPE_LABELS = {
-  [WALLET_TYPES.SPARK]: 'Spark',
-  [WALLET_TYPES.NWC]: 'NWC',
-  [WALLET_TYPES.LNBITS]: 'LNbits',
-  [WALLET_TYPES.ARKADE]: 'Arkade'
-};
 
 /**
  * Payment destination type constants

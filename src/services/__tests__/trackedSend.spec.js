@@ -271,7 +271,7 @@ test('what names a payment, and the id it is written down under', () => {
   assert.deepEqual(sendTargetOf({ bitcoinAddress: '1BoatSLRHtKNngkdXEeobR76b53LETtpyT' }), { kind: 'bitcoin', value: '1BoatSLRHtKNngkdXEeobR76b53LETtpyT' }, 'a Bitcoin address keeps its capitals');
   assert.equal(sendTargetOf({}), null);
   assert.equal(describeSend({ payment: {}, walletId: 'w1', walletType: 'spark', amountSats: 1 }), null);
-  assert.equal(describeSend({ payment: { lnurl: 'LNURL1' }, walletId: 'w1', walletType: undefined, amountSats: 1 }).walletType, 'nwc', 'a wallet saved without a kind is a connected one');
+  assert.throws(() => describeSend({ payment: { lnurl: 'LNURL1' }, walletId: 'w1', amountSats: 1 }), /Unsupported wallet type/);
   assert.equal(sendFingerprint({ walletId: '', target: { kind: 'x', value: 'y' }, amountSats: 1 }), '');
   // Where the platform has no randomUUID, the id is still one the wallet takes.
   assert.match(newSendId({ getRandomValues: (bytes) => bytes.fill(7) }), UUID);

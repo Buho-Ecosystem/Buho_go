@@ -271,7 +271,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
           this._skip(walletId, 'exit_running')
           return
         }
-        const walletType = (wallet.type || WALLET_TYPES.NWC).toLowerCase()
+        const walletType = wallet.type
 
         const rates = await this._ratesFor(rule)
         if (this.configs[walletId] !== rule) return
@@ -573,6 +573,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         const result = await provider.payInvoice({ invoice })
         return { id: result.payment_hash || result.id || null }
       }
+      if (walletType !== WALLET_TYPES.NWC) throw new Error('Unsupported wallet type')
       // The wallet's one connection, rebuilt if it was dropped (#395).
       const nwc = await walletStore.nwcConnection(walletId)
       const result = await payWithNwc(nwc, invoice, walletStore.nwcPayOptions(walletId))

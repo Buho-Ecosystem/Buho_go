@@ -34,6 +34,7 @@
  *
  * Pure: no stores, no wallets, no i18n.
  */
+import { supportsWalletType } from './walletKinds.js'
 import { feeReserveSats } from './payingWallets.js'
 import { AMOUNTLESS_INVOICE } from './walletCapabilities.js'
 
@@ -52,6 +53,7 @@ const ADDRESS_OR_LINK = ['lightning_address', 'lnurl', 'lnurl_pay']
  * @returns {string} one of USE_ALL
  */
 export function useAllPlan({ walletType, destinationType, amountMode, balanceSats }) {
+  if (!supportsWalletType(walletType)) return USE_ALL.NONE
   if (amountMode === 'fixed' || (walletType === 'spark' && destinationType === 'bitcoin')) return USE_ALL.NONE
   if (!Number.isSafeInteger(balanceSats) || balanceSats <= 0) return USE_ALL.OFF
   if ((walletType === 'spark' && destinationType === 'spark') || (walletType === 'arkade' && destinationType === 'arkade')) return USE_ALL.ALL

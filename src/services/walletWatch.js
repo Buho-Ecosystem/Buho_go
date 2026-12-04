@@ -87,7 +87,7 @@ const URGENT = new Set(['hint', 'resume', 'online', 'added']);
 /** Triggers after which a channel may have died while the app was away. */
 const RETURNED = new Set(['resume', 'online']);
 
-const isSpark = (wallet) => (wallet?.type || 'nwc') === 'spark';
+const isWatched = (wallet) => Object.prototype.hasOwnProperty.call(PAYMENTS, wallet?.type);
 
 /**
  * How each wallet type is watched and read. Spark has its own lifecycle.
@@ -130,7 +130,7 @@ export const PAYMENTS = Object.freeze({
 export function createWalletWatch({
   wallets,
   connect,
-  paymentsOf = (wallet) => PAYMENTS[wallet?.type || 'nwc'] || null,
+  paymentsOf = (wallet) => PAYMENTS[wallet?.type] || null,
   canReadHistory,
   ruleFor,
   refreshBalance,
@@ -158,7 +158,7 @@ export function createWalletWatch({
 
   const walletOf = (walletId) => wallets().find((w) => w.id === walletId) || null;
   /** Every wallet the watch keeps current. */
-  const watched = () => wallets().filter((w) => !isSpark(w));
+  const watched = () => wallets().filter(isWatched);
   const isCurrent = (r, gen) => r.generation === gen && records.get(r.walletId) === r && !!walletOf(r.walletId);
   const diag = (walletId, event, extra = {}) => log({ t: now(), w: String(walletId || '').slice(-6), event, ...extra });
 
@@ -295,7 +295,7 @@ export function createWalletWatch({
   async function runOnce(r, reason) {
     const gen = r.generation;
     const wallet = walletOf(r.walletId);
-    if (!wallet || isSpark(wallet)) return;
+    if (!wallet || !isWatched(wallet)) return;
     let failure = null;
     try {
       const owner = await within(connect(wallet.id), 'connect');
@@ -393,7 +393,7 @@ export function createWalletWatch({
    */
   function check(walletId, reason = 'manual') {
     const wallet = walletOf(walletId);
-    if (!started || !wallet || isSpark(wallet)) return Promise.resolve();
+    if (!started || !wallet || !isWatched(wallet)) return Promise.resolve();
     const r = record(walletId);
     if (r.inflight) {
       if (URGENT.has(reason)) r.rerun = reason;
@@ -503,7 +503,7 @@ export function createWalletWatch({
      */
     hint(walletId) {
       const wallet = walletOf(walletId);
-      if (!started || !wallet || isSpark(wallet) || !readsHistoryOf(wallet)) return false;
+      if (!started || !wallet || !isWatched(wallet) || !readsHistoryOf(wallet)) return false;
       check(walletId, 'balance');
       return true;
     },

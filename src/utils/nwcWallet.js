@@ -6,6 +6,7 @@
  * make_invoice but not pay_invoice, a "read only" one may not even share
  * the balance. The app follows those grants instead of failing later.
  */
+import { inferWalletType, supportsWalletType } from './walletKinds.js';
 import { Invoice } from '@getalby/lightning-tools';
 import { isLightningAddress } from './addressUtils.js';
 import { invoiceSats, wholeSats } from './lightningInvoice.js';
@@ -66,10 +67,12 @@ export function nwcCapabilities(methods) {
   };
 }
 
-/** Capabilities of any wallet: NWC follows its grants, every other type can do all. */
+/** Capabilities of any wallet: NWC follows its grants. Unsupported kinds have no capabilities. */
 export function capabilitiesOf(wallet) {
-  if ((wallet?.type || 'nwc') !== 'nwc') return { known: true, send: true, receive: true, balance: true, history: true, lookup: true, limit: false };
-  return nwcCapabilities(wallet?.metadata?.methods);
+  const type = inferWalletType(wallet);
+  if (type === 'nwc') return nwcCapabilities(wallet.metadata?.methods);
+  const available = supportsWalletType(type);
+  return { known: true, send: available, receive: available, balance: available, history: available, lookup: available, limit: false };
 }
 
 /**
@@ -153,7 +156,7 @@ export function findSameWallet(wallets, { nodePubkey, lud16, connectionPubkey } 
   const address = String(lud16 || '').toLowerCase();
   const connection = String(connectionPubkey || '').toLowerCase();
   for (const w of Array.isArray(wallets) ? wallets : []) {
-    if ((w?.type || 'nwc') !== 'nwc') continue;
+    if (inferWalletType(w) !== 'nwc') continue;
     const meta = w.metadata || {};
     if (connection && String(meta.walletPubkey || '').toLowerCase() === connection) return w;
     if (node && walletKeyOf(meta.pubkey) === node) return w;

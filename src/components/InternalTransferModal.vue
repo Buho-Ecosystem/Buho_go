@@ -435,7 +435,6 @@ const detailsRoute = computed(() => internalTransferDetailsRoute(state.transacti
 const wallets = computed(() => store.getTransferableWallets());
 const sameWalletSelected = computed(() => state.fromWallet && state.toWallet && state.fromWallet.id === state.toWallet.id);
 
-const walletKind = (wallet) => (wallet?.type || 'nwc').toLowerCase();
 const bitcoinUnit = computed(() => (store.useBip177Format ? '₿' : 'sats'));
 
 /**
@@ -451,7 +450,7 @@ const bitcoinUnit = computed(() => (store.useBip177Format ? '₿' : 'sats'));
  */
 const transferCost = computed(() => {
   const amount = amountSats() || 0;
-  const from = walletKind(state.fromWallet);
+  const from = state.fromWallet?.type;
   if (feeLimitHolder(from) !== FEE_LIMIT_HOLDER.APP) {
     return {
       kind: 'unknown', feeText: '',
@@ -459,7 +458,7 @@ const transferCost = computed(() => {
       totalText: paymentTotalText(amount, null, false, fmt, t),
     };
   }
-  const free = walletKind(state.toWallet) === 'spark';
+  const free = state.toWallet?.type === 'spark';
   const feeSats = free ? 0 : unquotedFeeLimitSats(amount);
   // Worded by the payment review's own functions (payingWallets).
   return {

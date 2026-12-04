@@ -1477,13 +1477,15 @@ export default {
           await this.fetchArkadeTransaction(txId, routeWallet.id);
         } else if (routeWallet && routeType === 'nwc') {
           await this.fetchNWCTransaction(txId, routeWallet);
+        } else if (routeWallet) {
+          return;
         } else if (this.walletStore.isActiveWalletSpark) {
           await this.fetchSparkTransaction(txId);
         } else if (this.walletStore.isActiveWalletLNBits) {
           await this.fetchLNBitsTransaction(txId);
         } else if (this.walletStore.isActiveWalletArkade) {
           await this.fetchArkadeTransaction(txId);
-        } else {
+        } else if (this.walletStore.isActiveWalletNWC) {
           await this.fetchNWCTransaction(txId);
         }
 
@@ -1547,7 +1549,7 @@ export default {
      */
     async fetchNWCTransaction(txId, wallet = null) {
       const targetWallet = wallet || this.walletStore.activeWallet;
-      if (!targetWallet?.id || (targetWallet.type || 'nwc') !== 'nwc') {
+      if (!targetWallet?.id || targetWallet.type !== 'nwc') {
         throw new Error('No active NWC wallet found');
       }
 
