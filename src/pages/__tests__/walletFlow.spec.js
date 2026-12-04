@@ -105,12 +105,12 @@ function balanceHarness() {
 test('confirmed withdrawal shows only the authoritative remaining balance', async () => {
   const refresh = deferred();
   const voucher = { id: 'v', maxSats: 25000 };
-  const vm = { ...component().methods, $t: t, walletStore: {},
+  const vm = { ...component().methods, $t: t, walletStore: {}, activeWallet: { id: 'issuer' },
     pendingPayment: { voucherId: 'v' }, lnurlWithdrawStatus: 'monitoring', withdrawReceiptVersion: 0,
     withdrawVouchersStore: { byId: () => voucher, displaySats: v => v.maxSats, refresh: () => refresh.promise },
     updateWalletBalance: async () => {},
   };
-  await vm.handleWithdrawConfirmed(10000);
+  await vm.handleWithdrawConfirmed(10000, 'issuer', vm.pendingPayment);
   assert.equal(vm.withdrawSuccessNote, 'Find your voucher under Receive.');
   voucher.maxSats = 15000;
   refresh.resolve({ ok: true, voucher });
@@ -565,6 +565,64 @@ test('wallet redemption uses shared authorization before starting its existing r
   assert.equal(vm.lnurlWithdrawStatus, 'monitoring');
 });
 
+test('a second voucher supersedes invoice creation and requires its own confirmation', async () => {
+  const { vm } = payingHarness();
+  const firstInvoice = deferred(), secondRequest = deferred();
+  const submitted = [], monitored = [];
+  const terms = { lnurlType: 'withdrawRequest', minSats: 1, maxSats: 100 };
+  vm.fetchLNURLInfo = async link => link === 'first' ? { ...terms, k1: 'first' } : secondRequest.promise;
+  vm.withdrawVouchersStore = { track: async () => null };
+  vm.createInvoiceForWithdraw = () => firstInvoice.promise;
+  vm.$refs.withdrawAuthorization = { submit: async (request, invoice) => submitted.push([request.k1, invoice]) };
+  vm.startWithdrawPaymentMonitor = async invoice => monitored.push(invoice.payment_request);
+
+  await vm.onPaymentDetected({ type: 'lnurl', data: 'first' });
+  const first = vm.onWithdrawSheetConfirm({ amountSats: 50 });
+  assert.equal(vm.lnurlWithdrawStatus, 'creating');
+  const replacement = vm.onPaymentDetected({ type: 'lnurl', data: 'second' });
+  firstInvoice.resolve({ payment_request: 'invoice-one' });
+  await first;
+  assert.deepEqual(submitted, []);
+  assert.deepEqual(monitored, []);
+
+  secondRequest.resolve({ ...terms, k1: 'second' });
+  await replacement;
+  vm.createInvoiceForWithdraw = async () => ({ payment_request: 'invoice-two' });
+  await vm.onWithdrawSheetConfirm({ amountSats: 25 });
+  assert.deepEqual(submitted, [['second', 'invoice-two']]);
+  assert.deepEqual(monitored, ['invoice-two']);
+});
+
+test('a superseded authorization is cancelled and its late completion leaves the new monitor alone', async () => {
+  const { vm } = payingHarness();
+  const submitted = deferred(), reply = deferred();
+  const monitored = [];
+  let cancellations = 0;
+  vm.pendingPayment = { type: 'lnurl_withdraw', minSats: 1, maxSats: 100 };
+  vm.createInvoiceForWithdraw = async () => ({ payment_request: 'first' });
+  vm.$refs.withdrawAuthorization = {
+    submit() { submitted.resolve(); return reply.promise; },
+    cancel() { cancellations++; },
+  };
+  vm.startWithdrawPaymentMonitor = async invoice => monitored.push(invoice);
+  const first = vm.onWithdrawSheetConfirm({ amountSats: 50 });
+  await submitted.promise;
+  vm.fetchLNURLInfo = async () => ({ lnurlType: 'withdrawRequest', minSats: 1, maxSats: 100 });
+  vm.withdrawVouchersStore = { track: async () => null };
+  await vm.onPaymentDetected({ type: 'lnurl', data: 'second' });
+  assert.equal(cancellations, 1);
+
+  const secondInvoice = { payment_request: 'second' };
+  vm.createInvoiceForWithdraw = async () => secondInvoice;
+  vm.$refs.withdrawAuthorization.submit = async () => {};
+  await vm.onWithdrawSheetConfirm({ amountSats: 25 });
+  reply.resolve();
+  await first;
+  assert.deepEqual(monitored, [secondInvoice]);
+  assert.equal(vm.lnurlWithdrawInvoice, secondInvoice);
+  assert.equal(vm.lnurlWithdrawStatus, 'monitoring');
+});
+
 for (const type of ['spark', 'nwc', 'lnbits']) {
   test(`a ${type} voucher checks its issuing wallet through pending, unknown and settled reads`, async ctx => {
     const issuer = { id: 'issuer', type, name: 'Voucher wallet' };
@@ -626,30 +684,68 @@ for (const type of ['spark', 'nwc', 'lnbits']) {
     assert.equal(monitor.isActive(), false);
     assert.ok(!sparkReceipt);
   });
+
+  test(`a ${type} voucher checks its hash at expiry and reports only what the lookup establishes`, async ctx => {
+    const expiresAt = 2_000_000_000;
+    let now = expiresAt - 1;
+    ctx.mock.method(Date, 'now', () => now * 1000);
+    const lookups = [];
+    const vm = {
+      ...component().methods, $t: t, lnurlWithdrawStatus: 'monitoring',
+      walletStore: {
+        wallets: [{ id: 'issuer', type }],
+        async ensureSparkConnected() { return { onPaymentReceived: () => () => {} }; },
+        async lookupInvoiceOnWallet(id, key) { lookups.push([id, key]); return { paid: false }; },
+      },
+    };
+    ctx.after(() => vm.stopWithdrawMonitor());
+    await vm.startWithdrawPaymentMonitor({ walletId: 'issuer', payment_hash: 'invoice-hash', expires_at: expiresAt }, 100);
+    const monitor = vm.withdrawPaymentMonitor;
+    await monitor.checkNow();
+    assert.equal(vm.lnurlWithdrawStatus, 'monitoring');
+    now = expiresAt;
+    await monitor.checkNow();
+    const expected = type === 'lnbits' ? 'Payment expired' : 'Could not check payment status. Please check again.';
+    assert.equal(vm.lnurlWithdrawError, expected);
+    assert.deepEqual(lookups, [['issuer', 'invoice-hash'], ['issuer', 'invoice-hash']]);
+  });
 }
 
-test('a Spark voucher without a native ID checks its hash through the last second before expiry', async ctx => {
-  const expiresAt = 2_000_000_000;
-  let now = expiresAt - 1;
-  ctx.mock.method(Date, 'now', () => now * 1000);
-  const lookups = [];
+test('Spark receipt wakeups leave scheduled checks available and a stopped listener cannot confirm a later voucher', async ctx => {
+  const lateReceipt = deferred();
+  let wake, answer = { paid: false };
+  const confirmed = [];
   const vm = {
     ...component().methods, $t: t, lnurlWithdrawStatus: 'monitoring',
     walletStore: {
       wallets: [{ id: 'issuer', type: 'spark' }],
-      async ensureSparkConnected() { return { onPaymentReceived: () => () => {} }; },
-      async lookupInvoiceOnWallet(id, key) { lookups.push([id, key]); return { paid: false }; },
+      async ensureSparkConnected() { return { onPaymentReceived(fn) { wake = fn; return () => {}; } }; },
+      async lookupInvoiceOnWallet(walletId, key) {
+        assert.deepEqual([walletId, key], ['issuer', 'voucher-id']);
+        return answer;
+      },
     },
+    handleWithdrawConfirmed(amount) { confirmed.push(amount); this.stopWithdrawMonitor(); },
   };
   ctx.after(() => vm.stopWithdrawMonitor());
-  await vm.startWithdrawPaymentMonitor({ walletId: 'issuer', payment_hash: 'invoice-hash', expires_at: expiresAt }, 100);
-  const monitor = vm.withdrawPaymentMonitor;
-  await monitor.checkNow();
-  assert.equal(vm.lnurlWithdrawStatus, 'monitoring');
-  now = expiresAt;
-  await monitor.checkNow();
-  assert.equal(vm.lnurlWithdrawError, 'Payment expired');
-  assert.deepEqual(lookups, [['issuer', 'invoice-hash'], ['issuer', 'invoice-hash']]);
+  const invoice = { walletId: 'issuer', invoice_id: 'voucher-id', payment_hash: 'hash' };
+  await vm.startWithdrawPaymentMonitor(invoice, 100);
+  const poll = vm.withdrawPaymentMonitor;
+  for (let i = 0; i < 40; i++) await wake();
+  assert.equal(poll.isActive(), true);
+  answer = lateReceipt.promise;
+  const oldCheck = wake();
+  answer = { paid: true, amount: 100 };
+  await poll.checkNow();
+  assert.deepEqual(confirmed, [100]);
+  await vm.startWithdrawPaymentMonitor(invoice, 200);
+  lateReceipt.resolve({ paid: true, amount: 100 });
+  await oldCheck;
+  assert.deepEqual(confirmed, [100]);
+  assert.equal(vm.withdrawPaymentMonitor.isActive(), true);
+  answer = { paid: true, amount: 200 };
+  await wake();
+  assert.deepEqual(confirmed, [100, 200]);
 });
 
 test('a voucher with a missing or unsupported issuer cannot use the active wallet', async () => {

@@ -970,7 +970,7 @@ export default {
       // resolving with no sheet up: the strip itself shows the wait, and
       // the confirm sheet is the next surface the user sees.
       clipboardResolving: false,
-      // Prevent a late voucher check from overwriting a newer receipt.
+      // Invalidate pending withdrawal work when the sheet resets or a receipt is confirmed.
       withdrawReceiptVersion: 0,
       // One line on the withdraw success screen when the sweep came from a
       // saved voucher: what is left, and where to find it.
@@ -2761,6 +2761,15 @@ export default {
      */
     pendingPayment: [
       {
+        flush: 'sync',
+        handler(next, previous) {
+          if (previous?.type === 'lnurl_withdraw' && next !== previous && this.withdrawSheetIsBusy) {
+            this.resetWithdrawState();
+            if (next?.type !== 'lnurl_withdraw') this.showWithdrawSheet = false;
+          }
+        },
+      },
+      {
         handler: 'updateFeeEstimate',
         immediate: true,
         deep: true
@@ -4515,7 +4524,8 @@ export default {
     // ========================================================================
 
     async executeWithdraw() {
-      if (!this.pendingPayment || this.pendingPayment.type !== 'lnurl_withdraw') return;
+      const request = this.pendingPayment;
+      if (request?.type !== 'lnurl_withdraw') return;
       if (!this.canConfirmWithdraw) return;
 
       const amountSats = this.withdrawAmountSats;
@@ -4528,19 +4538,23 @@ export default {
         });
         return;
       }
-      const description = this.pendingPayment.defaultDescription || 'Withdrawal';
+      const version = this.withdrawReceiptVersion;
+      const current = () => !this._paymentDisposed && this.pendingPayment === request && this.withdrawReceiptVersion === version;
+      const description = request.defaultDescription || 'Withdrawal';
 
       try {
         // Step 1: Create invoice
         this.lnurlWithdrawStatus = 'creating';
         this.lnurlWithdrawInvoice = null;
         const invoice = await this.createInvoiceForWithdraw(amountSats, description);
+        if (!current()) return;
         this.lnurlWithdrawInvoice = invoice;
 
         this.lnurlWithdrawStatus = 'submitting';
         await this.$refs.withdrawAuthorization.submit(
-          this.pendingPayment, invoice.payment_request, amountSats,
+          request, invoice.payment_request, amountSats,
         );
+        if (!current()) return;
 
         // Step 3: Monitor for incoming payment — the existing
         // PaymentConfirmation surface (SuccessCheckmark + amount)
@@ -4549,6 +4563,7 @@ export default {
         await this.startWithdrawPaymentMonitor(invoice, amountSats);
 
       } catch (error) {
+        if (!current()) return;
         // Sanitize the error before anything reads `.message` — the PIN
         // could be in there via a platform-level network error stringifying
         // the callback URL, and we don't want it landing in console output
@@ -4582,7 +4597,7 @@ export default {
         });
         // Reset to idle after showing error briefly
         setTimeout(() => {
-          if (this.lnurlWithdrawStatus === 'error') {
+          if (current() && this.lnurlWithdrawStatus === 'error') {
             this.lnurlWithdrawStatus = 'idle';
             this.lnurlWithdrawError = null;
           }
@@ -4700,19 +4715,22 @@ export default {
       }
 
       const monitor = createPaymentMonitor({ expiryBuffer: 0 });
+      const request = this.pendingPayment;
+      const invoiceId = wallet.type === 'spark' ? invoice.invoice_id : null;
+      const lookupInvoice = key => this.walletStore.lookupInvoiceOnWallet(walletId, key, { strict: true });
       this.withdrawPaymentMonitor = monitor;
       await monitor.start({
-        invoice: { ...invoice, invoice_id: wallet.type === 'spark' ? invoice.invoice_id : null },
-        provider: {
-          lookupInvoice: key => this.walletStore.lookupInvoiceOnWallet(walletId, key, { strict: true }),
-        },
+        invoice: { ...invoice, invoice_id: invoiceId },
+        provider: { lookupInvoice },
         onStatusChange: (status, data) => {
           if (status === PaymentStatus.CONFIRMED) {
-            this.handleWithdrawConfirmed(data.amount || amountSats, walletId);
+            this.handleWithdrawConfirmed(data.amount || amountSats, walletId, request);
           } else if (status === PaymentStatus.EXPIRED || status === PaymentStatus.ERROR) {
             this.stopWithdrawMonitor();
             this.lnurlWithdrawStatus = 'error';
-            this.lnurlWithdrawError = this.$t(status === PaymentStatus.EXPIRED ? 'Payment expired' : 'Could not check payment status. Please check again.');
+            // Spark and NWC can miss an older receipt in a bounded history lookup.
+            const expired = status === PaymentStatus.EXPIRED && wallet.type === 'lnbits';
+            this.lnurlWithdrawError = this.$t(expired ? 'Payment expired' : 'Could not check payment status. Please check again.');
           }
         }
       });
@@ -4720,25 +4738,40 @@ export default {
       if (wallet.type === 'spark') {
         try {
           const provider = await this.walletStore.ensureSparkConnected(walletId);
-          // Any Spark receipt wakes the same invoice check as the timer.
-          if (monitor.isActive()) this.withdrawSparkUnsubscribe = provider.onPaymentReceived(() => monitor.checkNow());
+          if (!monitor.isActive()) return;
+          // Any receipt can wake a lookup. Keep the scheduled poll budget for the timer.
+          let checkingReceipt = false;
+          this.withdrawSparkUnsubscribe = provider.onPaymentReceived(async () => {
+            if (!monitor.isActive() || checkingReceipt) return;
+            checkingReceipt = true;
+            try {
+              const result = await lookupInvoice(invoiceId || invoice.payment_hash);
+              if (result.paid && monitor.isActive()) {
+                this.handleWithdrawConfirmed(result.amount || amountSats, walletId, request);
+              }
+            } catch {
+              // Scheduled checks retry and report persistent lookup failures.
+            } finally {
+              checkingReceipt = false;
+            }
+          });
         } catch (error) {
           console.warn('Spark event monitoring unavailable, continuing to poll:', error);
         }
       }
     },
 
-    async handleWithdrawConfirmed(amount, walletId) {
-      if (this.lnurlWithdrawStatus === 'confirmed') return;
+    async handleWithdrawConfirmed(amount, walletId, request) {
+      if (this.pendingPayment !== request || this.lnurlWithdrawStatus === 'confirmed') return;
 
       this.stopWithdrawMonitor();
       this.lnurlWithdrawStatus = 'confirmed';
 
       this.withdrawConfirmedAmount = amount;
 
-      const voucher = this.pendingPayment?.voucherId
-        ? this.withdrawVouchersStore.byId(this.pendingPayment.voucherId)
-        : this.withdrawVouchersStore.byUrl(this.pendingPayment?.balanceCheck);
+      const voucher = request?.voucherId
+        ? this.withdrawVouchersStore.byId(request.voucherId)
+        : this.withdrawVouchersStore.byUrl(request?.balanceCheck);
       const receiptVersion = ++this.withdrawReceiptVersion;
       // Until a fresh service response arrives, do not present an estimate as fact.
       this.withdrawSuccessNote = voucher ? this.$t('Find your voucher under Receive.') : '';
@@ -4758,7 +4791,7 @@ export default {
       try {
         const currency = this.walletStore.preferredFiatCurrency || 'USD';
         const fiatAmount = await fiatRatesService.convertSatsToFiat(amount, currency);
-        if (fiatAmount !== null) {
+        if (fiatAmount !== null && this.withdrawReceiptVersion === receiptVersion) {
           this.withdrawConfirmedFiat = approximately(formatFiatAmount(fiatAmount, currency));
         }
       } catch (e) {
@@ -4780,6 +4813,8 @@ export default {
     },
 
     resetWithdrawState() {
+      this.withdrawReceiptVersion++;
+      if (this.lnurlWithdrawStatus === 'submitting') this.$refs.withdrawAuthorization?.cancel();
       this.stopWithdrawMonitor();
       this.lnurlWithdrawStatus = 'idle';
       this.lnurlWithdrawError = null;
@@ -4900,6 +4935,11 @@ export default {
         this.showReceiveModal = false;
         this.showRedeemScanner = false;
         return;
+      }
+
+      // Retire an unsubmitted withdrawal before waiting for the new link's terms.
+      if (this.lnurlWithdrawStatus === 'creating' || (this.withdrawPinActive && !this.withdrawPinChecking)) {
+        this.onWithdrawSheetCancel();
       }
 
       // Drive the Send sheet's loading CTA + inline error only when the request
@@ -6205,9 +6245,11 @@ export default {
      * sheet open so the user can retry without re-entering anything.
      */
     async onWithdrawSheetConfirm({ amountSats }) {
+      const request = this.pendingPayment;
       this.paymentAmount = String(amountSats);
 
       await this.executeWithdraw();
+      if (this.pendingPayment !== request) return;
 
       // executeWithdraw transitions lnurlWithdrawStatus through stages.
       // 'confirmed' closes the sheet via handleWithdrawConfirmed.
