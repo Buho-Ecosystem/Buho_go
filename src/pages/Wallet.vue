@@ -526,7 +526,7 @@
       <template #takeover>
         <WithdrawAuthorization
           ref="withdrawAuthorization"
-          :destination="walletDisplayName ? $t('Into {wallet}', { wallet: walletDisplayName }) : ''"
+          :destination="withdrawWalletName ? $t('Into {wallet}', { wallet: withdrawWalletName }) : ''"
           @update:active="withdrawPinActive = $event"
           @update:checking="withdrawPinChecking = $event"
         />
@@ -537,9 +537,9 @@
           <button type="button" class="withdraw-card-done" @click="onWithdrawSheetCancel">{{ $t('Done') }}</button>
         </div>
       </template>
-      <template v-if="!withdrawSheetProps?.card" #extras>
-        <p v-if="walletDisplayName" class="withdraw-review-context">
-          {{ $t('Receiving wallet: {wallet}', { wallet: walletDisplayName }) }}
+      <template #extras>
+        <p v-if="!withdrawSheetProps?.card && withdrawWalletName" class="withdraw-review-context">
+          {{ $t('Receiving wallet: {wallet}', { wallet: withdrawWalletName }) }}
         </p>
         <p v-if="withdrawUnavailableMessage" class="withdraw-review-context" role="status">
           {{ withdrawUnavailableMessage }}
@@ -763,6 +763,7 @@ import { createLatestTransactionPreview } from '../services/latestTransactionPre
 import { readLatestTransactionHistory } from '../services/latestTransactionHistory.js';
 import balanceUpdating from '../directives/balanceUpdating.js';
 import {createPaymentMonitor, PaymentStatus} from '../utils/paymentMonitor.js';
+import { supportsWalletType } from '../utils/walletKinds.js';
 import PaymentConfirmation from '../components/PaymentConfirmation.vue';
 import WithdrawAuthorization from '../components/WithdrawAuthorization.vue';
 import CardFace from '../components/CardFace.vue';
@@ -2361,9 +2362,14 @@ export default {
     withdrawSheetStatus() {
       return this.withdrawSheetIsBusy ? this.withdrawStatusMessage : '';
     },
+    withdrawWalletName() {
+      if (!this.lnurlWithdrawInvoice || this.lnurlWithdrawStatus === 'idle') return this.walletDisplayName;
+      return this.getWalletById(this.lnurlWithdrawInvoice.walletId)?.name || '';
+    },
     withdrawUnavailableMessage() {
       const p = this.pendingPayment;
       if (!p || p.type !== 'lnurl_withdraw') return '';
+      if (this.lnurlWithdrawStatus === 'error') return this.lnurlWithdrawError;
       if (p.maxWithdrawable === 0) return this.$t('There are no funds to redeem from this request.');
       if (p.minSats > p.maxSats) return this.$t('This request cannot be redeemed in whole sats. Ask the service for a new one.');
       return '';
@@ -4143,12 +4149,6 @@ export default {
       }
     },
 
-    // Payment processing methods
-
-    getActiveWallet() {
-      return this.activeWallet;
-    },
-
     // ========================================================================
     // "Pay with": the wallet that pays
     //
@@ -4533,6 +4533,7 @@ export default {
       try {
         // Step 1: Create invoice
         this.lnurlWithdrawStatus = 'creating';
+        this.lnurlWithdrawInvoice = null;
         const invoice = await this.createInvoiceForWithdraw(amountSats, description);
         this.lnurlWithdrawInvoice = invoice;
 
@@ -4680,9 +4681,7 @@ export default {
       return {
         payment_request: result.paymentRequest,
         payment_hash: result.paymentHash,
-        // Spark-specific receive request ID (UUID). Required by
-        // getLightningReceiveRequest() — the payment hash is NOT a valid
-        // ID for that endpoint. Other backends won't populate this.
+        // Spark can look up a receive request by its native ID.
         invoice_id: result.id || null,
         walletId,
         amount: amountSats,
@@ -4691,119 +4690,45 @@ export default {
     },
 
     async startWithdrawPaymentMonitor(invoice, amountSats) {
-      const walletType = this.walletStore.activeWalletType;
-
-      if (walletType === 'spark') {
-        // Spark: event-based monitoring as a wake-up signal, verified
-        // against the specific invoice. The raw `onPaymentReceived`
-        // callback fires for ANY incoming payment (the SDK doesn't
-        // expose which invoice was settled), so without this filter an
-        // unrelated wallet credit — or even a stale cached event — would
-        // close the sheet before the user's withdraw actually settles.
-        // We confirm via `lookupInvoice` and fall through silently if
-        // the event doesn't correspond to our payment hash.
-        try {
-          // Pinned to the wallet that minted the invoice: a switch while the
-          // withdraw is in flight must not move the watch to another account.
-          const provider = await this.walletStore.ensureSparkConnected(invoice.walletId || this.walletStore.activeWalletId);
-          // Prefer the Spark receive request ID for getLightningReceiveRequest;
-          // fall back to the payment hash, which lookupInvoice resolves via
-          // the transfer-list scan.
-          const lookupKey = invoice.invoice_id || invoice.payment_hash;
-          this.withdrawSparkUnsubscribe = provider.onPaymentReceived(async () => {
-            if (this.lnurlWithdrawStatus !== 'monitoring') return;
-            if (!lookupKey || typeof provider.lookupInvoice !== 'function') return;
-            try {
-              const result = await provider.lookupInvoice(lookupKey);
-              if (result?.paid) {
-                this.handleWithdrawConfirmed(result.amount || amountSats);
-              }
-            } catch (e) {
-              console.warn('lookupInvoice failed during Spark withdraw monitoring:', e);
-            }
-          });
-          // Belt-and-braces: also run polling as a safety net so that if
-          // the event never fires (cold session, dropped subscription)
-          // the withdraw still settles. The polling monitor filters by
-          // payment_hash and stops itself once confirmed.
-          this.startWithdrawPollingMonitor(invoice, amountSats);
-        } catch (error) {
-          console.warn('Spark event monitoring failed, falling back to polling:', error);
-          this.startWithdrawPollingMonitor(invoice, amountSats);
-        }
-      } else if (walletType === 'lnbits' || walletType === 'arkade') {
-        // Both expose a provider `lookupInvoice(hash)`; the generic polling
-        // monitor confirms the reverse-swap / invoice settling into the wallet.
-        this.startWithdrawPollingMonitor(invoice, amountSats);
-      } else if (walletType === 'nwc') {
-        this.startWithdrawNWCPollingMonitor(invoice, amountSats);
-      }
-    },
-
-    startWithdrawPollingMonitor(invoice, amountSats) {
-      const provider = this.walletStore.getActiveProvider();
-      if (!provider) {
+      this.stopWithdrawMonitor();
+      const { walletId } = invoice;
+      const wallet = this.getWalletById(walletId);
+      if (!supportsWalletType(wallet?.type) || !invoice.payment_hash) {
         this.lnurlWithdrawStatus = 'error';
         this.lnurlWithdrawError = this.$t('Could not check payment status. Please check again.');
         return;
       }
 
-      this.withdrawPaymentMonitor = createPaymentMonitor();
-      this.withdrawPaymentMonitor.start({
-        invoice,
+      const monitor = createPaymentMonitor({ expiryBuffer: 0 });
+      this.withdrawPaymentMonitor = monitor;
+      await monitor.start({
+        invoice: { ...invoice, invoice_id: wallet.type === 'spark' ? invoice.invoice_id : null },
         provider: {
-          lookupInvoice: async (hash) => {
-            const result = await provider.lookupInvoice(hash);
-            return result;
-          }
+          lookupInvoice: key => this.walletStore.lookupInvoiceOnWallet(walletId, key, { strict: true }),
         },
         onStatusChange: (status, data) => {
           if (status === PaymentStatus.CONFIRMED) {
-            this.handleWithdrawConfirmed(data.amount || amountSats);
+            this.handleWithdrawConfirmed(data.amount || amountSats, walletId);
           } else if (status === PaymentStatus.EXPIRED || status === PaymentStatus.ERROR) {
+            this.stopWithdrawMonitor();
             this.lnurlWithdrawStatus = 'error';
             this.lnurlWithdrawError = this.$t(status === PaymentStatus.EXPIRED ? 'Payment expired' : 'Could not check payment status. Please check again.');
           }
         }
       });
-    },
 
-    startWithdrawNWCPollingMonitor(invoice, amountSats) {
-      const activeWallet = this.getActiveWallet();
-      if (!activeWallet?.nwcString) {
-        this.lnurlWithdrawStatus = 'error';
-        this.lnurlWithdrawError = 'No active wallet found';
-        return;
+      if (wallet.type === 'spark') {
+        try {
+          const provider = await this.walletStore.ensureSparkConnected(walletId);
+          // Any Spark receipt wakes the same invoice check as the timer.
+          if (monitor.isActive()) this.withdrawSparkUnsubscribe = provider.onPaymentReceived(() => monitor.checkNow());
+        } catch (error) {
+          console.warn('Spark event monitoring unavailable, continuing to poll:', error);
+        }
       }
-
-      // The store's one way to see an invoice paid (services/nwcReceive for
-      // NWC): it reconnects the wallet when needed and believes only a
-      // settled record. A check that fails is "not paid yet", as before.
-      const walletId = this.walletStore.activeWalletId;
-      const wrappedProvider = {
-        lookupInvoice: (hash) => this.walletStore.lookupInvoiceOnWallet(walletId, hash).catch(() => ({ paid: false })),
-      };
-
-      this.withdrawPaymentMonitor = createPaymentMonitor();
-      this.withdrawPaymentMonitor.start({
-        invoice,
-        provider: wrappedProvider,
-        onStatusChange: (status, data) => {
-          if (status === PaymentStatus.CONFIRMED) {
-            this.handleWithdrawConfirmed(data.amount || amountSats);
-          } else if (status === PaymentStatus.EXPIRED || status === PaymentStatus.ERROR) {
-            this.lnurlWithdrawStatus = 'error';
-            this.lnurlWithdrawError = this.$t(status === PaymentStatus.EXPIRED ? 'Payment expired' : 'Could not check payment status. Please check again.');
-          }
-        }
-      });
     },
 
-    async handleWithdrawConfirmed(amount) {
-      // Idempotency guard — both the Spark event listener and the
-      // polling monitor can race to confirm the same payment. The
-      // first one wins; subsequent calls are silently ignored so we
-      // don't double-fire the success modal or thrash status.
+    async handleWithdrawConfirmed(amount, walletId) {
       if (this.lnurlWithdrawStatus === 'confirmed') return;
 
       this.stopWithdrawMonitor();
@@ -4840,7 +4765,7 @@ export default {
         // Fiat conversion optional
       }
 
-      await this.updateWalletBalance();
+      await this.refreshPayerBalance(walletId);
     },
 
     stopWithdrawMonitor() {

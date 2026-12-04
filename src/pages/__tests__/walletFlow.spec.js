@@ -10,6 +10,8 @@ import { PAY_REQUEST, failed, fakeService, invoiceFor, lnurlPayWith, ok } from '
 import * as lnurlWithdraw from '../../utils/lnurlWithdraw.js';
 import * as payingWallets from '../../utils/payingWallets.js';
 import * as walletCapabilities from '../../utils/walletCapabilities.js';
+import * as walletKinds from '../../utils/walletKinds.js';
+import * as paymentMonitor from '../../utils/paymentMonitor.js';
 import * as errorOrigin from '../../utils/errorOrigin.js';
 import * as branta from '../../utils/branta.js';
 import * as brantaReview from '../../services/brantaVerification.js';
@@ -52,6 +54,8 @@ const component = (dependencies = {}) => evaluate('../Wallet.vue', {
   '../utils/addressUtils.js': addresses,
   '../utils/lnurlMetadata.js': metadata,
   '../utils/lnurlWithdraw.js': lnurlWithdraw,
+  '../utils/walletKinds.js': walletKinds,
+  '../utils/paymentMonitor.js': paymentMonitor,
   '../utils/branta.js': branta,
   '../services/brantaVerification.js': brantaReview,
   '../utils/amountFormatting.js': { formatAmount: n => `${n} sats` },
@@ -559,6 +563,107 @@ test('wallet redemption uses shared authorization before starting its existing r
   await vm.executeWithdraw();
   assert.deepEqual(calls, [[request, 'lnbc-wallet-invoice', 100], [invoice, 100]]);
   assert.equal(vm.lnurlWithdrawStatus, 'monitoring');
+});
+
+for (const type of ['spark', 'nwc', 'lnbits']) {
+  test(`a ${type} voucher checks its issuing wallet through pending, unknown and settled reads`, async ctx => {
+    const issuer = { id: 'issuer', type, name: 'Voucher wallet' };
+    const other = { id: 'other', type: type === 'spark' ? 'nwc' : 'spark', name: 'Other wallet' };
+    const key = type === 'spark' ? 'receive-id' : 'invoice-hash';
+    const lookups = [];
+    const refreshed = [];
+    let sparkReceipt;
+    let answer = { paid: false };
+    const store = {
+      wallets: [issuer, other], activeWalletId: issuer.id, activeWalletType: issuer.type,
+      async createInvoiceDetailsOnWallet(id) {
+        assert.equal(id, issuer.id);
+        return { paymentRequest: 'invoice', paymentHash: 'invoice-hash', id: 'receive-id' };
+      },
+      async ensureSparkConnected(id) {
+        assert.deepEqual([type, id], ['spark', issuer.id]);
+        return { onPaymentReceived(fn) { sparkReceipt = fn; return () => { sparkReceipt = null; }; } };
+      },
+      async lookupInvoiceOnWallet(id, lookupKey, options) {
+        lookups.push([id, lookupKey, options]);
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+      async reconcileSpark(ids) { refreshed.push(...ids); },
+      async refreshBalance(id) { refreshed.push(id); },
+    };
+    const { methods, computed } = component();
+    const vm = {
+      ...methods, $t: t, walletStore: store, withdrawReceiptVersion: 0,
+      pendingPayment: { type: 'lnurl_withdraw' }, canConfirmWithdraw: true, withdrawAmountSats: 100,
+      withdrawVouchersStore: { byUrl: () => null },
+      $refs: { withdrawAuthorization: { async submit() {
+        store.activeWalletId = other.id;
+        store.activeWalletType = other.type;
+      } } },
+    };
+    ctx.after(() => vm.stopWithdrawMonitor());
+    await vm.executeWithdraw();
+    assert.equal(computed.withdrawWalletName.call(vm), issuer.name);
+    const monitor = vm.withdrawPaymentMonitor;
+    if (type === 'spark') await sparkReceipt();
+    else await monitor.checkNow();
+    assert.equal(vm.lnurlWithdrawStatus, 'monitoring');
+
+    // An unreadable invoice past its expiry can still turn out to have settled.
+    monitor.invoice.expires_at = 1;
+    answer = new Error('receipt unavailable');
+    await monitor.checkNow();
+    assert.equal(vm.lnurlWithdrawStatus, 'monitoring');
+    assert.deepEqual(refreshed, []);
+    answer = { paid: true, amount: 100 };
+    await monitor.checkNow();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(lookups, Array(3).fill([issuer.id, key, { strict: true }]));
+    assert.equal(vm.showWithdrawSuccess, true);
+    assert.equal(vm.withdrawConfirmedAmount, 100);
+    assert.deepEqual(refreshed, [issuer.id]);
+    assert.equal(monitor.isActive(), false);
+    assert.ok(!sparkReceipt);
+  });
+}
+
+test('a Spark voucher without a native ID checks its hash through the last second before expiry', async ctx => {
+  const expiresAt = 2_000_000_000;
+  let now = expiresAt - 1;
+  ctx.mock.method(Date, 'now', () => now * 1000);
+  const lookups = [];
+  const vm = {
+    ...component().methods, $t: t, lnurlWithdrawStatus: 'monitoring',
+    walletStore: {
+      wallets: [{ id: 'issuer', type: 'spark' }],
+      async ensureSparkConnected() { return { onPaymentReceived: () => () => {} }; },
+      async lookupInvoiceOnWallet(id, key) { lookups.push([id, key]); return { paid: false }; },
+    },
+  };
+  ctx.after(() => vm.stopWithdrawMonitor());
+  await vm.startWithdrawPaymentMonitor({ walletId: 'issuer', payment_hash: 'invoice-hash', expires_at: expiresAt }, 100);
+  const monitor = vm.withdrawPaymentMonitor;
+  await monitor.checkNow();
+  assert.equal(vm.lnurlWithdrawStatus, 'monitoring');
+  now = expiresAt;
+  await monitor.checkNow();
+  assert.equal(vm.lnurlWithdrawError, 'Payment expired');
+  assert.deepEqual(lookups, [['issuer', 'invoice-hash'], ['issuer', 'invoice-hash']]);
+});
+
+test('a voucher with a missing or unsupported issuer cannot use the active wallet', async () => {
+  const vm = {
+    ...component().methods, $t: t, withdrawPaymentMonitor: null,
+    walletStore: { wallets: [{ id: 'active', type: 'nwc' }, { id: 'parked', type: 'lnd' }], activeWalletId: 'active', activeWalletType: 'nwc' },
+  };
+  for (const walletId of [undefined, 'removed', 'parked']) {
+    vm.lnurlWithdrawStatus = 'monitoring';
+    await vm.startWithdrawPaymentMonitor({ walletId, payment_hash: 'invoice-hash' }, 100);
+    assert.equal(vm.lnurlWithdrawStatus, 'error');
+    assert.equal(vm.lnurlWithdrawError, 'Could not check payment status. Please check again.');
+    assert.equal(vm.withdrawPaymentMonitor, null);
+  }
 });
 
 test('wallet PIN cancellation does not start receipt monitoring', async () => {
