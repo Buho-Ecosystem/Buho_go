@@ -44,8 +44,14 @@ const quiet = async (run) => {
 
 const contact = (id, addressType, address = `${id}@example.com`) => ({ id, name: id, addressType, address })
 
+function deferred() {
+  let resolve
+  const promise = new Promise(done => { resolve = done })
+  return { promise, resolve }
+}
+
 /** The modal mounted over a wallet of `type`; `provider` is what that wallet answers with. */
-function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store = {} } = {}) {
+function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, otherProvider = {}, store = {} } = {}) {
   const calls = []
   const record = (name, answer) => async (...args) => { calls.push([name, ...args]); return typeof answer === 'function' ? answer(...args) : answer }
   const walletProvider = {
@@ -58,16 +64,22 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store 
     ...provider,
   }
   const walletStore = Vue.reactive({
-    activeWalletId: 'wallet', activeWalletType: type, exitingWalletIds: [],
+    activeWalletId: 'wallet', exitingWalletIds: [],
+    wallets: [{ id: 'wallet', type, name: 'First' }, { id: 'other', type, name: 'Second' }],
+    get activeWallet() { return this.wallets.find(w => w.id === this.activeWalletId) },
+    isRemovingWallet: () => false,
     // The store's tracked send, with the record's id as the wallet's payment key.
-    trackedSend: (send, pay) => pay({ key: `key:${send.target.kind}:${send.target.value}:${send.amountSats}`, noteInvoice() {} }),
-    isActiveWalletSpark: type === 'spark', isActiveWalletArkade: type === 'arkade',
-    balances: { wallet: balance }, connectedWallets: [],
+    trackedSend: record('trackedSend', (send, pay) => pay({ key: `key:${send.target.kind}:${send.target.value}:${send.amountSats}`, noteInvoice() {} })),
+    balances: { wallet: balance, other: 1_000_000 },
     preferredFiatCurrency: 'EUR', useBip177Format: true,
-    getActiveProvider: () => walletProvider,
-    ensureLNBitsConnected: async () => walletProvider,
+    getProvider(id) { return this.wallets.some(w => w.id === id) ? { wallet: walletProvider, other: otherProvider }[id] : null },
+    ensureWalletConnectedForTransfer(id) {
+      calls.push(['connect', id])
+      return Promise.resolve(this.getProvider(id))
+    },
+    nwcPayOptions(id) { calls.push(['nwcPayOptions', id]); return {} },
     showPaymentError: (...args) => calls.push(['showPaymentError', ...args]),
-    refreshWalletData: () => {},
+    refreshWalletData: record('refresh'),
     ...store,
   })
   const module = { exports: {} }
@@ -87,13 +99,18 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store 
     '../utils/walletCapabilities': walletCapabilities,
     '../stores/wallet': { useWalletStore: () => walletStore },
     '../stores/addressBook': { useAddressBookStore: () => ({ entries: [], initialize: async () => {}, isEntryPayable: () => true, updateLastUsed: async () => {} }) },
-    '../stores/transactionMetadata': { useTransactionMetadataStore: () => ({ enqueuePendingContactLink: async () => {} }) },
-    '../utils/lightning.js': { default: class {} },
+    '../stores/transactionMetadata': { useTransactionMetadataStore: () => ({ enqueuePendingContactLink: record('metadata') }) },
+    '../utils/lightning.js': class {
+      constructor(connection) { this.connection = connection }
+      async processPaymentInput(address) { calls.push(['resolveAddress', address]); return address }
+      sendPayment(address, sats) { return this.connection.payLightningAddress(address, sats) }
+      payInvoice(invoice) { return this.connection.payInvoice(invoice) }
+    },
     '../utils/lnurlPay.js': {
       lightningAddressUrl: (address) => `https://example.com/${address}`,
-      fetchPayRequest: async () => ({}),
+      fetchPayRequest: record('fetchPayRequest', {}),
       linkAmountSats: (_request, sats) => sats,
-      requestPayInvoice: async (_request, { amountSats }) => ({ pr: `invoice-${amountSats}`, amountSats, successAction: null }),
+      requestPayInvoice: record('requestPayInvoice', (_request, { amountSats }) => ({ pr: `invoice-${amountSats}`, amountSats, successAction: null })),
     },
     '../utils/addressUtils': { lnurlToUrl: (lnurl) => `https://example.com/${lnurl}` },
     '../utils/successAction.js': { resolveSuccessAction: async () => null, formatSuccessActionUrl: (url) => url },
@@ -107,12 +124,14 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store 
     assert.ok(name in dependencies, `unexpected import ${name}`)
     return dependencies[name]
   }, module, module.exports)
-  const app = renderer.createApp({ ...module.exports.default, render: () => Vue.h('div') }, { modelValue: true })
+  const visible = Vue.ref(true)
+  const modal = { ...module.exports.default, render: () => Vue.h('div') }
+  const app = renderer.createApp({ render: () => Vue.h(modal, { modelValue: visible.value }) })
   app.config.globalProperties.$t = t
   app.config.globalProperties.$i18n = { locale: 'en-US' }
   app.mount({ children: [] })
   ctx.after(() => app.unmount())
-  const state = app._instance.setupState
+  const state = app._instance.subTree.component.setupState
   /** Select, set one amount for all (or one each), and open the review. */
   const review = async (contacts, amount) => {
     state.selectedContacts = contacts
@@ -130,7 +149,7 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store 
     for (let i = 0; i < 20 && state.batchCost.state === 'loading'; i++) await settle()
   }
   const paid = (name) => calls.filter(([call]) => call === name)
-  return { state, walletStore, calls, paid, review }
+  return { state, walletStore, paid, review, visible }
 }
 
 const tiers = (id, fee) => Object.fromEntries(['slow', 'medium', 'fast'].map((speed, index) => [speed, { feeQuoteId: id, serviceFee: 100, networkFee: fee - 100 + index, totalFee: fee + index }]))
@@ -186,4 +205,187 @@ test('the review shows the real on-chain quote and the limit each address paymen
   assert.equal(other.state.batchCost.feeText, '')
   assert.equal(other.state.batchCost.feeNote, 'Fee calculated when sending.')
   assert.equal(other.state.batchCost.totalText, `${btc(1000)} + fees`)
+})
+
+test('selection, balance, exit checks and an on-chain quote belong to the wallet that opened the batch', async (ctx) => {
+  const fee = deferred()
+  const h = harness(ctx, { provider: { getWithdrawalFeeQuote: () => fee.promise } })
+  const row = contact('bob', 'bitcoin', 'bc1-bob')
+  h.walletStore.wallets[1].type = 'nwc'
+  h.walletStore.balances.other = 0
+  h.walletStore.activeWalletId = 'other'
+  h.state.toggleContact(row)
+  h.state.nextStep()
+  h.state.amountDisplay = '20000'
+  h.state.nextStep()
+  assert.equal(h.state.step, 3)
+  assert.equal(h.state.payer.wallet.name, 'First')
+  assert.equal(h.state.walletBalance, 100_000)
+  assert.equal(h.state.batchCost.ready, false)
+  await h.state.startBatch()
+  assert.equal(h.paid('trackedSend').length, 0)
+
+  fee.resolve(tiers('first-wallet-quote', 1200))
+  await settle()
+  h.walletStore.exitingWalletIds = ['wallet']
+  assert.equal(h.state.batchCost.ready, false)
+  h.walletStore.exitingWalletIds = ['other']
+  assert.equal(h.state.batchCost.ready, true)
+  await h.state.startBatch()
+  assert.equal(h.paid('withdrawToL1')[0][1].feeQuoteId, 'first-wallet-quote')
+  assert.deepEqual(h.paid('connect'), [['connect', 'wallet']])
+  assert.equal(h.paid('metadata')[0][1].walletId, 'wallet')
+  assert.deepEqual(h.paid('refresh'), [['refresh', 'wallet']])
+})
+
+test('a late quote from a closed review cannot authorize a new batch for the same address and amount', async (ctx) => {
+  const first = deferred()
+  const second = deferred()
+  const withdrawals = []
+  const h = harness(ctx, {
+    provider: { getWithdrawalFeeQuote: () => first.promise },
+    otherProvider: {
+      getWithdrawalFeeQuote: () => second.promise,
+      withdrawToL1: async (request) => { withdrawals.push(request) },
+    },
+  })
+  const rows = [contact('bob', 'bitcoin', 'bc1-bob')]
+  await h.review(rows, 20_000)
+  h.visible.value = false
+  await settle()
+  h.walletStore.activeWalletId = 'other'
+  h.visible.value = true
+  await settle()
+  await h.review(rows, 20_000)
+  first.resolve(tiers('old-quote', 100))
+  await settle()
+  assert.equal(h.state.batchCost.ready, false)
+  await h.state.startBatch()
+  assert.equal(h.paid('trackedSend').length, 0)
+
+  second.resolve(tiers('new-quote', 1200))
+  await settle()
+  h.walletStore.activeWalletId = 'wallet'
+  await h.state.startBatch()
+  assert.deepEqual(withdrawals.map(w => w.feeQuoteId), ['new-quote'])
+  assert.deepEqual(h.paid('withdrawToL1'), [])
+  assert.equal(h.paid('trackedSend')[0][1].walletId, 'other')
+})
+
+for (const type of ['lnbits', 'nwc']) {
+  test(`${type} keeps the payer for later rows, metadata, balance refresh and retry`, async (ctx) => {
+    const started = deferred()
+    const firstAnswer = deferred()
+    let attempts = 0
+    async function pay() {
+      attempts++
+      if (attempts === 1) { started.resolve(); await firstAnswer.promise }
+      if (attempts === 2) throw new Error('Declined')
+      if (attempts === 3) throw paymentOutcome.unconfirmedPayment('Still pending')
+      return { status: 'completed' }
+    }
+    const h = harness(ctx, { type, provider: { payLightningAddress: pay, payInvoice: pay } })
+    await h.review([contact('ann', 'lightning'), contact('bob', 'lnurl', 'LNURL1BOB'), contact('cyd', 'lightning')], 1000)
+    await quiet(async () => {
+      const sending = h.state.startBatch()
+      await started.promise
+      h.walletStore.activeWalletId = 'other'
+      await h.state.startBatch()
+      firstAnswer.resolve()
+      await sending
+    })
+    assert.deepEqual(h.state.paymentResults.map(r => r.status), ['success', 'failed', 'unconfirmed'])
+    h.state.retryFailed()
+    assert.deepEqual(h.state.selectedContacts.map(c => c.id), ['bob'])
+    h.state.nextStep()
+    h.state.nextStep()
+    await h.state.startBatch()
+    assert.equal(h.state.paymentResults[0].status, 'success')
+    assert.equal(attempts, 4)
+    const records = h.paid('trackedSend').map(([, send]) => send)
+    assert.deepEqual(records.map(s => [s.walletId, s.walletType]), Array(4).fill(['wallet', type]))
+    assert.deepEqual(records[3], records[1], 'retry can find the original ledger entry')
+    assert.deepEqual(h.paid('connect').map(([, id]) => id), Array(4).fill('wallet'))
+    assert.deepEqual(h.paid('metadata').map(([, m]) => [m.contactId, m.walletId]), [['ann', 'wallet'], ['bob', 'wallet']])
+    assert.deepEqual(h.paid('refresh'), [['refresh', 'wallet'], ['refresh', 'wallet']])
+    if (type === 'nwc') assert.deepEqual(h.paid('nwcPayOptions').map(([, id]) => id), Array(4).fill('wallet'))
+  })
+}
+
+test('replacing the reviewed wallet during a reconnect blocks the handoff and a retry', async (ctx) => {
+  const connecting = deferred()
+  const connection = deferred()
+  let transfers = 0
+  const h = harness(ctx, { store: {
+    ensureWalletConnectedForTransfer() { connecting.resolve(); return connection.promise },
+  } })
+  await h.review([contact('ann', 'spark', 'spark-ann')], 500)
+  await quiet(async () => {
+    const sending = h.state.startBatch()
+    await connecting.promise
+    h.walletStore.wallets[0] = { ...h.walletStore.wallets[0] }
+    connection.resolve({ transferToSparkAddress: async () => { transfers++ } })
+    await sending
+  })
+  assert.equal(transfers, 0)
+  assert.equal(h.state.paymentResults[0].status, 'failed')
+  h.state.retryFailed()
+  h.state.nextStep()
+  h.state.nextStep()
+  assert.equal(h.state.batchCost.ready, false)
+  await h.state.startBatch()
+  assert.equal(h.paid('trackedSend').length, 1)
+})
+
+test('a receive-only NWC batch stops before lookup, invoice resolution or payment', async (ctx) => {
+  const h = harness(ctx, { type: 'nwc' })
+  h.walletStore.wallets[0].metadata = { methods: ['make_invoice', 'get_balance'] }
+  await h.review([contact('ann', 'lightning'), contact('bob', 'lnurl', 'LNURL1BOB')], 1000)
+  h.walletStore.activeWalletId = 'other'
+  assert.equal(h.state.batchCost.blocked, 'First allows this connection to receive only. Allow sending in First.')
+  assert.equal(h.state.batchCost.ready, false)
+  await h.state.startBatch()
+  assert.equal(h.state.step, 3)
+  for (const call of ['trackedSend', 'connect', 'resolveAddress', 'fetchPayRequest', 'requestPayInvoice', 'payInvoice', 'payLightningAddress']) {
+    assert.deepEqual(h.paid(call), [], call)
+  }
+})
+
+test('dispatch reads the non-reactive removal flag at confirmation and again after connecting', async (ctx) => {
+  const removing = new Set()
+  let transfers = 0
+  const h = harness(ctx, { store: {
+    isRemovingWallet: id => removing.has(id),
+    async ensureWalletConnectedForTransfer(id) {
+      removing.add(id)
+      return { transferToSparkAddress: async () => { transfers++ } }
+    },
+  } })
+  await h.review([contact('ann', 'spark', 'spark-ann')], 500)
+  assert.equal(h.state.batchCost.ready, true)
+  removing.add('wallet')
+  await h.state.startBatch()
+  assert.equal(h.state.step, 3)
+  assert.deepEqual(h.paid('trackedSend'), [])
+
+  removing.delete('wallet')
+  await quiet(() => h.state.startBatch())
+  assert.equal(h.paid('trackedSend').length, 1)
+  assert.equal(h.state.paymentResults[0].error, 'Wallet unavailable')
+  assert.equal(transfers, 0)
+  assert.deepEqual(h.paid('refresh'), [])
+})
+
+test('revoking the paying grant during a batch prevents a request for the next row', async (ctx) => {
+  const h = harness(ctx, { type: 'nwc', provider: {
+    async payLightningAddress() { h.walletStore.wallets[0].metadata.methods = ['make_invoice'] },
+  } })
+  h.walletStore.wallets[0].metadata = { methods: ['pay_invoice', 'make_invoice'] }
+  await h.review([contact('ann', 'lightning'), contact('bob', 'lnurl', 'LNURL1BOB')], 1000)
+  await quiet(() => h.state.startBatch())
+  assert.deepEqual(h.state.paymentResults.map(r => r.status), ['success', 'failed'])
+  assert.equal(h.paid('trackedSend').length, 1)
+  assert.equal(h.paid('connect').length, 1)
+  assert.equal(h.paid('fetchPayRequest').length, 0)
+  assert.equal(h.paid('requestPayInvoice').length, 0)
 })
