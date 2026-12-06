@@ -3431,6 +3431,10 @@ export const useWalletStore = defineStore('wallet', {
             if (this.providers[walletId] === provider) delete this.providers[walletId];
             const cause = error.code || error.message;
             const code = /^NODE_[A-Z_]{1,35}$/.test(cause) ? cause : 'NODE_NETWORK_ERROR';
+            if (code === 'NODE_DIFFERENT_NODE' && this.providers[walletId] === live) {
+              live?.disconnect();
+              delete this.providers[walletId];
+            }
             this.connectionStates[walletId] = { connected:false, error:code };
             this._noteConnection(walletId,new Error(code));
           }
