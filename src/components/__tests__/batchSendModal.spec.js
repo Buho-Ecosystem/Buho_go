@@ -503,3 +503,17 @@ test('a missing shared balance blocks the amount step and a previously opened re
   await h.state.startBatch()
   assert.deepEqual(h.paid('trackedSend'), [])
 })
+
+
+test('node batch rows forward the approved invoice amount and fee ceiling', async ctx => {
+  const h = harness(ctx, {type: 'lnd'})
+  h.walletStore.wallets[0].connectionData = {trust: {mode: 'system'}, permissions: ['offchain:write', 'offchain:read']}
+  await h.review([contact('ann', 'lightning'), contact('bob', 'lnurl', 'LNURL1BOB')], 1000)
+  await quiet(() => h.state.startBatch())
+  const pays = h.paid('payInvoice')
+  assert.equal(pays.length, 2)
+  for (const [, request] of pays) {
+    assert.equal(request.amountSats, 1000)
+    assert.equal(request.feeLimitSats, 10)
+  }
+})
