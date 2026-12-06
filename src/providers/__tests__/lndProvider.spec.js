@@ -156,6 +156,7 @@ test('pay and recover only on verified hash, amount and proof; an ambiguous resp
     [stream({ ...settled, payment_preimage: 'dd'.repeat(32) })],
     [duplicate, new Error('dropped')],
     [new Error('client timed out')],
+    [Object.assign(new Error('transport ended'), { code: 'NODE_TLS_ERROR' })],
   ]) {
     replies = responses;
     const before = posts.length;
