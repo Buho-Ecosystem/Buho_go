@@ -9,6 +9,9 @@
  * that could not run while the app was closed runs on the first verified
  * balance after it opens again.
  */
+import { unquotedFeeLimitSats } from '../utils/payingWallets.js'
+import { MIN_TRANSFER_SATS } from '../utils/autoTransfer.js'
+import { maxNodePayment } from '../utils/nodeChannels.js'
 import { defineStore } from 'pinia'
 import { useTransactionMetadataStore } from './transactionMetadata'
 import { WALLET_TYPES } from '../providers/WalletFactory'
@@ -271,7 +274,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
           this._skip(walletId, 'exit_running')
           return
         }
-        const walletType = (wallet.type || WALLET_TYPES.NWC).toLowerCase()
+        const walletType = wallet.type
 
         const rates = await this._ratesFor(rule)
         if (this.configs[walletId] !== rule) return
@@ -322,6 +325,13 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         let quote = null
         if (route === ROUTE.BITCOIN) quote = await this._bitcoinQuote(walletStore, walletId, rule, verified - keepSats)
         amount = transferAmount({ balanceSats: verified, thresholdSats, keepSats, route, feeSats: quote?.totalFee ?? null })
+        if (walletType === 'lnd' && route === ROUTE.LIGHTNING && verified > thresholdSats) {
+          const provider = await walletStore.ensureLndConnected(walletId)
+          const limits = await provider.channelLimits()
+          if (this.configs[walletId] !== rule || !rule.enabled || !walletStore.wallets.includes(wallet)) return
+          amount = maxNodePayment(Math.max(0, Math.min(verified - keepSats, limits?.send ?? verified)))
+          if (amount < MIN_TRANSFER_SATS) amount = 0
+        }
         if (!amount) {
           this._skip(walletId, 'below_minimum')
           return
@@ -549,7 +559,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       const toPay = invoice || await this._addressInvoice(address, amount)
       // What the payment is looked up by later, should no answer come.
       hand.noteInvoice(openSendFactsOf(toPay))
-      return this._payLightningAddress(walletStore, wallet.id, walletType, toPay)
+      return this._payLightningAddress(walletStore, wallet.id, walletType, toPay, amount)
     },
 
     /** The invoice a Lightning address gives for `amount`. */
@@ -565,13 +575,20 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
     },
 
     /** A Lightning address's invoice paid from an NWC or LNbits wallet. */
-    async _payLightningAddress(walletStore, walletId, walletType, invoice) {
+    async _payLightningAddress(walletStore, walletId, walletType, invoice, amountSats) {
+      if (walletType === WALLET_TYPES.LND) {
+        const provider = await walletStore.ensureLndConnected(walletId);
+        const result = await provider.payInvoice({ invoice, amountSats, feeLimitSats: unquotedFeeLimitSats(amountSats, 'lnd') });
+        // Listed in history under its own id, which the result carries.
+        return { id: result.id };
+      }
       if (walletType === WALLET_TYPES.LNBITS) {
         // ensureLNBitsConnected heals a connection a 401 marked as lost.
         const provider = await walletStore.ensureLNBitsConnected(walletId)
         const result = await provider.payInvoice({ invoice })
         return { id: result.payment_hash || result.id || null }
       }
+      if (walletType !== WALLET_TYPES.NWC) throw new Error('Unsupported wallet type')
       // The wallet's one connection, rebuilt if it was dropped (#395).
       const nwc = await walletStore.nwcConnection(walletId)
       const result = await payWithNwc(nwc, invoice, walletStore.nwcPayOptions(walletId))

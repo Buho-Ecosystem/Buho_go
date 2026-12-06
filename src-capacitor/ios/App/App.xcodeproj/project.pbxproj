@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		66CA39DD28F042A9B6DE1101 /* NodeHttp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66CA39DD28F042A9B6DE1103 /* NodeHttp.swift */; };
+		66CA39DD28F042A9B6DE1102 /* NodeSecrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66CA39DD28F042A9B6DE1104 /* NodeSecrets.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		36167E05352B23DCDF876BEA /* FileExportPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1698E251AC98CE1CECD0A04 /* FileExportPlugin.swift */; };
 		58034EAA70A9959ED87B02D5 /* WalletAppsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 877FB6A37B65ECD26F1E7313 /* WalletAppsPlugin.swift */; };
@@ -22,6 +24,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		66CA39DD28F042A9B6DE1103 /* NodeHttp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeHttp.swift; sourceTree = "<group>"; };
+		66CA39DD28F042A9B6DE1104 /* NodeSecrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeSecrets.swift; sourceTree = "<group>"; };
 		02A4F3CBAB9A15C818F27B6A /* BuhoBridgeViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuhoBridgeViewController.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
@@ -93,6 +97,8 @@
 				02A4F3CBAB9A15C818F27B6A /* BuhoBridgeViewController.swift */,
 				D1698E251AC98CE1CECD0A04 /* FileExportPlugin.swift */,
 				877FB6A37B65ECD26F1E7313 /* WalletAppsPlugin.swift */,
+				66CA39DD28F042A9B6DE1103 /* NodeHttp.swift */,
+				66CA39DD28F042A9B6DE1104 /* NodeSecrets.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -224,6 +230,8 @@
 				ECDC304636B09C53434872A4 /* BuhoBridgeViewController.swift in Sources */,
 				36167E05352B23DCDF876BEA /* FileExportPlugin.swift in Sources */,
 				58034EAA70A9959ED87B02D5 /* WalletAppsPlugin.swift in Sources */,
+				66CA39DD28F042A9B6DE1101 /* NodeHttp.swift in Sources */,
+				66CA39DD28F042A9B6DE1102 /* NodeSecrets.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

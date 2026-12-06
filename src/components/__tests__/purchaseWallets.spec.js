@@ -45,6 +45,8 @@ function harness(flow, type = 'nwc', { available = true, failPayment = false, se
   // check it against, so the answer itself is the outcome (services/nwcPayment).
   const provider = type === 'nwc' ? { sendPayment: async (request) => { await pay(request); return { preimage: 'ab'.repeat(32) }; } } : { payInvoice: pay };
   const walletStore = {
+    // Only a node has a send limit; these wallets pass (stores/wallet assertNodeCanSend).
+    assertNodeCanSend: async () => {},
     wallets: [wallet],
     providers: type !== 'nwc' && available ? { [wallet.id]: provider } : {},
     connectionStates: {

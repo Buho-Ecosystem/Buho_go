@@ -14,8 +14,17 @@
  * services/trackedSend.js. Pure and free of stores: tested on its own.
  */
 
+import { supportsWalletType } from './walletKinds.js';
+
 /** A record without an expiry of its own is kept this long. */
 export const OPEN_SEND_WINDOW_MS = 60 * 60 * 1000;
+
+// How long the app waits for a node to answer a payment (LndWalletProvider).
+export const NODE_SEND_DEADLINE_MS = 75 * 1000;
+// A node that has not started a payment may still start it: a request on its
+// way, or queued on a busy node, outlives the app's wait. "Not started" means
+// never sent only once this long has passed since the payment was written down.
+export const NODE_NOT_STARTED_AFTER_MS = 2 * NODE_SEND_DEADLINE_MS;
 
 /**
  * How a record stands:
@@ -27,7 +36,7 @@ export const OPEN_SEND_WINDOW_MS = 60 * 60 * 1000;
  *             refusal is recognised by the wallet's wording, and the same
  *             key costs nothing when nothing left.
  */
-export const OPEN_SEND_STATE = Object.freeze({ SENDING: 'sending', UNKNOWN: 'unknown', REFUSED: 'refused' });
+export const OPEN_SEND_STATE = Object.freeze({ SENDING: 'sending', UNKNOWN: 'unknown', SETTLED: 'settled', REFUSED: 'refused' });
 
 const text = (value) => String(value ?? '').trim();
 
@@ -93,7 +102,7 @@ export function sendFingerprint({ walletId, target, amountSats, payoutKey = '' }
  * @param {object} input
  * @param {object} input.payment the payment on the screen
  * @param {string} input.walletId the wallet that pays
- * @param {string} input.walletType its kind; anything unknown is a connected wallet
+ * @param {string} input.walletType its kind
  * @param {number} input.amountSats
  * @param {{ code: string, amount: number }|null} [input.payout] the recipient's own currency
  * @param {{ paymentHash?: string|null, expiresAt?: number|null }|null} [input.invoice]
@@ -102,10 +111,14 @@ export function sendFingerprint({ walletId, target, amountSats, payoutKey = '' }
  */
 export function describeSend({ payment, walletId, walletType, amountSats, payout = null, invoice = null, context = 'send' }) {
   const target = sendTargetOf(payment);
-  if (!target || !walletId) return null;
+  if (!target || !walletId) {
+    if (walletType === 'lnd') throw Object.assign(new Error('NODE_INVALID_INVOICE'), { neverSent: true });
+    return null;
+  }
+  if (!supportsWalletType(walletType)) throw new Error('Unsupported wallet type');
   return {
     walletId,
-    walletType: ['spark', 'lnbits', 'arkade'].includes(walletType) ? walletType : 'nwc',
+    walletType,
     target,
     amountSats,
     payoutKey: payoutKeyOf(payout),
@@ -150,10 +163,17 @@ export function newOpenSend(send, { id, now = Date.now() }) {
  * Whether a record still stands for its payment: until its request expires,
  * or for an hour when the request names no expiry. After that the wallet's
  * own history is the word on it.
+ *
+ * A node payment whose outcome is still open stands until the node says how it
+ * ended: it can stay in flight past any window, and forgetting it could pay it
+ * twice. Once settled it keeps the same window as every other payment, so only
+ * a repeat within it is taken for the same payment; a later one is a new payment.
  */
 export function isOpenSendLive(record, now = Date.now()) {
   if (!record || !record.createdAt) return false;
-  return now < (record.expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
+  const openNodePayment = record.walletType === 'lnd' && Boolean(record.paymentHash) &&
+    ![OPEN_SEND_STATE.REFUSED, OPEN_SEND_STATE.SETTLED].includes(record.state);
+  return openNodePayment || now < (record.expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
 }
 
 /** The live record of exactly this payment, if an earlier try left one. */

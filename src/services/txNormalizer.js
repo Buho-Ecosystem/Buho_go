@@ -141,7 +141,7 @@ export function computeAmounts(walletType, amount, fee, direction = 'outgoing') 
     return { recipientSats: Math.max(0, gross - feeSats), feeSats, totalSats: gross };
   }
 
-  if (direction === 'incoming' && (walletType === 'lnbits' || walletType === 'nwc')) {
+  if (direction === 'incoming' && (walletType === 'lnbits' || walletType === 'nwc' || walletType === 'lnd')) {
     return { recipientSats: walletType === 'lnbits' ? Math.max(0, gross - feeSats) : gross, feeSats, totalSats: gross };
   }
 

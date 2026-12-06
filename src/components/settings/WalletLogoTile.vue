@@ -33,7 +33,7 @@ const props = defineProps({
   size: { type: Number, default: 32 },
 });
 
-const known = computed(() => ['spark', 'nwc', 'lnbits', 'arkade'].includes(props.type));
+const known = computed(() => ['spark', 'nwc', 'lnbits', 'arkade', 'lnd'].includes(props.type));
 // Each mark has its own optical weight: the asterisk and the plug fill more of their box.
 const markSize = computed(() => Math.round(props.size * ({ spark: 0.5, nwc: 0.6, lnbits: 0.6, arkade: 0.62 }[props.type] || 0.56)));
 </script>
@@ -49,6 +49,7 @@ const markSize = computed(() => Math.round(props.size * ({ spark: 0.5, nwc: 0.6,
 .wallet-logo-tile--spark { background: #111113; }
 .wallet-logo-tile--nwc { background: #2B2742; }
 .wallet-logo-tile--lnbits { background: #2C2140; }
+.wallet-logo-tile--lnd { background: white; }
 .wallet-logo-tile--arkade { background: var(--arkade-tile); box-shadow: inset 0 0 0 1px var(--arkade-tint-border); }
 .wallet-logo-tile--other { background: var(--bg-input); color: var(--text-secondary); }
 /* On the dark page the black and indigo tiles need an edge to stand apart. */

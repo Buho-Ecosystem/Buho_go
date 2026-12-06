@@ -21,7 +21,7 @@
           </label>
           <label v-for="wallet in walletStore.wallets" :key="wallet.id" class="payment-wallet-option">
             <input type="radio" :name="radioName" :data-wallet-id="wallet.id" :checked="draft === wallet.id" @change="choose(wallet.id)">
-            <span class="payment-wallet-mark"><WalletBrandMark :type="wallet.type || 'nwc'" :size="21" color="currentColor" /></span>
+            <span class="payment-wallet-mark"><WalletBrandMark :type="wallet.type" :size="21" color="currentColor" /></span>
             <span class="payment-wallet-copy">
               <span class="payment-wallet-name"><strong>{{ wallet.name || $t('Wallet') }}</strong><span v-if="wallet.id === preferences.preferredWalletId" class="payment-wallet-badge">{{ $t('Default') }}</span></span>
               <!-- A balance still loading is a pulsing stand-in, never words beside it. -->

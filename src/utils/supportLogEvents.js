@@ -14,7 +14,7 @@ import { walletTag } from './supportLogCleaning.js';
 /** A line for the log: `{ source, level, text, channel? }`. */
 const line = (source, level, text, channel) => ({ source, level, text, ...(channel && { channel }) });
 
-const KINDS = new Set(['spark', 'lnbits', 'nwc', 'arkade']);
+const KINDS = new Set(['spark', 'lnbits', 'nwc', 'arkade', 'lnd']);
 /** A wallet's kind as the log names it; anything unknown is 'wallet'. */
 export const walletKind = (type) => (KINDS.has(String(type || '').toLowerCase()) ? String(type).toLowerCase() : 'wallet');
 

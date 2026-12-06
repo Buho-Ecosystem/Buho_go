@@ -115,3 +115,14 @@ test('an entry whose string is not text is never waited for', async () => {
   assert.equal(atRest.isSealed(odd), true, 'a save loop on it ends at once');
   assert.deepEqual(odd.map((w) => atRest.toSaved(w)), odd, 'saved as it is');
 });
+
+test('a set-aside wallet keeps its explicit kind and its connection is sealed on disk', async () => {
+  const box = createNwcAtRest(await aes());
+  const held = nwc({ type: 'future' });
+  assert.equal((await box.fromSaved(held)).plain, true);
+  await box.seal([held]);
+  const saved = box.toSaved(held);
+  assert.equal(saved.type, 'future');
+  assert.ok(!JSON.stringify(saved).includes(SECRET));
+  assert.equal((await box.fromSaved(saved)).wallet.nwcUrl, URL);
+});

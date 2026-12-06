@@ -26,6 +26,7 @@
   <svg v-else-if="type === 'lnbits'" :width="Math.round(size * 0.9)" :height="size" viewBox="0 0 502 902" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path d="M158.566 493.857L1 901L450.49 355.202H264.831L501.791 1H187.881L36.4218 493.857H158.566Z" fill="#FF1FE1"/>
   </svg>
+  <img v-else-if="type === 'lnd'" src="/LND/lnd-logo.png" alt="" :width="size" :height="size" style="background: white; border-radius: 20%; object-fit: contain">
   <ArkadeLogo v-else-if="type === 'arkade'" variant="mark" :size="size" />
   <Icon v-else icon="tabler:wallet" :width="size" :height="size" :style="{ color }" />
 </template>

@@ -415,6 +415,9 @@
             <Icon icon="tabler:scan" width="18" height="18" class="q-mr-xs" />
             {{ $t('Redeem') }}
           </q-btn>
+          <p v-if="nodeReceiveLimit != null && amountInSats > nodeReceiveLimit" role="status" class="iform-hint">
+            {{ $t('Your node can receive up to {amount}', {amount: formatInvoiceAmount(nodeReceiveLimit)}) }}
+          </p>
           <q-btn
             class="create-invoice-btn"
             :class="$q.dark.isActive ? 'create-invoice-btn-dark' : 'create-invoice-btn-light'"
@@ -566,6 +569,8 @@ export default {
   ],
   data() {
     return {
+      nodeReceiveLimit: null,
+      nodeLimitRead: 0,
       showVouchers: false,
       selectedVoucher: null,
       // In-app keypad state. `keypadValue` is the raw string the user has
@@ -627,7 +632,7 @@ export default {
       }
     },
     isValidAmount() {
-      return this.amountInSats > 0;
+      return this.amountInSats > 0 && (this.nodeReceiveLimit == null || this.amountInSats <= this.nodeReceiveLimit);
     },
     /**
      * True when the Pinia wallet store has an active wallet that exists.
@@ -848,6 +853,7 @@ export default {
   },
   watch: {
     show(newVal) {
+      this.readNodeReceiveLimit(newVal);
       if (newVal) {
         this.loadWalletState();
         this.resetForm();
@@ -884,6 +890,7 @@ export default {
       }
     },
     'walletStore.activeWalletId'(next, previous) {
+      this.readNodeReceiveLimit(this.show);
       if (next !== previous) this.stopPaymentMonitor();
     },
   },
@@ -1204,9 +1211,9 @@ export default {
 
       if (this.isSparkWallet) {
         await this.startSparkEventMonitor();
-      } else if (this.isLNBitsWallet) {
+      } else if (this.isLNBitsWallet || this.walletStore.activeWalletType === 'lnd') {
         await this.startLNBitsPollingMonitor();
-      } else {
+      } else if (this.walletStore.activeWalletType === 'nwc') {
         this.startNWCReceiveMonitor();
       }
     },
@@ -1572,6 +1579,18 @@ export default {
       this.showDescriptionSheet = false;
     },
 
+    async readNodeReceiveLimit(open) {
+      const read = ++this.nodeLimitRead;
+      this.nodeReceiveLimit = null;
+      if (!open || this.walletStore.activeWalletType !== 'lnd') return;
+      const id = this.walletStore.activeWalletId;
+      try {
+        const provider = await this.walletStore.ensureLndConnected(id);
+        const limits = await provider.channelLimits();
+        if (read === this.nodeLimitRead && this.walletStore.activeWalletId === id)
+          this.nodeReceiveLimit = limits?.receive ?? null;
+      } catch { /* Invoice creation checks again and reports a connection error. */ }
+    },
     async createInvoice() {
       if (!this.isValidAmount) return;
 
@@ -1660,10 +1679,12 @@ export default {
           this.startArkadeNativeMonitor();
           this.isCreatingInvoice = false;
           return;
-        } else {
+        } else if (walletType === 'nwc' || walletType === 'lnd') {
           // Reuse the same NIP-47 invoice path as transfers and the kiosk.
           // It preserves the hash and expiry that WebLN.makeInvoice drops.
           invoice = await this.walletStore.createInvoiceDetailsOnWallet(walletId, invoiceParams.amount, invoiceParams.description);
+        } else {
+          throw new Error('Unsupported wallet type');
         }
 
         if (!current()) return;

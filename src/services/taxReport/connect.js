@@ -29,6 +29,8 @@
  * tested against a fake.
  */
 
+import { supportsWalletType } from '../../utils/walletKinds.js';
+
 const SPARK = 'spark';
 
 /**
@@ -98,7 +100,7 @@ export function createReportConnector(store, { createProvider = defaultCreatePro
 
   async function connect(wallet) {
     const id = wallet?.id;
-    if (!id) return null;
+    if (!id || !supportsWalletType(wallet.type)) return null;
     if (isLive(id)) return store.providers[id];
 
     if (STORE_FILES_NO_PROVIDER.has(wallet.type)) return openOwnProvider(wallet);

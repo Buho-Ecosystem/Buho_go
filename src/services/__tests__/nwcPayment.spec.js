@@ -131,6 +131,29 @@ test('a limit raised in the wallet since it was last read lets the payment throu
   await assert.rejects(payWithNwc(silent, 'lnbc1', { ...fast, limit: cached }), (e) => e.code === NWC_ERROR.LIMIT_TOO_LOW && e.remainingSats === 2400);
 });
 
+test('beforeSend can stop dispatch after a budget refresh without starting outcome lookup', async () => {
+  const w = wallet({ pay: () => ({ preimage: PREIMAGE }) });
+  let allowed = true;
+  const events = [];
+  w.client.getBudget = async () => {
+    events.push('budget');
+    allowed = false;
+    return { total_budget: 10_000_000, used_budget: 0 };
+  };
+  const refusal = sdk('grant changed', 'INTERNAL');
+  await assert.rejects(payWithNwc(w, 'lnbc1', {
+    ...fast,
+    limit: { remainingSats: 0 },
+    onInvoice() { events.push('invoice'); },
+    beforeSend() {
+      events.push('handoff');
+      if (!allowed) throw refusal;
+    },
+  }), error => error === refusal);
+  assert.deepEqual(events, ['budget', 'invoice', 'handoff']);
+  assert.deepEqual(w.calls, { pay: 0, lookup: 0 });
+});
+
 test('a lookup the wallet never answers is given up after the wait, then the next one is tried', async () => {
   let calls = 0;
   const w = {

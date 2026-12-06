@@ -280,7 +280,8 @@ import {
 import { invoiceAmountMsat } from '../utils/addressUtils';
 import { fiatRatesService } from '../utils/fiatRates';
 import { formatCalendarDate } from '../utils/timeFormatting';
-import { feeReserveSats } from '../utils/payingWallets.js';
+import { capabilitiesOf } from '../utils/nwcWallet.js';
+import { unquotedFeeLimitSats } from '../utils/payingWallets.js';
 import { isUnconfirmedPayment } from '../utils/paymentOutcome.js';
 import { buildPaymentError } from '../utils/userErrors.js';
 
@@ -448,9 +449,10 @@ export default {
       const total = this.totalSats;
       if (!total) return [];
       // A wallet that "has exactly enough" is not offered (shared reserve rule).
-      const reserve = feeReserveSats(total);
+
       const activeId = this.walletStore.activeWalletId;
       return (this.walletStore.wallets || [])
+        .filter(wallet => capabilitiesOf(wallet).send && wallet.type !== 'arkade')
         .filter((wallet) => this.walletStore.connectionStates?.[wallet.id]?.connected)
         .map((wallet) => ({
           id: wallet.id,
@@ -458,7 +460,7 @@ export default {
           type: wallet.type,
           balance: this.walletStore.balances?.[wallet.id] || 0,
         }))
-        .filter((wallet) => wallet.balance >= total + reserve)
+        .filter((wallet) => wallet.balance >= total + unquotedFeeLimitSats(total, wallet.type))
         .sort((a, b) => Number(b.id === activeId) - Number(a.id === activeId));
     },
 
@@ -474,7 +476,9 @@ export default {
 
     selectedWalletLabel() {
       const wallet = this.selectedWallet;
-      return wallet ? `${wallet.name} · ${this.formatSats(wallet.balance)}` : '';
+      if (!wallet) return '';
+      const name = `${wallet.name} · ${this.formatSats(wallet.balance)}`;
+      return wallet.type === 'lnd' ? name + ' · ' + this.$t('Fee up to {amount}', {amount:this.formatSats(unquotedFeeLimitSats(this.totalSats, 'lnd'))}) : name;
     },
 
     /** 'use' | 'get' | 'external' | '' (disabled) */
@@ -803,12 +807,15 @@ export default {
       try {
         // NWC takes the bare code; Spark and LNbits take an object.
         if (wallet.type === 'nwc') await payWithNwc(provider, invoice.invoice, this.walletStore.nwcPayOptions(wallet.id));
+        else if (wallet.type === 'lnd') await this.walletStore.payLndPurchase(wallet.id, invoice.invoice, invoice.amountSats);
         else await provider.payInvoice({ invoice: invoice.invoice });
       } catch (err) {
         console.warn('[username] payment failed:', err);
         // A payment whose outcome is unknown may have gone through: paying
         // again, from this wallet or another, could pay twice.
-        this.notice = isUnconfirmedPayment(err)
+        // A node's own refusal (its limit, its key) is named, as everywhere else.
+        const named = isUnconfirmedPayment(err) || (typeof err?.code === 'string' && err.code.startsWith('NODE_'));
+        this.notice = named
           ? buildPaymentError(err, { context: 'payment', walletType: wallet.type, walletName: wallet.name }, this.$t.bind(this)).reason
           : this.$t("Payment didn't go through. Try again or pay from another wallet.");
         this.busy = false;

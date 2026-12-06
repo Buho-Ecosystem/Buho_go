@@ -143,7 +143,7 @@ export function removalCopy({ check, wallet, t, formatAmount = (sats) => `${sats
     return {
       blocked: false,
       title: t('Disconnect {name}?', { name }),
-      message: t('Your money stays in {name}.', { name }) + kiosk,
+      message: (wallet.type === 'lnd' ? [t('Your Bitcoin stays on your node.'), t('If you made a key just for BuhoGO, delete it on your node.')].join(' ') : t('Your money stays in {name}.', { name })) + kiosk,
       confirmLabel: t('Disconnect'),
       typed: false,
       doneMessage: t('{name} disconnected', { name }),
