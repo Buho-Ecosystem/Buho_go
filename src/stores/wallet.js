@@ -1427,8 +1427,9 @@ export const useWalletStore = defineStore('wallet', {
             const migratedWallets = opened.map(({ wallet }) => {
               const migrated = {
                 ...wallet,
-                type: wallet.type || inferWalletType(wallet)
+                type: inferWalletType(wallet)
               };
+              if (migrated.type !== wallet.type) migrationNeedsPersist = true;
               // Migrate hasBackedUp from store-level to per-wallet metadata (pre-1.6.0 wallets)
               if (migrated.type === WALLET_TYPES.SPARK && migrated.metadata && migrated.metadata.hasBackedUp === undefined) {
                 migrated.metadata.hasBackedUp = storeBackedUp;
@@ -3772,9 +3773,8 @@ export const useWalletStore = defineStore('wallet', {
           delete this.providers[walletId];
         }
         if (wallet?.type === WALLET_TYPES.ARKADE) this.arkadeMaintaining = false;
-      } else if (wallet?.type === WALLET_TYPES.NWC && state) {
-        closeNwc(state.nwcInstance);
       }
+      if (state?.nwcInstance) closeNwc(state.nwcInstance);
 
       this.connectionStates[walletId] = {
         connected: false,

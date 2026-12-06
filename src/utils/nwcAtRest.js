@@ -24,12 +24,8 @@
  * newer version opens it again.
  */
 
-import { inferWalletType } from './walletKinds.js';
-
-const isNwc = (wallet) => inferWalletType(wallet) === 'nwc';
-
 /** The plain string a wallet carries, or null: one rule for sealing and for asking whether all is sealed. */
-const plainUrlOf = (wallet) => (isNwc(wallet) && typeof wallet.nwcUrl === 'string' && wallet.nwcUrl) || null;
+const plainUrlOf = (wallet) => (typeof wallet?.nwcUrl === 'string' && wallet.nwcUrl) || null;
 
 /**
  * The secret an older version finds: the private key 1. A valid key, so the
@@ -79,7 +75,7 @@ export function createNwcAtRest({ encrypt, decrypt, warn = () => {} }) {
 
     /** The wallet as it is written to storage. Synchronous: see `seal`. */
     toSaved(wallet) {
-      if (!isNwc(wallet) || !envelopes.has(wallet.nwcUrl)) return wallet;
+      if (!envelopes.has(plainUrlOf(wallet))) return wallet;
       return { ...wallet, nwcUrl: withStandInSecret(wallet.nwcUrl), sealedNwcUrl: envelopes.get(wallet.nwcUrl) };
     },
 
@@ -91,8 +87,8 @@ export function createNwcAtRest({ encrypt, decrypt, warn = () => {} }) {
      * was saved before strings were sealed.
      */
     async fromSaved(wallet) {
-      if (!isNwc(wallet) || typeof wallet.sealedNwcUrl !== 'string') {
-        return { wallet, plain: isNwc(wallet) && typeof wallet.nwcUrl === 'string' && !!wallet.nwcUrl };
+      if (typeof wallet?.sealedNwcUrl !== 'string') {
+        return { wallet, plain: !!plainUrlOf(wallet) };
       }
       const { sealedNwcUrl, ...rest } = wallet;
       delete rest.nwcUrl; // the stand-in, which can do nothing
