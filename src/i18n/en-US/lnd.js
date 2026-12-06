@@ -100,5 +100,7 @@ export default {
   "If you made a key just for BuhoGO, delete it on your node.": "If you made a key just for BuhoGO, delete it on your node.",
   "The fee limit changed. Review the payment again.": "The fee limit changed. Review the payment again.",
   "The amount does not match the invoice.": "The amount does not match the invoice.",
-  "Check the payment request.": "Check the payment request."
+  "Check the payment request.": "Check the payment request.",
+  "Peer ID copied": "Peer ID copied",
+  "Transaction ID copied": "Transaction ID copied"
 };

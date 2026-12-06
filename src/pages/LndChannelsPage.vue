@@ -1,9 +1,9 @@
 <template>
   <q-page class="channels-page">
     <header class="channels-header">
-      <q-btn flat round icon="chevron_left" :aria-label="$t('Back')" @click="$router.back()" />
+      <q-btn flat round :aria-label="$t('Back')" @click="$router.back()"><Icon icon="tabler:chevron-left" width="20" height="20" /></q-btn>
       <h1>{{ $t('Channels') }}<span v-if="list"> ({{ list.rows.length }})</span></h1>
-      <q-btn flat round icon="refresh" :disable="busy || !allowed" :aria-label="$t('Refresh')" @click="load()" />
+      <q-btn flat round :disable="busy || !allowed" :aria-label="$t('Refresh')" @click="load()"><Icon icon="tabler:refresh" width="20" height="20" /></q-btn>
     </header>
     <q-pull-to-refresh :disable="busy || !allowed" @refresh="load">
       <div class="channels-body">
@@ -37,17 +37,15 @@
           <template #icon><WalletLogoTile type="lnd" :size="48" /></template>
           <LndChannelAmounts :row="selected" />
           <div class="iform-group channel-details">
-            <div class="iform-line"><span>{{ $t('Channel size') }}</span><strong>{{ amount(selected.capacity) }}</strong></div>
-            <div v-if="selected.state !== 'Closing'" class="iform-line"><span>{{ $t('Held back') }}</span><strong>{{ amount(selected.held) }}</strong></div>
-            <div v-if="selected.locked != null" class="iform-line"><span>{{ $t('Awaiting settlement') }}</span><strong>{{ amount(selected.locked) }}</strong></div>
-            <div v-if="selected.forceClosing" class="iform-line">{{ $t('Force close in progress') }}</div>
-            <div v-if="selected.advertised != null" class="iform-line"><span>{{ $t('Shown to the network') }}</span>{{ $t(selected.advertised ? 'Yes' : 'No') }}</div>
-            <div v-if="selected.opener" class="iform-line"><span>{{ $t('Opened by') }}</span>{{ $t(selected.opener) }}</div>
+            <div v-for="line in detailLines" :key="line.label" class="iform-line">
+              <span class="iform-line-label">{{ $t(line.label) }}</span>
+              <span v-if="line.value != null" class="iform-line-value">{{ line.value }}</span>
+            </div>
           </div>
           <div class="iform-group channel-details">
-            <button type="button" class="iform-secondary" @click="copy(selected.peer)">{{ $t('Copy peer ID') }}</button>
-            <button type="button" class="iform-secondary" @click="copy(selected.point.split(':')[0])">{{ $t('Copy funding transaction ID') }}</button>
-            <button v-if="selected.closingTx" type="button" class="iform-secondary" @click="copy(selected.closingTx)">{{ $t('Copy closing transaction ID') }}</button>
+            <button type="button" class="iform-secondary" @click="copy(selected.peer, 'Peer ID copied')">{{ $t('Copy peer ID') }}</button>
+            <button type="button" class="iform-secondary" @click="copy(selected.point.split(':')[0], 'Transaction ID copied')">{{ $t('Copy funding transaction ID') }}</button>
+            <button v-if="selected.closingTx" type="button" class="iform-secondary" @click="copy(selected.closingTx, 'Transaction ID copied')">{{ $t('Copy closing transaction ID') }}</button>
           </div>
           <p v-if="copyStatus" role="status" class="iform-hint">{{ $t(copyStatus) }}</p>
           <p class="iform-hint">{{ $t('Channels are opened and closed on your node.') }}</p>
@@ -58,23 +56,40 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, getCurrentInstance, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useWalletStore } from '../stores/wallet.js';
 import { canReadNodeChannels } from '../utils/nodeChannels.js';
 import { formatAmount } from '../utils/amountFormatting.js';
 import { lndAttention } from '../utils/lndAttention.js';
-import { copySensitive } from '../utils/sensitiveClipboard.js';
+import { copyToClipboard } from 'quasar';
+import { Icon } from '@iconify/vue';
 import LndChannelAmounts from '../components/lnd/LndChannelAmounts.vue';
 import WalletLogoTile from '../components/settings/WalletLogoTile.vue';
 import FormSheetStep from '../components/sheets/FormSheetStep.vue';
 
 const store = useWalletStore(), route = useRoute();
+// vue-i18n runs in legacy mode here: translate through the component.
+const { proxy } = getCurrentInstance();
+const t = (key, values) => proxy.$t(key, values);
 const wallet = computed(() => store.wallets.find(w => w.id === route.params.walletId));
 const allowed = computed(() => !store.isKioskRestricted && wallet.value?.type === 'lnd' && !!wallet.value.connectionData?.trust && canReadNodeChannels(wallet.value.connectionData));
 const list = shallowRef(null), selected = shallowRef(null), busy = ref(false), error = ref(''), copyStatus = ref('');
 const summaryFields = [['send','Can send now'], ['receive','Can receive now'], ['offline','Offline'], ['held','Held back']];
 const amount = value => store.balanceHidden ? '••••' : formatAmount(value, store.useBip177Format);
+// The detail sheet's lines: a label, and a value when the line has one.
+const detailLines = computed(() => {
+  const row = selected.value;
+  if (!row) return [];
+  return [
+    { label: 'Channel size', value: amount(row.capacity) },
+    row.state !== 'Closing' && { label: 'Held back', value: amount(row.held) },
+    row.locked != null && { label: 'Awaiting settlement', value: amount(row.locked) },
+    row.forceClosing && { label: 'Force close in progress', value: null },
+    row.advertised != null && { label: 'Shown to the network', value: t(row.advertised ? 'Yes' : 'No') },
+    row.opener && { label: 'Opened by', value: t(row.opener) },
+  ].filter(Boolean);
+});
 let generation = 0;
 async function load(done) {
   const id = wallet.value?.id, run = ++generation;
@@ -97,8 +112,9 @@ watch([() => wallet.value?.id, () => wallet.value?.connectionData?.keyRevision, 
 }, {immediate:true, flush:'sync'});
 watch(selected, () => { copyStatus.value = ''; });
 onBeforeUnmount(() => { generation++; });
-async function copy(value) {
-  try { await copySensitive(() => value); copyStatus.value = 'Copied'; }
+// Peer and transaction IDs are public: a plain copy that stays on the clipboard.
+async function copy(value, done) {
+  try { await copyToClipboard(value); copyStatus.value = done; }
   catch { copyStatus.value = 'Could not copy'; }
 }
 </script>

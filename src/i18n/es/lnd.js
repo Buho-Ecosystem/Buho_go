@@ -100,5 +100,7 @@ export default {
   "If you made a key just for BuhoGO, delete it on your node.": "Si creaste una clave solo para BuhoGO, bórrala en tu nodo.",
   "The fee limit changed. Review the payment again.": "El límite de comisión cambió. Revisa el pago de nuevo.",
   "The amount does not match the invoice.": "El importe no coincide con la factura.",
-  "Check the payment request.": "Revisa la solicitud de pago."
+  "Check the payment request.": "Revisa la solicitud de pago.",
+  "Peer ID copied": "ID del par copiado",
+  "Transaction ID copied": "ID de transacción copiado"
 };
