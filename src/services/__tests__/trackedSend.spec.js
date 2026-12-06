@@ -338,4 +338,11 @@ test('a node requires a trackable recipient and invoice hash before dispatch', a
     hand.noteInvoice({paymentHash: null});
     assert.fail('dispatched');
   }), {neverSent: true});
+  assert.equal(ledger.live.length, 0);
+  await assert.rejects(tracker.trackedSend({...fixed, paymentHash: HASH}, async hand => {
+    hand.noteInvoice({expiresAt: Date.now() + 1000});
+    hand.noteInvoice({paymentHash: 'bb'.repeat(32)});
+    assert.fail('dispatched');
+  }), isUnconfirmedPayment);
+  assert.equal(ledger.live[0].paymentHash, HASH);
 });

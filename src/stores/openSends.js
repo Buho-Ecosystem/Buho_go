@@ -73,9 +73,6 @@ export const useOpenSendsStore = defineStore('openSends', {
     note(id, facts) {
       const record = this.sends.find((entry) => entry.id === id);
       if (!record) return;
-      if (record.walletType === 'lnd' && !/^[0-9a-f]{64}$/.test(facts.paymentHash || '')) {
-        throw Object.assign(new Error('NODE_INVALID_INVOICE'), { neverSent: true });
-      }
       if (facts.paymentHash) record.paymentHash = facts.paymentHash;
       if (record.walletType === 'lnd' && Number.isSafeInteger(facts.invoiceAmountSats) && facts.invoiceAmountSats > 0) record.invoiceAmountSats = facts.invoiceAmountSats;
       if (Number(facts.expiresAt) > 0) record.expiresAt = Number(facts.expiresAt);
