@@ -16,7 +16,9 @@ import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.InvalidKeyException;
 import java.security.KeyStore;
+import java.security.UnrecoverableKeyException;
 import java.util.Arrays;
 import java.util.regex.Pattern;
 
@@ -63,6 +65,28 @@ public class NodeSecretsPlugin extends Plugin {
         return generator.generateKey();
     }
 
+    // The key exists but can never be used again (invalidated or damaged keystore entry).
+    // Nothing sealed with it can be opened either, so start over: new connections work,
+    // existing ones ask for their connection code again.
+    private synchronized void resetKey() throws Exception {
+        KeyStore store = KeyStore.getInstance(KEYSTORE);
+        store.load(null);
+        store.deleteEntry(STORE);
+        if (!prefs().edit().clear().commit()) throw new GeneralSecurityException("Could not clear sealed records");
+    }
+
+    private Cipher encrypter(String id) throws Exception {
+        Cipher cipher = Cipher.getInstance(CIPHER);
+        try {
+            cipher.init(Cipher.ENCRYPT_MODE, key(true));
+        } catch (InvalidKeyException | UnrecoverableKeyException unusable) {
+            resetKey();
+            cipher.init(Cipher.ENCRYPT_MODE, key(true));
+        }
+        cipher.updateAAD(id.getBytes(StandardCharsets.US_ASCII));
+        return cipher;
+    }
+
     static boolean validMacaroon(String value) {
         return value != null && value.length() <= 131072 && (value.length() & 1) == 0
                 && HEX.matcher(value).matches();
@@ -79,9 +103,7 @@ public class NodeSecretsPlugin extends Plugin {
         }
         byte[] plain = value.getBytes(StandardCharsets.US_ASCII);
         try {
-            Cipher cipher = Cipher.getInstance(CIPHER);
-            cipher.init(Cipher.ENCRYPT_MODE, key(true));
-            cipher.updateAAD(id.getBytes(StandardCharsets.US_ASCII));
+            Cipher cipher = encrypter(id);
             byte[] iv = cipher.getIV();
             if (iv.length != IV_BYTES) throw new GeneralSecurityException("Invalid IV");
             byte[] packet = Arrays.copyOf(iv, IV_BYTES + cipher.getOutputSize(plain.length));

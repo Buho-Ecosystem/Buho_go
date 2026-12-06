@@ -233,7 +233,7 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
         delegates.underlyingQueue = queue
         let session = URLSession(configuration: config, delegate: self, delegateQueue: delegates)
         let timer = DispatchWorkItem { [weak session, weak self] in
-            if let session { self?.fail(session) }
+            if let session { self?.fail(session, "NODE_TIMEOUT") }
         }
         deadline = timer
         queue.asyncAfter(deadline: .now() + NodeRequest.connectSeconds, execute: timer)
@@ -274,7 +274,7 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
-        fail(session)
+        fail(session, "NODE_REDIRECT")
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
@@ -287,7 +287,7 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
         body = NodeResponseBody(request: input.request, status: http.statusCode)
         guard body.firstRecordOnly || response.expectedContentLength <= Int64(NodeRequest.byteLimit) else {
             completionHandler(.cancel)
-            fail(session)
+            fail(session, "NODE_RESPONSE_TOO_LARGE")
             return
         }
         self.response = http
@@ -298,8 +298,10 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
         guard call != nil, response != nil else { return }
         do {
             if try body.append(data) { succeed(session) }
+        } catch NodeResponseBody.Failure.tooLarge {
+            fail(session, "NODE_RESPONSE_TOO_LARGE")
         } catch {
-            fail(session)
+            fail(session, "NODE_INVALID_RESPONSE")
         }
     }
 
@@ -313,13 +315,17 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard call != nil else { return }
-        if error != nil || initialPinMismatch {
-            fail(session, initialPinMismatch && noHTTPRequestSent ? "NODE_TLS_ERROR" : "NODE_NETWORK_ERROR")
+        if initialPinMismatch {
+            fail(session, noHTTPRequestSent ? "NODE_TLS_ERROR" : "NODE_NETWORK_ERROR")
+            return
+        }
+        if let error {
+            fail(session, (error as? URLError)?.code == .timedOut ? "NODE_TIMEOUT" : "NODE_NETWORK_ERROR")
             return
         }
         // A server may close immediately after a valid final JSON object without a newline.
         if let body, (try? body.validateRecord()) == nil {
-            fail(session)
+            fail(session, "NODE_INVALID_RESPONSE")
             return
         }
         succeed(session)
@@ -327,8 +333,12 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
 
     private func succeed(_ session: URLSession) {
         guard let call else { return }
-        guard verified, let response, let body, let text = String(data: body.data, encoding: .utf8) else {
+        guard verified, let response, let body else {
             fail(session)
+            return
+        }
+        guard let text = String(data: body.data, encoding: .utf8) else {
+            fail(session, "NODE_INVALID_RESPONSE")
             return
         }
         var headers = [String: String]()

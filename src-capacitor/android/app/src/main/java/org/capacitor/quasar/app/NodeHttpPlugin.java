@@ -15,9 +15,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.StringReader;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -34,9 +36,12 @@ import java.util.Iterator;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
 import javax.net.ssl.KeyManager;
@@ -115,8 +120,10 @@ public class NodeHttpPlugin extends Plugin {
                 call.reject("Node request timed out", "NODE_TIMEOUT");
             } catch (CharacterCodingException e) {
                 call.reject("Invalid node response", "NODE_INVALID_RESPONSE");
-            } catch (Exception e) {
-                // The exchange may already have reached the node. Never repeat it here.
+            } catch (Throwable e) {
+                // Errors too (a class stripped from a release build, memory): the caller
+                // must always get an answer. The exchange may already have reached the
+                // node, so this is an unknown outcome and is never repeated here.
                 call.reject("Node request could not be completed", "NODE_NETWORK_ERROR");
             }
         }
@@ -378,10 +385,32 @@ public class NodeHttpPlugin extends Plugin {
         return context.getSocketFactory();
     }
 
+    // The system resolver has no deadline of its own. A name that never answers would
+    // otherwise hold a worker and the setup screen for as long as the resolver waits.
+    private static InetSocketAddress resolve(String host, int port) throws IOException {
+        FutureTask<InetAddress> lookup = new FutureTask<>(() -> InetAddress.getByName(host));
+        Thread thread = new Thread(lookup, "node-name-lookup");
+        thread.setDaemon(true);
+        thread.start();
+        try {
+            return new InetSocketAddress(lookup.get(CONNECT_MS, TimeUnit.MILLISECONDS), port);
+        } catch (TimeoutException e) {
+            lookup.cancel(true);
+            throw new SocketTimeoutException("Name lookup timed out");
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof IOException) throw (IOException) e.getCause();
+            throw new IOException("Name lookup failed");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("Name lookup interrupted");
+        }
+    }
+
     private static SSLSocket connect(SSLSocketFactory factory, String host, int port) throws IOException {
+        InetSocketAddress address = resolve(host, port);
         Socket tcp = new Socket(Proxy.NO_PROXY);
         try {
-            tcp.connect(new InetSocketAddress(host, port), CONNECT_MS);
+            tcp.connect(address, CONNECT_MS);
             tcp.setSoTimeout(CONNECT_MS);
             return (SSLSocket) factory.createSocket(tcp, host, port, true);
         } catch (IOException | RuntimeException e) {

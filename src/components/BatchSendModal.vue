@@ -686,7 +686,7 @@ import { lnurlToUrl } from '../utils/addressUtils'
 import { resolveSuccessAction, formatSuccessActionUrl } from '../utils/successAction.js'
 import { openInAppBrowser } from '../utils/inAppBrowser.js'
 import { buildPaymentError, formatInsufficientBalanceBreakdown } from '../utils/userErrors'
-import { isUnconfirmedPayment, outcomeOfResult, PAYMENT_FAILED, PAYMENT_OUTCOME, unconfirmedPayment } from '../utils/paymentOutcome.js'
+import { isUnconfirmedPayment, outcomeOfResult, PAYMENT_FAILED, PAYMENT_OUTCOME } from '../utils/paymentOutcome.js'
 import { describeSend } from '../utils/openSends.js'
 import { capabilitiesOf, openSendFactsOf } from '../utils/nwcWallet.js'
 import ContactAvatar from './AddressBook/ContactAvatar.vue'
@@ -1663,12 +1663,9 @@ async function startBatch() {
           result.status = 'skipped'
           result.error = t('Unknown type')
         }
-        // Keep the row's hash or idempotency key in the ledger until settlement.
-        const outcome = outcomeOfResult(payment)
-        if (outcome === PAYMENT_OUTCOME.PENDING) {
-          throw unconfirmedPayment('Payment not confirmed', { paymentHash: payment.paymentHash })
-        }
-        if (outcome === PAYMENT_OUTCOME.FAILED) {
+        // A pending result was accepted by the wallet: the row counts as sent,
+        // as in a single send, and trackedSend keeps its record until settlement.
+        if (outcomeOfResult(payment) === PAYMENT_OUTCOME.FAILED) {
           throw Object.assign(new Error('Payment failed'), { code: PAYMENT_FAILED })
         }
         return payment
