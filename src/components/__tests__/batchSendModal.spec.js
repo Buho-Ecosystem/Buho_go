@@ -397,7 +397,7 @@ test('revoking the paying grant during a batch prevents a request for the next r
   assert.equal(h.paid('requestPayInvoice').length, 1)
 })
 
-test('a pending LNbits result keeps its invoice in the ledger and a repeated batch checks it first', async ctx => {
+test('a pending LNbits result counts as sent, keeps its invoice in the ledger and a repeated batch checks it first', async ctx => {
   const invoice = invoiceFor(1000)
   let state = 'pending'
   const tracked = trackedSendsFor(undefined, async () => ({ state, result: { status: 'completed' } }))
@@ -408,25 +408,29 @@ test('a pending LNbits result keeps its invoice in the ledger and a repeated bat
     provider: { async payInvoice() { payments++; return { status: 'pending' } } },
   })
   const row = contact('ann', 'lightning')
-  for (const expected of ['unconfirmed', 'unconfirmed', 'success']) {
-    if (expected === 'success') state = 'settled'
-    await h.review([row], 1000)
-    await quiet(() => h.state.startBatch())
-    assert.equal(h.state.paymentResults[0].status, expected)
-    assert.equal(h.state.failedResults.length, 0)
-    if (expected === 'unconfirmed') {
-      assert.equal(h.state.totalSent, 0)
-      assert.equal(h.paid('metadata').length, 0)
-      assert.equal(tracked.ledger.live[0].paymentHash, nwcWalletUtils.readInvoice(invoice).paymentHash)
-    }
-  }
+  // Accepted by the wallet, still on its way: sent, as a single send says.
+  await h.review([row], 1000)
+  await quiet(() => h.state.startBatch())
+  assert.equal(h.state.paymentResults[0].status, 'success')
+  assert.equal(h.state.totalSent, 1000)
+  assert.equal(h.paid('metadata').length, 1)
+  assert.equal(tracked.ledger.live[0].paymentHash, nwcWalletUtils.readInvoice(invoice).paymentHash)
+  // The same batch again while the wallet still says pending: checked, not paid twice.
+  await h.review([row], 1000)
+  await quiet(() => h.state.startBatch())
+  assert.equal(h.state.paymentResults[0].status, 'unconfirmed')
+  assert.equal(h.state.failedResults.length, 0)
+  // Once settled, the repeat ends with the earlier payment.
+  state = 'settled'
+  await h.review([row], 1000)
+  await quiet(() => h.state.startBatch())
+  assert.equal(h.state.paymentResults[0].status, 'success')
   assert.equal(payments, 1)
   assert.equal(h.paid('requestPayInvoice').length, 1)
   assert.equal(tracked.ledger.live.length, 0)
-  assert.equal(h.state.totalSent, 1000)
 })
 
-test('pending Spark transfers and withdrawals retain their payment keys', async ctx => {
+test('pending Spark transfers and withdrawals count as sent and retain their payment keys', async ctx => {
   const tracked = trackedSendsFor()
   const keys = []
   const h = harness(ctx, { store: { trackedSend: tracked.trackedSend }, provider: {
@@ -443,10 +447,11 @@ test('pending Spark transfers and withdrawals retain their payment keys', async 
   await h.review([contact('ann', 'spark', 'spark-ann'), contact('bob', 'bitcoin', 'bc1-bob')], 1000)
   await quiet(() => h.state.startBatch())
   assert.deepEqual(tracked.ledger.live.map(entry => entry.id), keys)
-  assert.equal(h.state.unconfirmedResults.length, 2)
-  assert.equal(h.state.totalSent, 0)
+  assert.equal(h.state.unconfirmedResults.length, 0)
+  assert.equal(h.state.successCount, 2)
+  assert.equal(h.state.totalSent, 2000)
   assert.equal(h.state.failedResults.length, 0)
-  assert.deepEqual(h.paid('metadata'), [])
+  assert.equal(h.paid('metadata').length, 2)
 })
 
 test('an NWC grant revoked while the address invoice is being fetched stops the wallet handoff', async ctx => {

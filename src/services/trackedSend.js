@@ -41,7 +41,7 @@
  * `pay` a caller passes, which runs because a person or a rule asked for it.
  */
 import { OPEN_SEND_STATE } from '../utils/openSends.js';
-import { PAYMENT_FAILED, isUnconfirmedPayment, unconfirmedPayment } from '../utils/paymentOutcome.js';
+import { PAYMENT_FAILED, PAYMENT_OUTCOME, isUnconfirmedPayment, outcomeOfResult, unconfirmedPayment } from '../utils/paymentOutcome.js';
 
 /** How an earlier try ended, as its wallet says. */
 export const SEEN = Object.freeze({ SETTLED: 'settled', FAILED: 'failed', PENDING: 'pending', UNKNOWN: 'unknown' });
@@ -103,8 +103,12 @@ export function createTrackedSend({ ledger, lookup }) {
         key: knowsPaymentKeys(send.walletType) ? record.id : null,
         noteInvoice: (facts) => ledger.note(record.id, facts || {}),
       });
-      // The wallet answered: its history is the word on this payment now.
-      ledger.close(record.id);
+      // Accepted but still on its way (an on-chain withdrawal, a Lightning
+      // payment the wallet reports as pending): the record stays until the
+      // wallet says how it ended, so a repeat of it is checked, not paid again.
+      if (outcomeOfResult(result) === PAYMENT_OUTCOME.PENDING) ledger.keep(record.id, { paymentHash: result?.paymentHash || null });
+      // Otherwise the wallet answered: its history is the word on this payment now.
+      else ledger.close(record.id);
       return result;
     } catch (error) {
       if (isUnconfirmedPayment(error)) {

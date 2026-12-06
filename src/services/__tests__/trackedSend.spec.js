@@ -280,3 +280,15 @@ test('what names a payment, and the id it is written down under', () => {
   trackedSendsFor().trackedSend(null, (hand) => { untracked = hand.key; return Promise.resolve(); });
   assert.equal(untracked, null);
 });
+
+test('a payment the wallet accepted but reports as pending stays written down until it settles', async () => {
+  const storage = new Map();
+  const { ledger, trackedSend } = app(storage, { spark: sparkWallet() });
+  const send = describeSend({ payment: { invoice: 'lnbc1' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000, invoice: { paymentHash: HASH } });
+  const result = await trackedSend(send, async () => ({ status: 'pending', paymentHash: HASH }));
+  assert.equal(result.status, 'pending');
+  const kept = ledger.find(send);
+  assert.equal(kept?.paymentHash, HASH, 'a repeat of it is checked first, never paid blind');
+  await trackedSend(describeSend({ payment: { invoice: 'lnbc2' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000 }), async () => ({ status: 'completed' }));
+  assert.equal(ledger.find(describeSend({ payment: { invoice: 'lnbc2' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000 })), null, 'a settled answer closes its record');
+});
