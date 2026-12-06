@@ -192,7 +192,9 @@ export class LndWalletProvider extends WalletProvider {
     if (!amount || (fixed && amountSats != null && fixed !== safeAmount(amountSats)))
       throw Object.assign(failure('NODE_INVALID_AMOUNT'), { neverSent: true });
     const fee = lndFeeLimit(amount);
-    if (feeLimitSats == null || safeAmount(feeLimitSats) < fee) throw failure('NODE_FEE_LIMIT_CHANGED');
+    if (feeLimitSats == null || safeAmount(feeLimitSats) < fee) {
+      throw Object.assign(failure('NODE_FEE_LIMIT_CHANGED'), { neverSent: true });
+    }
     const body = {
       payment_request: invoice,
       fee_limit_sat: String(fee),
