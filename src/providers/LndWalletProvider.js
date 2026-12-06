@@ -5,7 +5,7 @@ import { nodeCredentials } from '../services/nodeCredentials.js';
 import { nodeAuthority } from '../utils/lndConnect.js';
 import { verifiedPreimage, hashHex, hexBytes, safeAmount, toBase64 } from '../utils/lndCodec.js';
 import { invoiceMsat, invoiceSats } from '../utils/lightningInvoice.js';
-import { nodeHistory, invoiceRow, outgoingRow, paymentAmounts } from '../utils/lndHistory.js';
+import { nodeHistory, invoiceRow, nodeRowId, outgoingRow, paymentAmounts } from '../utils/lndHistory.js';
 import { lndFeeLimit } from '../utils/payingWallets.js';
 import { canReadNodeChannels, channelSummary, maxNodePayment } from '../utils/nodeChannels.js';
 import { lndAccess } from '../utils/lndMacaroon.js';
@@ -73,7 +73,7 @@ async function paymentResult(payment, expectedHash, expectedMsat) {
   if (expectedMsat != null && amountMsat !== expectedMsat) throw failure('NODE_INVALID_RESPONSE');
   const preimage = verifiedPreimage(payment.payment_preimage, expectedHash);
   if (!preimage) throw failure('NODE_INVALID_RESPONSE');
-  return { status: 'completed', paymentHash: expectedHash, preimage, amount, fee };
+  return { status: 'completed', id: nodeRowId('send', expectedHash), paymentHash: expectedHash, preimage, amount, fee };
 }
 
 export class LndWalletProvider extends WalletProvider {

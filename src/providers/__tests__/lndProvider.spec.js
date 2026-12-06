@@ -157,7 +157,7 @@ test('pay and recover only on verified hash, amount and proof; an ambiguous resp
   assert.equal(posts.length, 0);
   delete config.expiresAt;
   replies = [duplicate, stream(settled)];
-  assert.deepEqual(await pay(3), { status: 'completed', amount: 100, paymentHash, preimage, fee: 2 });
+  assert.deepEqual(await pay(3), { status: 'completed', id: 'out-' + paymentHash, amount: 100, paymentHash, preimage, fee: 2 });
   assert.equal(posts.length, 1);
   assert.deepEqual(posts[0], { payment_request: invoice, amt: '100', fee_limit_sat: '3', timeout_seconds: 60, max_parts: 16, no_inflight_updates: true });
   for (const responses of [
