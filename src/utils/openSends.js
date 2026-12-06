@@ -156,11 +156,17 @@ export function newOpenSend(send, { id, now = Date.now() }) {
  * Whether a record still stands for its payment: until its request expires,
  * or for an hour when the request names no expiry. After that the wallet's
  * own history is the word on it.
+ *
+ * A node payment whose outcome is still open stands until the node says how it
+ * ended: it can stay in flight past any window, and forgetting it could pay it
+ * twice. Once settled it keeps the same window as every other payment, so only
+ * a repeat within it is taken for the same payment; a later one is a new payment.
  */
 export function isOpenSendLive(record, now = Date.now()) {
   if (!record || !record.createdAt) return false;
-  if (record.walletType === 'lnd' && record.paymentHash && record.state !== OPEN_SEND_STATE.REFUSED) return true;
-  return now < (record.expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
+  const openNodePayment = record.walletType === 'lnd' && Boolean(record.paymentHash) &&
+    ![OPEN_SEND_STATE.REFUSED, OPEN_SEND_STATE.SETTLED].includes(record.state);
+  return openNodePayment || now < (record.expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
 }
 
 /** The live record of exactly this payment, if an earlier try left one. */
