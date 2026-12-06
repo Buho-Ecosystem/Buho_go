@@ -135,6 +135,7 @@ test('pay and recover only on verified hash, amount and proof; an ambiguous resp
     request: async (req) => {
       if (req.url.endsWith('/v1/state')) return { status: 200, body: '{"state":"SERVER_ACTIVE"}' };
       if (req.url.endsWith('/balance/channels')) return { status: 200, body: '{}' };
+      if (req.url.endsWith('/v1/channels/pending')) return { status: 200, body: '{}' };
       if (req.url.includes('/v1/channels?')) return { status: 200, body: JSON.stringify({channels:[{
         active:true, local_balance:'500', remote_balance:'500', local_chan_reserve_sat:'0', remote_chan_reserve_sat:'0'
       }]}) };
@@ -193,6 +194,12 @@ test('active liquidity subtracts each reserve, caps it per channel and leaves ro
   const totals = channelSummary([channel(true,115,130),channel(true,5,7),channel(false,60,62)]);
   assert.deepEqual(totals,{send:105,receive:110,offline:50,held:25});
   assert.equal(maxNodePayment(totals.send),102);
+  // A closing channel can still be listed as open and active: it adds nothing to what can be sent or received.
+  const point = 'ab'.repeat(32) + ':0', closing = {...channel(true,115,130), channel_point:point};
+  for (const field of ['waiting_close_channels', 'pending_force_closing_channels']) {
+    assert.deepEqual(channelSummary([closing], {[field]:[{channel:{channel_point:point}}]}), {send:0,receive:0,offline:0,held:0});
+  }
+  assert.throws(() => channelSummary([closing], {waiting_close_channels:{}}), /NODE_INVALID_CHANNELS/);
   assert.equal(canReadNodeChannels({permissions:['offchain:read'],caveats:{account:true}}),false);
   assert.equal(canReadNodeChannels({permissions:['invoices:read']}),false);
 });

@@ -172,10 +172,17 @@ export class LndWalletProvider extends WalletProvider {
       pending: safeAmount(balance.pending_open_local_balance?.sat ?? '0'),
     };
   }
+  async readNodeChannels() {
+    if (!canReadNodeChannels(this.walletData)) throw failure('NODE_INSUFFICIENT_ACCESS');
+    const [open, pending] = await Promise.all([
+      this.rpc('/v1/channels?peer_alias_lookup=true'),
+      this.rpc('/v1/channels/pending'),
+    ]);
+    return [open.channels, pending];
+  }
   async channelLimits() {
     if (!canReadNodeChannels(this.walletData)) return null;
-    const { channels } = await this.rpc('/v1/channels?peer_alias_lookup=true');
-    return channelSummary(channels);
+    return channelSummary(...await this.readNodeChannels());
   }
   async checkLimit(direction, amount) {
     const limits = await this.channelLimits();

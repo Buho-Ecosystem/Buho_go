@@ -14,10 +14,28 @@ export function channelAmounts(channel) {
   return { send: local - held, receive: Math.max(0, remote - remoteReserve), held };
 }
 
-export function channelSummary(channels) {
+function pendingEntries(pending) {
+  const entries = [];
+  for (const [field, state] of [
+    ['pending_open_channels', 'Opening'], ['waiting_close_channels', 'Closing'],
+    ['pending_force_closing_channels', 'Closing'],
+  ]) {
+    const rows = pending[field] === undefined ? [] : pending[field];
+    if (!Array.isArray(rows)) throw new Error('NODE_INVALID_CHANNELS');
+    for (const entry of rows) {
+      if (!/^[a-f\d]{64}:\d+$/i.test(entry?.channel?.channel_point || '')) throw new Error('NODE_INVALID_CHANNELS');
+      entries.push({entry, field, state});
+    }
+  }
+  return entries;
+}
+
+export function channelSummary(channels, pending = {}) {
   if (!Array.isArray(channels)) throw new Error('NODE_INVALID_CHANNELS');
   const total = { send: 0, receive: 0, offline: 0, held: 0 };
+  const transitioning = new Set(pendingEntries(pending).map(({entry}) => entry.channel.channel_point));
   for (const channel of channels) {
+    if (transitioning.has(channel.channel_point)) continue;
     const { send, receive, held } = channelAmounts(channel);
     if (channel.active === true) {
       total.send = safeAmount(total.send + send);
