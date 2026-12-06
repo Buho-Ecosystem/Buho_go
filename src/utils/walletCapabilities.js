@@ -70,7 +70,7 @@ export function destinationKind(type) {
  * @returns {boolean}
  */
 export function canWalletPay(walletType, type) {
-  if (!supportsWalletType(walletType)) return false
+  if (!supportsWalletType(walletType) || walletType === 'lnd') return false
   // Before the rails: of the wallets on the Lightning rail, only Spark
   // takes the amount for an invoice that names none.
   if (type === AMOUNTLESS_INVOICE) return walletType === 'spark'

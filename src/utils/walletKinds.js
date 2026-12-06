@@ -35,8 +35,8 @@ export function supportsWalletType(type) {
     case 'arkade':
     case 'lnbits':
     case 'nwc':
-      return true;
     case 'lnd':
+      return true;
     default:
       return false;
   }

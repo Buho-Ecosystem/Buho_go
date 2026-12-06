@@ -4709,7 +4709,7 @@ export default {
       this.stopWithdrawMonitor();
       const { walletId } = invoice;
       const wallet = this.getWalletById(walletId);
-      if (!supportsWalletType(wallet?.type) || !invoice.payment_hash) {
+      if (!supportsWalletType(wallet?.type) || (wallet.type === 'lnd' && !capabilitiesOf(wallet).lookup) || !invoice.payment_hash) {
         this.lnurlWithdrawStatus = 'error';
         this.lnurlWithdrawError = this.$t('Could not check payment status. Please check again.');
         return;

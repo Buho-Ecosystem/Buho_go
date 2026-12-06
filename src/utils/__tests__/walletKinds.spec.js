@@ -19,7 +19,7 @@ const kinds = [
   ['lnbits', 'LNbits', true, true, 'server', true],
   ['arkade', 'Arkade', true, false, 'none', true],
   ['nwc', 'NWC', true, true, 'none', true],
-  ['lnd', 'LND', false, false, null, false],
+  ['lnd', 'LND', true, false, null, false],
   ['future', '', false, false, null, false],
   ['constructor', '', false, false, null, false],
   [undefined, '', false, false, null, false],
@@ -34,7 +34,7 @@ for (const [type, label, available, lightning, holder, watched] of kinds) {
     assert.equal(canWalletReceiveLightning(wallet), lightning);
     assert.equal(kioskWalletBlocker(wallet) === null, lightning);
     for (const grant of ['send', 'receive', 'balance', 'history', 'lookup']) {
-      assert.equal(capabilitiesOf(wallet)[grant], available, grant);
+      assert.equal(capabilitiesOf(wallet)[grant], available && type !== 'lnd', grant);
     }
     assert.equal(listPayingWallets({ wallets: [wallet] })[0].usable, lightning);
     assert.equal(feeLimitHolder(type), holder);
@@ -91,7 +91,7 @@ test('unsupported saved records cannot borrow a cached connection and survive va
     store.connectionStates[id] = { nwcInstance: {} };
     assert.equal(store.getProvider(id), null);
     await assert.rejects(store.nwcConnection(id), /Not an NWC wallet/);
-    await assert.rejects(store.connectWallet(id), /Unsupported wallet type/);
+    await assert.rejects(store.connectWallet(id), id === 'lnd' ? /NODE_RECONNECT/ : /Unsupported wallet type/);
   }
   await store.validateWallets();
   assert.deepEqual(store.wallets, [nwc]);

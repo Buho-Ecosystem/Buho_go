@@ -6,6 +6,7 @@
  * make_invoice but not pay_invoice, a "read only" one may not even share
  * the balance. The app follows those grants instead of failing later.
  */
+import { lndAccess } from './lndMacaroon.js';
 import { inferWalletType, supportsWalletType } from './walletKinds.js';
 import { Invoice } from '@getalby/lightning-tools';
 import { isLightningAddress } from './addressUtils.js';
@@ -71,6 +72,11 @@ export function nwcCapabilities(methods) {
 export function capabilitiesOf(wallet) {
   const type = inferWalletType(wallet);
   if (type === 'nwc') return nwcCapabilities(wallet.metadata?.methods);
+  if (type === 'lnd') {
+    const access = lndAccess(wallet.connectionData?.permissions);
+    return { known:true, send:access.send, receive:access.receive, balance:access.balance,
+      history:access.history || access.lookup, lookup:access.lookup, limit:false };
+  }
   const available = supportsWalletType(type);
   return { known: true, send: available, receive: available, balance: available, history: available, lookup: available, limit: false };
 }

@@ -10,6 +10,7 @@ import { lightningAddressCase } from '../utils/merchantQR.js';
 
 import { BreezSparkWalletProvider } from './BreezSparkWalletProvider';
 import { NWCWalletProvider } from './NWCWalletProvider';
+import { LndWalletProvider } from './LndWalletProvider.js';
 import { LNBitsWalletProvider } from './LNBitsWalletProvider';
 import { ArkadeWalletProvider } from './ArkadeWalletProvider';
 import { WalletProvider } from './WalletProvider';
@@ -91,7 +92,7 @@ export function createWalletProvider(wallet) {
       });
 
     case 'lnd':
-      throw new Error('LND is not available yet');
+      return new LndWalletProvider(wallet.id, { ...wallet.connectionData, name: wallet.name });
     default:
       throw new Error(`Unknown wallet type: ${type}`);
   }
