@@ -1599,7 +1599,7 @@ async function startBatch() {
             requirePayer()
             action = successAction
             hand.noteInvoice(openSendFactsOf(invoice))
-            payment = await provider.payInvoice({ invoice, ...(walletType === WALLET_TYPES.LND && { feeLimitSats: unquotedFeeLimitSats(result.amount, 'lnd') }) })
+            payment = await provider.payInvoice({ invoice, ...(walletType === WALLET_TYPES.LND && { amountSats: result.amount, feeLimitSats: unquotedFeeLimitSats(result.amount, 'lnd') }) })
           } else if (walletType === WALLET_TYPES.NWC) {
             // NWC: pay over the wallet's connection. Its payLightningAddress
             // parses the successAction at its own callback boundary.
@@ -1655,7 +1655,7 @@ async function startBatch() {
             payment = await lightningService.payInvoice(invoice)
           } else if (walletType === WALLET_TYPES.LNBITS || walletType === WALLET_TYPES.LND) {
             hand.noteInvoice({...openSendFactsOf(invoice), invoiceAmountSats:result.amount})
-            payment = await provider.payInvoice({ invoice, ...(walletType === WALLET_TYPES.LND && { feeLimitSats: unquotedFeeLimitSats(result.amount, 'lnd') }) })
+            payment = await provider.payInvoice({ invoice, ...(walletType === WALLET_TYPES.LND && { amountSats: result.amount, feeLimitSats: unquotedFeeLimitSats(result.amount, 'lnd') }) })
           } else {
             payment = await provider.payInvoice(walletType === WALLET_TYPES.SPARK ? { invoice, idempotencyKey: hand.key } : { invoice })
           }

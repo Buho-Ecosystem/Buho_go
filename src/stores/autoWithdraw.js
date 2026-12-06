@@ -579,7 +579,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
     async _payLightningAddress(walletStore, walletId, walletType, invoice, amountSats) {
       if (walletType === WALLET_TYPES.LND) {
         const provider = await walletStore.ensureLndConnected(walletId);
-        const result = await provider.payInvoice({ invoice, feeLimitSats: unquotedFeeLimitSats(amountSats, 'lnd') });
+        const result = await provider.payInvoice({ invoice, amountSats, feeLimitSats: unquotedFeeLimitSats(amountSats, 'lnd') });
         return { id: result.paymentHash };
       }
       if (walletType === WALLET_TYPES.LNBITS) {

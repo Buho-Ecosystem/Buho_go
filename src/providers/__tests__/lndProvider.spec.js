@@ -146,6 +146,9 @@ test('pay and recover only on verified hash, amount and proof; an ambiguous resp
   });
   await provider.connect();
   const pay = (feeLimitSats) => provider.payInvoice({ invoice, amountSats: 100, feeLimitSats });
+  await assert.rejects(provider.payInvoice({
+    invoice: invoiceFor(21, { paymentHash }), amountSats: 20, feeLimitSats: 3,
+  }), {code: 'NODE_INVALID_AMOUNT', neverSent: true});
   await assert.rejects(pay(), /NODE_FEE_LIMIT_CHANGED/);
   config.expiresAt = Date.now() - 1;
   await assert.rejects(pay(3), /NODE_ACCESS_DENIED/);
