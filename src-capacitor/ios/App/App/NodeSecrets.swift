@@ -6,9 +6,11 @@ import Security
 public final class NodeSecrets: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "NodeSecrets"
     public let jsName = "NodeSecrets"
-    public let pluginMethods: [CAPPluginMethod] = ["set", "get", "remove"].map {
-        CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
-    }
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "set", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "get", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise)
+    ]
 
     private let queue = DispatchQueue(label: "mybuho.buhogo.node-secrets")
 

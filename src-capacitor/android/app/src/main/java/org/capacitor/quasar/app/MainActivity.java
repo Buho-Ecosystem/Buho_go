@@ -71,6 +71,8 @@ public class MainActivity extends BridgeActivity implements NfcAdapter.ReaderCal
         registerPlugin(FileExportPlugin.class);
         registerPlugin(LaunchPlugin.class);
         registerPlugin(WalletAppsPlugin.class);
+        registerPlugin(NodeSecretsPlugin.class);
+        registerPlugin(NodeHttpPlugin.class);
         registerPlugin(QuickAccessPlugin.class);
 
         if (SecureScreenPlugin.readPersistedPreference(this)) {

@@ -8,9 +8,10 @@ import Security
 public final class NodeHttp: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "NodeHttp"
     public let jsName = "NodeHttp"
-    public let pluginMethods: [CAPPluginMethod] = ["request", "peekCertificate"].map {
-        CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
-    }
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "request", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "peekCertificate", returnType: CAPPluginReturnPromise)
+    ]
 
     @objc func request(_ call: CAPPluginCall) {
         guard let input = NodeRequest(call) else {
@@ -153,6 +154,48 @@ private struct NodeRequest {
     }
 }
 
+private struct NodeResponseBody {
+    let firstRecordOnly: Bool
+    private(set) var data = Data()
+    private var bytesRead = 0
+
+    init(request: URLRequest, status: Int) {
+        let prefix = "/v2/router/track/"
+        let path = request.url?.path ?? ""
+        let hash = path.dropFirst(prefix.count)
+        firstRecordOnly = request.httpMethod == "GET" && status == 200 && path.hasPrefix(prefix)
+            && !hash.isEmpty && !hash.contains("/")
+    }
+
+    enum Failure: Error { case tooLarge, invalidRecord }
+
+    mutating func append(_ chunk: Data) throws -> Bool {
+        var remainder = chunk[...]
+        while !remainder.isEmpty {
+            let newline = firstRecordOnly ? remainder.firstIndex(of: 10) : nil
+            let end = newline.map { remainder.index(after: $0) } ?? remainder.endIndex
+            let part = remainder[..<end]
+            guard part.count <= NodeRequest.byteLimit - bytesRead else { throw Failure.tooLarge }
+            bytesRead += part.count
+            data.append(contentsOf: part)
+            guard newline != nil else { return false }
+            if !data.allSatisfy({ [9, 10, 13, 32].contains($0) }) {
+                try validateRecord()
+                return true
+            }
+            data.removeAll(keepingCapacity: true)
+            remainder = remainder[end...]
+        }
+        return false
+    }
+
+    func validateRecord() throws {
+        guard !firstRecordOnly || (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
+            throw Failure.invalidRecord
+        }
+    }
+}
+
 // One session, one task and one serial delegate queue per call. The session retains its
 // delegate until invalidation. All callbacks, including the connect deadline, run on the queue.
 private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked Sendable {
@@ -162,7 +205,7 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
     private var deadline: DispatchWorkItem?
     private var verified = false
     private var response: HTTPURLResponse?
-    private var body = Data()
+    private var body: NodeResponseBody!
 
     init(_ input: NodeRequest, _ call: CAPPluginCall) {
         self.input = input
@@ -230,7 +273,8 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
             fail(session, "NODE_TLS_ERROR")
             return
         }
-        guard response.expectedContentLength <= Int64(NodeRequest.byteLimit) else {
+        body = NodeResponseBody(request: input.request, status: http.statusCode)
+        guard body.firstRecordOnly || response.expectedContentLength <= Int64(NodeRequest.byteLimit) else {
             completionHandler(.cancel)
             fail(session, "NODE_RESPONSE_TOO_LARGE")
             return
@@ -240,21 +284,33 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard call != nil else { return }
-        guard data.count <= NodeRequest.byteLimit - body.count else {
+        guard call != nil, response != nil else { return }
+        do {
+            if try body.append(data) { succeed(session) }
+        } catch NodeResponseBody.Failure.tooLarge {
             fail(session, "NODE_RESPONSE_TOO_LARGE")
-            return
+        } catch {
+            fail(session, "NODE_INVALID_RESPONSE")
         }
-        body.append(data)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let call else { return }
+        guard call != nil else { return }
         if let error {
             fail(session, (error as NSError).code == NSURLErrorTimedOut ? "NODE_TIMEOUT" : "NODE_NETWORK_ERROR")
             return
         }
-        guard verified, let response, let text = String(data: body, encoding: .utf8) else {
+        // A server may close immediately after a valid final JSON object without a newline.
+        if let body, (try? body.validateRecord()) == nil {
+            fail(session, "NODE_INVALID_RESPONSE")
+            return
+        }
+        succeed(session)
+    }
+
+    private func succeed(_ session: URLSession) {
+        guard let call else { return }
+        guard verified, let response, let body, let text = String(data: body.data, encoding: .utf8) else {
             fail(session, "NODE_INVALID_RESPONSE")
             return
         }
@@ -267,7 +323,7 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
         }
         self.call = nil
         deadline?.cancel()
-        session.finishTasksAndInvalidate()
+        session.invalidateAndCancel()
         call.resolve(["status": response.statusCode, "headers": headers, "body": text])
     }
 }
