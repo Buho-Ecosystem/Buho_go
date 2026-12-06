@@ -121,6 +121,18 @@ export const useOpenSendsStore = defineStore('openSends', {
       this._persist();
     },
 
+    /**
+     * A removed wallet can no longer be asked how its payments ended, and a
+     * wallet added later has a new id, so its records protect nothing more:
+     * they go (a node's open payment would otherwise stay forever).
+     */
+    forgetWallet(walletId) {
+      const kept = this.sends.filter((entry) => entry.walletId !== walletId);
+      if (kept.length === this.sends.length) return;
+      this.sends = kept;
+      this._persist();
+    },
+
     // Saves only over a ledger that was read: while storage is unavailable nothing
     // is written, and a node payment (required) is refused before it leaves.
     _persist(required = false) {

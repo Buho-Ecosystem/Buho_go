@@ -3808,6 +3808,7 @@ export const useWalletStore = defineStore('wallet', {
       delete this.nwcStatus[walletId];
       try { useExitKitStore().remove(walletId); } catch { /* metadata only */ }
       await useAutoWithdrawStore().forgetWallet(walletId);
+      useOpenSendsStore().forgetWallet(walletId);
       if (this.kioskWalletId === walletId) this.kioskWalletId = null;
       return removedAddresses;
     },
