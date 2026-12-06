@@ -140,7 +140,7 @@
         @click="openWalletManagement"
       >
         <!-- Spark mark -->
-        <WalletBrandMark v-if="activeWallet.type === 'spark'" type="spark" :size="12" color="currentColor" class="wallet-chip-icon" />
+        <WalletBrandMark v-if="['spark','lnd'].includes(activeWallet.type)" :type="activeWallet.type" :size="12" color="currentColor" class="wallet-chip-icon" />
         <!-- NWC Logo -->
         <svg v-else-if="activeWallet.type === 'nwc'" width="12" height="12" viewBox="0 0 257 256" fill="none" xmlns="http://www.w3.org/2000/svg" class="wallet-chip-icon">
           <path d="M110.938 31.0639C100.704 20.8691 84.0846 20.9782 73.8873 31.2091L7.91341 97.4141C-2.28517 107.646 -2.15541 123.974 8.07554 134.17L116.246 242.34C126.479 252.534 143.066 252.449 153.263 242.218L185.415 210.066C176.038 219.443 168.322 212.701 159.178 203.595L141.244 185.662C127.63 191.051 111.718 188.374 100.688 177.365L87.0221 163.699C86.5623 163.243 86.2075 162.767 85.9582 162.17C85.7089 161.572 85.5803 160.931 85.5797 160.284C85.5792 159.637 85.7067 158.995 85.955 158.398C86.2033 157.8 86.5923 157.293 87.0513 156.837L94.7848 149.103L77.9497 132.268C75.3144 129.638 74.8841 125.391 77.2407 122.522C79.9345 119.228 84.8188 119.053 87.7741 122.002L104.837 139.051L116.394 127.494L99.5187 110.661C96.8822 108.03 96.4531 103.784 98.8298 100.895C99.4602 100.128 100.244 99.5006 101.131 99.0542C102.019 98.6077 102.989 98.3518 103.981 98.3028C104.973 98.2538 105.964 98.4129 106.891 98.7697C107.818 99.1266 108.66 99.6733 109.363 100.375L126.495 117.393L133.755 110.132C134.211 109.673 134.66 109.259 135.258 109.01C135.855 108.761 136.496 108.632 137.144 108.632C137.791 108.631 138.432 108.758 139.03 109.006C139.628 109.254 140.171 109.618 140.628 110.077L154.316 123.738C165.208 134.609 168.056 150.431 162.964 163.943L180.901 181.88C190.045 190.985 197.696 197.785 207.074 188.408L247.645 147.836C237.893 157.588 229.881 150.075 220.244 140.446L110.938 31.0639Z" fill="currentColor"/>
@@ -790,6 +790,8 @@ import {parseBip21, bip21AmountToSats} from '../utils/bip21.js';
 import InternalTransferModal from '../components/InternalTransferModal.vue';
 import MenuOverlay from '../components/MenuOverlay.vue';
 import ArkadeLogo from '../components/ArkadeLogo.vue';
+import { maxNodePayment } from '../utils/nodeChannels.js';
+import { lndAttention } from '../utils/lndAttention.js';
 import LndAttentionLine from '../components/lnd/LndAttentionLine.vue';
 import WalletBrandMark from '../components/WalletBrandMark.vue';
 import WalletSwitcherSheet from '../components/wallets/WalletSwitcherSheet.vue';
@@ -1061,6 +1063,7 @@ export default {
       // cost (updateServerFeeLimit); null while it has stated none.
       serverFeeLimitSats: null,
       // Why the fee check reached no server, said before the slide.
+      nodeSendLimit: null,
       connectionNotice: '',
       isEstimatingFee: false,
       arkadeFeeQuote: null,
@@ -1602,7 +1605,13 @@ export default {
       }
       return Math.floor(val);
     },
+    nodeLimitNotice() {
+      if (this.getSendingWalletType() !== 'lnd' || this.nodeSendLimit == null) return '';
+      return this.payingAmountSats > this.nodeSendLimit
+        ? this.$t('Your node can send up to {amount}', {amount:formatAmount(this.nodeSendLimit, this.walletStore.useBip177Format)}) : '';
+    },
     canConfirmPayment() {
+      if (this.nodeLimitNotice) return false;
       if (!this.pendingPayment) return false;
       if (this.brantaConfirming || this.pendingPayment.brantaMismatch || this.pendingPayment.branta?.status === BRANTA_STATUS.TAMPERED) return false;
       if (this.isEstimatingFee) return false;
@@ -1936,7 +1945,9 @@ export default {
       // "Up to" is said only of a wallet something holds to that limit.
       const appHeld = feeLimitHolder(payerType) === FEE_LIMIT_HOLDER.APP;
       const serverHeld = feeLimitHolder(payerType) === FEE_LIMIT_HOLDER.SERVER && !!p.invoice;
-      if ((canQuote || serverHeld) && this.isEstimatingFee) {
+      if (payerType === 'lnd' && this.payingAmountSats > 0) {
+        feeEstimate = { sats: unquotedFeeLimitSats(this.payingAmountSats, payerType), isEstimating: false, isLimit: true };
+      } else if ((canQuote || serverHeld) && this.isEstimatingFee) {
         feeEstimate = { sats: null, isEstimating: true };
       } else if (serverHeld && Number.isSafeInteger(this.serverFeeLimitSats)) {
         // A limit of nothing is a payment that cannot cost anything.
@@ -2000,7 +2011,7 @@ export default {
           : null,
         zarAmount: p.zarAmount || null,
         ratesStale: !!(p.merchant && this.ratesStale),
-        connectionNotice: this.connectionNotice,
+        connectionNotice: this.nodeLimitNotice || this.connectionNotice,
         reviewNotice: this.reviewNotice,
         feeEstimate,
         payoutCurrency,
@@ -4390,6 +4401,12 @@ export default {
     /** The amount for what the paying wallet holds, by what that wallet can stand by: `{ amountSats }`, or null for none. */
     async useAllAmount(how, balance, payment, walletId) {
       if (how === USE_ALL.ALL) return { amountSats: balance };
+      if (this.getWalletById(walletId)?.type === 'lnd') {
+        const provider = await this.walletStore.ensureLndConnected(walletId);
+        const limits = await provider.channelLimits();
+        const available = limits ? Math.min(balance, limits.send) : balance;
+        return { amountSats: maxNodePayment(available) };
+      }
       if (how === USE_ALL.KEEP) return { amountSats: useAllKeepingAllowance(balance) };
       if (how === USE_ALL.RESERVE) {
         // The server states its reserve for an invoice, so one is asked for:
@@ -5663,7 +5680,7 @@ export default {
         result = await this.walletStore.trackedSend(openSend, (hand) => {
           if (walletType === 'spark') return this.sendSparkPayment(amount, comment, payout, sendingWalletId, payerData, payment, hand);
           if (walletType === 'arkade') return this.sendArkadePayment(amount, comment, payout, sendingWalletId, payerData, payment);
-          if (walletType === 'lnbits') return this.sendLNBitsPayment(amount, comment, payout, sendingWalletId, payerData, payment, hand);
+          if (walletType === 'lnbits' || walletType === 'lnd') return this.sendLNBitsPayment(amount, comment, payout, sendingWalletId, payerData, payment, hand);
           if (walletType === 'nwc') return this.sendNWCPayment(amount, comment, sendingWalletId, payerData, payment, hand);
           throw new Error('Unsupported wallet type');
         });
@@ -6473,13 +6490,16 @@ export default {
       // Route through ensureLNBitsConnected so a stale `isConnected` flag
       // (e.g. cleared by a prior 401) self-heals before the send rather than
       // failing with "wallet is not connected" until app restart.
-      const provider = await beforePaymentLeaves(this.walletStore.ensureLNBitsConnected(walletId));
+      const node = this.getWalletById(walletId)?.type === 'lnd';
+      const provider = await beforePaymentLeaves(node
+        ? this.walletStore.ensureLndConnected(walletId) : this.walletStore.ensureLNBitsConnected(walletId));
+      const pay = (invoice, invoiceAmount) => provider.payInvoice({
+        invoice, ...(node && { amountSats: invoiceAmount, feeLimitSats: unquotedFeeLimitSats(invoiceAmount, 'lnd') }),
+      });
 
       // Lightning invoice payment
       if (payment.invoice) {
-        return await provider.payInvoice({
-          invoice: payment.invoice
-        });
+        return pay(payment.invoice, amount);
       }
 
       // Lightning address - fetch invoice first then pay
@@ -6493,7 +6513,7 @@ export default {
         );
         // The invoice about to be paid: what the payment is looked up by later.
         hand.noteInvoice?.(openSendFactsOf(pr));
-        const result = await provider.payInvoice({ invoice: pr });
+        const result = await pay(pr, invoiceSats ?? amount);
         return { ...result, invoiceSats, successAction, verify, payerData: shared };
       }
 
@@ -6502,11 +6522,11 @@ export default {
         const { pr, invoiceSats, successAction, verify, payLink, serviceMeta, payerData: shared } = await this.fetchLNURLInvoice(payment.lnurl, amount, payout, comment, payerData);
         // The invoice about to be paid: what the payment is looked up by later.
         hand.noteInvoice?.(openSendFactsOf(pr));
-        const result = await provider.payInvoice({ invoice: pr });
+        const result = await pay(pr, invoiceSats ?? amount);
         return { ...result, invoiceSats, successAction, verify, payLink, serviceMeta, payerData: shared };
       }
 
-      throw new Error('Unsupported payment type for LNbits wallet');
+      throw new Error('Unsupported Lightning payment type');
     },
 
     isLightningInvoice(input) { return isLightningInvoiceShared(input); },
@@ -7216,6 +7236,7 @@ export default {
       // still in flight for the previous payment or paying wallet: the last
       // call wins.
       this._feeEstimateRun = (this._feeEstimateRun || 0) + 1;
+      this.nodeSendLimit = null;
       this.estimatedFee = null;
       this.estimatedFeeIsGuess = false;
       this.serverFeeLimitSats = null;
@@ -7230,6 +7251,19 @@ export default {
       // The wallet that pays decides who can estimate: the active wallet,
       // unless "Pay with" chose another.
       const walletType = this.getSendingWalletType();
+
+      if (walletType === 'lnd') {
+        const run = this._feeEstimateRun, id = this.getSendingWallet()?.id;
+        try {
+          const provider = await this.walletStore.ensureLndConnected(id);
+          const limits = await provider.channelLimits();
+          if (run === this._feeEstimateRun && limits)
+            this.nodeSendLimit = maxNodePayment(limits.send);
+        } catch (error) {
+          if (run === this._feeEstimateRun) this.connectionNotice = this.$t(lndAttention(error));
+        }
+        return;
+      }
 
       if (walletType === 'arkade' && this.pendingPayment.bitcoinAddress) {
         const run = this._feeEstimateRun;

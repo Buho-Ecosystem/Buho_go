@@ -42,7 +42,7 @@ export function outgoingRow(row) {
 }
 
 // The reversed lists have separate indexes. LND returns each selected window oldest first.
-async function* historyList(rpc, incoming, pageSize) {
+async function* historyList(rpc, incoming, pageSize, includeOpen = false) {
   let cursor = 0n;
   const path = incoming
     ? '/v1/invoices?num_max_invoices='
@@ -58,17 +58,17 @@ async function* historyList(rpc, incoming, pageSize) {
       const index = uint64(row[field]);
       if (index === 0n || (cursor !== 0n && index >= cursor)) throw new Error('NODE_INVALID_HISTORY');
       cursor = index;
-      if (!incoming || ['SETTLED', 'ACCEPTED'].includes(row.state))
+      if (!incoming || includeOpen || ['SETTLED', 'ACCEPTED'].includes(row.state))
         yield incoming ? invoiceRow(row) : outgoingRow(row);
     }
     if (rows.length < pageSize) return;
   }
 }
 
-export async function* nodeHistory(rpc, access, pageSize) {
+export async function* nodeHistory(rpc, access, pageSize, invoicesOnly = false) {
   const streams = [];
-  if (access.lookup) streams.push(historyList(rpc, true, pageSize));
-  if (access.history) streams.push(historyList(rpc, false, pageSize));
+  if (access.lookup) streams.push(historyList(rpc, true, pageSize, invoicesOnly));
+  if (!invoicesOnly && access.history) streams.push(historyList(rpc, false, pageSize));
   const heads = await Promise.all(streams.map((stream) => stream.next()));
   while (heads.some((head) => !head.done)) {
     const i =

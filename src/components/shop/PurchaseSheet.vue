@@ -118,7 +118,7 @@
               :class="$q.dark.isActive ? 'pay-source-pill-dark' : 'pay-source-pill-light'"
               @click="walletMenuOpen = true"
             >
-              <span class="pay-source-name">{{ selectedWalletLabel }}</span>
+              <span class="pay-source-name">{{ selectedWalletLabel }}<small v-if="nodeFee"> · {{ $t('Fee up to {amount}', { amount: formatSats(nodeFee) }) }}</small></span>
               <Icon icon="tabler:chevron-down" width="14" height="14" />
               <q-menu v-model="walletMenuOpen" anchor="bottom right" self="top right" :offset="[0, 6]">
                 <q-list class="wallet-menu-list" :class="$q.dark.isActive ? 'wallet-menu-list-dark' : 'wallet-menu-list-light'">
@@ -368,6 +368,8 @@ import VueQrcode from '@chenfengyuan/vue-qrcode';
 import { Invoice } from '@getalby/lightning-tools';
 import { invoiceSats } from '../../utils/lightningInvoice.js';
 import { useWalletStore } from '../../stores/wallet';
+import { unquotedFeeLimitSats } from '../../utils/payingWallets.js';
+import { capabilitiesOf } from '../../utils/nwcWallet.js';
 import { formatAmountWithPrefix, formatFiatAmount } from '../../utils/amountFormatting.js';
 import { payWithNwc } from '../../services/nwcPayment.js';
 import { buildPaymentError } from '../../utils/userErrors.js';
@@ -582,11 +584,11 @@ export default {
         // Store purchases are Lightning invoices; Arkade's Lightning rail is
         // out of service (Boltz retired) and would fail after the order is
         // marked attempted.
-        if (w.type === 'arkade') continue;
+        if (w.type === 'arkade' || !capabilitiesOf(w).send) continue;
         const connected = !!this.walletStore.connectionStates?.[w.id]?.connected;
         const balance = this.walletStore.balances?.[w.id] || 0;
         if (!connected) continue;
-        if (balance < price) continue;
+        if (balance < price + (w.type === 'lnd' ? unquotedFeeLimitSats(price, 'lnd') : 0)) continue;
         out.push({ id: w.id, name: w.name || this.$t('Wallet'), type: w.type, balance });
       }
       const activeId = this.walletStore.activeWalletId;
@@ -594,6 +596,7 @@ export default {
       return out;
     },
 
+    nodeFee() { return this.payableWallets.find(w => w.id === this.selectedWalletId)?.type === 'lnd' ? unquotedFeeLimitSats(this.priceSats, 'lnd') : 0; },
     selectedWalletLabel() {
       const w = this.payableWallets.find((x) => x.id === this.selectedWalletId);
       if (!w) return this.$t('Pick a wallet');
@@ -842,6 +845,7 @@ export default {
         // Mirror the wallet store's cross-wallet transfer branching:
         // NWC takes a bare string; Spark / LNbits take an object.
         if (wallet.type === 'nwc') await payWithNwc(provider, pr, this.walletStore.nwcPayOptions(wallet.id));
+        else if (wallet.type === 'lnd') await this.walletStore.payLndPurchase(wallet.id, pr, this.priceSats);
         else await provider.payInvoice({ invoice: pr });
       } catch (err) {
         // The wallet threw. Usually nothing was sent, but an errored-yet-settled

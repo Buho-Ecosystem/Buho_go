@@ -85,13 +85,13 @@ export async function useAllByQuote(balanceSats, feeFor) {
 }
 
 /** The most that leaves the app's own fee allowance inside the balance: the largest amount with amount + allowance <= balance. */
-export function useAllKeepingAllowance(balanceSats) {
+export function useAllKeepingAllowance(balanceSats, reserve = feeReserveSats) {
   if (!Number.isSafeInteger(balanceSats) || balanceSats <= 0) return 0
   let low = 0
   let high = balanceSats
   while (low < high) {
     const candidate = low + Math.ceil((high - low) / 2)
-    if (candidate + feeReserveSats(candidate) <= balanceSats) low = candidate
+    if (candidate + reserve(candidate) <= balanceSats) low = candidate
     else high = candidate - 1
   }
   return low

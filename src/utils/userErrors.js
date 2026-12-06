@@ -429,6 +429,20 @@ export function translateErrorCode(error, t, { walletName = '', useBip177Format 
   if (!code || typeof code !== 'string') return null;
 
   switch (code) {
+    case 'NODE_SEND_LIMIT':
+    case 'NODE_RECEIVE_LIMIT':
+      return t(code === 'NODE_SEND_LIMIT' ? 'Your node can send up to {amount}' : 'Your node can receive up to {amount}',
+        { amount: formatAmount(error.limitSats, useBip177Format) });
+    case 'PAYMENT_FAILED': {
+      const message = {
+        FAILURE_REASON_NO_ROUTE: 'Your node could not find a payment route.',
+        FAILURE_REASON_TIMEOUT: 'Payment timed out',
+        FAILURE_REASON_INCORRECT_PAYMENT_DETAILS: 'The recipient refused the payment details.',
+        FAILURE_REASON_INSUFFICIENT_BALANCE: 'Not enough balance',
+        FAILURE_REASON_CANCELED: 'The payment was cancelled.',
+      }[error.reason];
+      return message ? t(message) : null;
+    }
     // Handed to the wallet, outcome unknown (utils/paymentOutcome.js): never
     // "failed", and never an invitation to pay again unseen.
     case PAYMENT_UNCONFIRMED:

@@ -283,7 +283,7 @@
 import { ref, reactive, computed, watch, nextTick, h, getCurrentInstance } from 'vue';
 import { parsePaymentAmount } from '../utils/paymentAmountInput.js';
 import { formatPaymentAmount, formatPercent } from '../utils/amountFormatting.js';
-import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, feeReserveSats, paymentFeeText, paymentTotalText } from '../utils/payingWallets.js';
+import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, paymentFeeText, paymentTotalText } from '../utils/payingWallets.js';
 import { useQuasar } from 'quasar';
 import { useWalletStore } from '../stores/wallet';
 import { haptics } from '../utils/haptics';
@@ -338,6 +338,7 @@ const WalletAvatar = {
         })
       ]),
       // LNbits - pink fill
+      props.type === 'lnd' && h('img', { src:'/LND/lnd-logo.png', alt:'', width:18, height:18, style:'background:white;border-radius:4px' }),
       props.type === 'lnbits' && h('svg', { width: '18', height: '18', viewBox: '0 0 502 902', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' }, [
         h('path', {
           d: 'M158.566 493.857L1 901L450.49 355.202H264.831L501.791 1H187.881L36.4218 493.857H158.566Z',
@@ -347,7 +348,7 @@ const WalletAvatar = {
       // Arkade brand mark: follows the theme (purple light, red dark)
       props.type === 'arkade' && h(ArkadeLogo, { variant: 'mark', size: 20 }),
       // Default wallet icon
-      !['spark', 'nwc', 'lnbits', 'arkade'].includes(props.type) && h('svg', { width: '18', height: '18', viewBox: '0 0 24 24', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' }, [
+      !['spark', 'nwc', 'lnbits', 'arkade','lnd'].includes(props.type) && h('svg', { width: '18', height: '18', viewBox: '0 0 24 24', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' }, [
         h('path', {
           d: 'M19 7h-1V6a3 3 0 0 0-3-3H5a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-8a3 3 0 0 0-3-3zm-4 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2z',
           fill: 'white'
@@ -458,8 +459,8 @@ const transferCost = computed(() => {
       totalText: paymentTotalText(amount, null, false, fmt, t),
     };
   }
-  const free = state.toWallet?.type === 'spark';
-  const feeSats = free ? 0 : unquotedFeeLimitSats(amount);
+  const free = from === 'spark' && state.toWallet?.type === 'spark';
+  const feeSats = free ? 0 : unquotedFeeLimitSats(amount, from);
   // Worded by the payment review's own functions (payingWallets).
   return {
     kind: free ? 'free' : 'limit', feeNote: '',
@@ -573,7 +574,7 @@ function maxTransferable(balance) {
   let high = balance;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (mid + feeReserveSats(mid) <= balance) low = mid;
+    if (mid + unquotedFeeLimitSats(mid, state.fromWallet?.type) <= balance) low = mid;
     else high = mid - 1;
   }
   return low;

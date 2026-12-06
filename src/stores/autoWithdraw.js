@@ -1,3 +1,4 @@
+import { unquotedFeeLimitSats } from '../utils/payingWallets.js';
 /**
  * Auto-Transfer: rules that move money out of a wallet once it holds more
  * than an amount. The rule itself (its shape, routes, amounts, destination
@@ -549,7 +550,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       const toPay = invoice || await this._addressInvoice(address, amount)
       // What the payment is looked up by later, should no answer come.
       hand.noteInvoice(openSendFactsOf(toPay))
-      return this._payLightningAddress(walletStore, wallet.id, walletType, toPay)
+      return this._payLightningAddress(walletStore, wallet.id, walletType, toPay, amount)
     },
 
     /** The invoice a Lightning address gives for `amount`. */
@@ -566,7 +567,12 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
     },
 
     /** A Lightning address's invoice paid from an NWC or LNbits wallet. */
-    async _payLightningAddress(walletStore, walletId, walletType, invoice) {
+    async _payLightningAddress(walletStore, walletId, walletType, invoice, amountSats) {
+      if (walletType === WALLET_TYPES.LND) {
+        const provider = await walletStore.ensureLndConnected(walletId);
+        const result = await provider.payInvoice({ invoice, feeLimitSats: unquotedFeeLimitSats(amountSats, 'lnd') });
+        return { id: result.paymentHash };
+      }
       if (walletType === WALLET_TYPES.LNBITS) {
         // ensureLNBitsConnected heals a connection a 401 marked as lost.
         const provider = await walletStore.ensureLNBitsConnected(walletId)

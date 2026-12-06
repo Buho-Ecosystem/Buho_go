@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LndWalletProvider, lndFeeLimit } from '../LndWalletProvider.js';
+import { LndWalletProvider } from '../LndWalletProvider.js';
 import {
   bytesHex,
   fromBase64,
@@ -10,6 +10,7 @@ import {
   toBase64,
   uint64,
 } from '../../utils/lndCodec.js';
+import { lndFeeLimit } from '../../utils/payingWallets.js';
 import { nodeHistory } from '../../utils/lndHistory.js';
 import { nodeAuthority } from '../../utils/lndConnect.js';
 import { lndAccess, readMacaroon } from '../../utils/lndMacaroon.js';
@@ -133,6 +134,9 @@ test('pay and recover only on verified hash, amount and proof; an ambiguous resp
     request: async (req) => {
       if (req.url.endsWith('/v1/state')) return { status: 200, body: '{"state":"SERVER_ACTIVE"}' };
       if (req.url.endsWith('/balance/channels')) return { status: 200, body: '{}' };
+      if (req.url.includes('/v1/channels?')) return { status: 200, body: JSON.stringify({channels:[{
+        active:true, local_balance:'500', remote_balance:'500', local_chan_reserve_sat:'0', remote_chan_reserve_sat:'0'
+      }]}) };
       if (req.method === 'POST') posts.push(JSON.parse(req.body));
       const response = replies.shift();
       if (response instanceof Error) throw response;
@@ -172,4 +176,15 @@ test('pay and recover only on verified hash, amount and proof; an ambiguous resp
   assert.equal((await provider.outgoingPayment(paymentHash)).status, 'completed');
   assert.equal((await provider.outgoingPayment(paymentHash)).status, 'never_sent');
   await assert.rejects(provider.outgoingPayment(paymentHash), /NODE_RPC_ERROR/);
+});
+
+test('active liquidity subtracts each reserve, caps it per channel and leaves room for the fee cap', async () => {
+  const {channelSummary, canReadNodeChannels, maxNodePayment} = await import('../../utils/nodeChannels.js');
+  const channel = (active,local,remote) => ({active,local_balance:String(local),remote_balance:String(remote),
+    local_constraints:{chan_reserve_sat:'10'},remote_constraints:{chan_reserve_sat:'20'}});
+  const totals = channelSummary([channel(true,115,130),channel(true,5,7),channel(false,60,62)]);
+  assert.deepEqual(totals,{send:105,receive:110,offline:50,held:25});
+  assert.equal(maxNodePayment(totals.send),102);
+  assert.equal(canReadNodeChannels({permissions:['offchain:read'],caveats:{account:true}}),false);
+  assert.equal(canReadNodeChannels({permissions:['invoices:read']}),false);
 });

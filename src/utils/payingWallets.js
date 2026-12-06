@@ -76,7 +76,8 @@ export function feeReserveSats(amountSats) {
  * @param {number} amountSats  the amount being paid
  * @returns {number} sats; 0 when there is no amount yet
  */
-export function unquotedFeeLimitSats(amountSats) {
+export function unquotedFeeLimitSats(amountSats, walletType) {
+  if (walletType === 'lnd') return Number.isSafeInteger(amountSats) && amountSats > 0 ? lndFeeLimit(amountSats) : 0
   return feeReserveSats(amountSats)
 }
 
@@ -100,8 +101,13 @@ export const FEE_LIMIT_HOLDER = Object.freeze({ APP: 'app', SERVER: 'server', NO
  * @param {string} [walletType] the paying wallet kind
  * @returns {'app'|'server'|'none'|null}
  */
+export function lndFeeLimit(amount) {
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('NODE_INVALID_AMOUNT');
+  return Math.max(3, Math.ceil(amount / 100));
+}
+
 export function feeLimitHolder(walletType) {
-  if (walletType === 'spark') return FEE_LIMIT_HOLDER.APP
+  if (walletType === 'spark' || walletType === 'lnd') return FEE_LIMIT_HOLDER.APP
   if (walletType === 'lnbits') return FEE_LIMIT_HOLDER.SERVER
   if (walletType === 'nwc' || walletType === 'arkade') return FEE_LIMIT_HOLDER.NONE
   return null
@@ -209,7 +215,7 @@ export function listPayingWallets({
   // null / undefined / strings into 0).
   const reserve = Number.isFinite(feeReserve) && feeReserve >= 0
     ? Math.ceil(feeReserve)
-    : feeReserveSats(amount)
+    : null
 
   const entries = (Array.isArray(wallets) ? wallets : [])
     .filter((wallet) => wallet && wallet.id)
@@ -227,7 +233,7 @@ export function listPayingWallets({
         reason = canWalletReceiveLightning({ ...wallet, type })
           ? PAYING_REASON.RECEIVE_ONLY
           : PAYING_REASON.SEND_NOT_ALLOWED
-      } else if (amount > 0 && balanceSats !== null && balanceSats < amount + reserve) {
+      } else if (amount > 0 && balanceSats !== null && balanceSats < amount + (reserve ?? unquotedFeeLimitSats(amount, type))) {
         reason = PAYING_REASON.INSUFFICIENT_BALANCE
       }
 

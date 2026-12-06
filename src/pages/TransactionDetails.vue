@@ -1471,6 +1471,8 @@ export default {
 
         if (routeWallet && routeType === 'spark') {
           await this.fetchSparkTransaction(txId, routeWallet.id);
+        } else if (routeWallet && routeType === 'lnd') {
+          await this.fetchLndTransaction(txId, routeWallet.id);
         } else if (routeWallet && routeType === 'lnbits') {
           await this.fetchLNBitsTransaction(txId, routeWallet.id);
         } else if (routeWallet && routeType === 'arkade') {
@@ -1481,6 +1483,8 @@ export default {
           return;
         } else if (this.walletStore.isActiveWalletSpark) {
           await this.fetchSparkTransaction(txId);
+        } else if (this.walletStore.activeWalletType === 'lnd') {
+          await this.fetchLndTransaction(txId, this.walletStore.activeWalletId);
         } else if (this.walletStore.isActiveWalletLNBits) {
           await this.fetchLNBitsTransaction(txId);
         } else if (this.walletStore.isActiveWalletArkade) {
@@ -1575,6 +1579,13 @@ export default {
         }
         if (transactions.length < NWC_PAGE_SIZE) return;
       }
+    },
+
+    async fetchLndTransaction(txId, walletId) {
+      const provider = await this.walletStore.ensureLndConnected(walletId);
+      const hash = txId.replace(/^(in-|out-)/, '');
+      const row = await provider.getPayment(hash, txId.startsWith('out-') ? 'send' : txId.startsWith('in-') ? 'receive' : null);
+      if (row) this.transaction = this.normalizeForDetails(row, 'lnd');
     },
 
     async fetchLNBitsTransaction(txId, walletId = null) {

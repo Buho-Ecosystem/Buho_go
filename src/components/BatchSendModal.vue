@@ -672,7 +672,7 @@ import { assertPaymentInput } from '../utils/lud23.js';
 import { ref, shallowRef, computed, watch, nextTick, getCurrentInstance } from 'vue'
 import { normalizePaymentAmountInput, formatPaymentAmountDraft } from '../utils/paymentAmountInput.js'
 import { approximately, formatNumber, formatPaymentAmount, fiatDecimals } from '../utils/amountFormatting.js'
-import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, feeReserveSats, paymentFeeText, paymentTotalText, PAYING_REASON, payingWalletHint } from '../utils/payingWallets.js'
+import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, paymentFeeText, paymentTotalText, PAYING_REASON, payingWalletHint } from '../utils/payingWallets.js'
 import { canWalletPay } from '../utils/walletCapabilities'
 import { useQuasar } from 'quasar'
 import { useWalletStore } from '../stores/wallet'
@@ -901,7 +901,7 @@ const isOverBalance = computed(() => walletBalance.value !== null && totalAmount
 const isOverSafeLimit = computed(() => {
   if (walletBalance.value === null || isOverBalance.value || batchIsFeeFree.value || totalAmount.value <= 0) return false
   const reserve = selectedContacts.value.reduce((sum, contact) => (
-    rowCost(contact).kind === 'free' ? sum : sum + feeReserveSats(getContactAmount(contact))
+    rowCost(contact).kind === 'free' ? sum : sum + unquotedFeeLimitSats(getContactAmount(contact), payer.value?.type)
   ), 0)
   return totalAmount.value + reserve > walletBalance.value
 })
@@ -957,7 +957,7 @@ function rowCost(contact) {
     }
   }
   if ((type === 'lightning' || type === 'lnurl') && feeLimitHolder(payer.value?.type) === FEE_LIMIT_HOLDER.APP) {
-    return { kind: 'limit', sats: unquotedFeeLimitSats(getContactAmount(contact)) }
+    return { kind: 'limit', sats: unquotedFeeLimitSats(getContactAmount(contact), payer.value?.type) }
   }
   return { kind: 'unknown', sats: null }
 }
@@ -1594,12 +1594,12 @@ async function startBatch() {
             // successAction at its own callback boundary.
             payment = await provider.payLightningAddress(address, result.amount, '', null, { idempotencyKey: hand.key })
             action = payment?.successAction || null
-          } else if (walletType === WALLET_TYPES.LNBITS || walletType === WALLET_TYPES.ARKADE) {
+          } else if (walletType === WALLET_TYPES.LND || walletType === WALLET_TYPES.LNBITS || walletType === WALLET_TYPES.ARKADE) {
             const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
             requirePayer()
             action = successAction
             hand.noteInvoice(openSendFactsOf(invoice))
-            payment = await provider.payInvoice({ invoice })
+            payment = await provider.payInvoice({ invoice, ...(walletType === WALLET_TYPES.LND && { feeLimitSats: unquotedFeeLimitSats(result.amount, 'lnd') }) })
           } else if (walletType === WALLET_TYPES.NWC) {
             // NWC: pay over the wallet's connection. Its payLightningAddress
             // parses the successAction at its own callback boundary.
@@ -1655,9 +1655,9 @@ async function startBatch() {
             payment = await lightningService.payInvoice(invoice)
           } else if (walletType === WALLET_TYPES.LNBITS) {
             hand.noteInvoice(openSendFactsOf(invoice))
-            payment = await provider.payInvoice({ invoice })
+            payment = await provider.payInvoice({ invoice, ...(walletType === WALLET_TYPES.LND && { feeLimitSats: unquotedFeeLimitSats(result.amount, 'lnd') }) })
           } else {
-            payment = await provider.payInvoice(walletType === WALLET_TYPES.SPARK ? { invoice, idempotencyKey: hand.key } : { invoice })
+            payment = await provider.payInvoice(walletType === WALLET_TYPES.SPARK ? { invoice, idempotencyKey: hand.key } : walletType === WALLET_TYPES.LND ? { invoice, feeLimitSats: unquotedFeeLimitSats(result.amount, 'lnd') } : { invoice })
           }
         } else {
           result.status = 'skipped'

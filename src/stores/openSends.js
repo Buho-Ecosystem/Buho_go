@@ -48,7 +48,8 @@ export const useOpenSendsStore = defineStore('openSends', {
     begin(send) {
       const record = newOpenSend(send, { id: newSendId() });
       this.sends = [...liveOpenSends(this.sends), record];
-      this._persist();
+      try { this._persist(send.walletType === 'lnd'); }
+      catch (error) { this.sends = this.sends.filter(entry => entry.id !== record.id); throw error; }
       return record;
     },
 
@@ -58,7 +59,7 @@ export const useOpenSendsStore = defineStore('openSends', {
       if (!record) return;
       if (facts.paymentHash) record.paymentHash = facts.paymentHash;
       if (Number(facts.expiresAt) > 0) record.expiresAt = Number(facts.expiresAt);
-      this._persist();
+      this._persist(record.walletType === 'lnd');
     },
 
     /** The wallet gave no answer: the record stays until one is found. */
@@ -84,10 +85,13 @@ export const useOpenSendsStore = defineStore('openSends', {
       this._persist();
     },
 
-    _persist() {
+    _persist(required = false) {
       try {
-        storage()?.setItem(OPEN_SENDS_STORAGE_KEY, JSON.stringify({ v: 1, sends: this.sends }));
+        const disk = storage();
+        if (!disk && required) throw new Error('PAYMENT_RECORD_UNAVAILABLE');
+        disk?.setItem(OPEN_SENDS_STORAGE_KEY, JSON.stringify({ v: 1, sends: this.sends }));
       } catch (error) {
+        if (required) throw Object.assign(new Error('PAYMENT_RECORD_UNAVAILABLE'), { neverSent: true });
         console.error('[openSends] could not save:', error?.name || 'Error');
       }
     },

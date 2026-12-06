@@ -18,7 +18,7 @@ export async function readLatestTransactionHistory({ wallet, walletType, owner }
   let receiptOrderingUnknown = false;
   if (type === 'nwc') {
     result = await listNwcPayments(owner, { limit, offset: 0 });
-  } else if (type === 'lnbits') {
+  } else if (type === 'lnbits' || type === 'lnd') {
     // LNbits lists an invoice by creation time even when it was paid much
     // later. Its verified lookup exposes updated_at as the settlement time.
     // Reconcile the identified receipt with that lookup so an old invoice

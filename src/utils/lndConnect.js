@@ -71,3 +71,13 @@ export async function readNodeConnection(input) {
   }
   return { host: endpoint.hostname.replace(/^\[|\]$/g, ''), port, trust, ...decoded };
 }
+
+// A backup can describe the wallet, but cannot enroll a credential or establish trust.
+export function nodeBackupRecord(wallet) {
+  const { host, port, permissions } = wallet.connectionData || {};
+  const endpoint = new URL(nodeAuthority(host, port));
+  const grants = Array.isArray(permissions) ? permissions.filter(p =>
+    typeof p === 'string' && /^(?:[a-z]{1,24}:[a-z]{1,24}|uri:\/[a-zA-Z0-9.]+\/[a-zA-Z0-9]+)$/.test(p)) : [];
+  return { name: String(wallet.name || 'LND').slice(0, 80), host: endpoint.hostname.replace(/^\[|\]$/g, ''),
+    port, permissions: grants };
+}

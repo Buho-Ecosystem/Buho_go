@@ -156,6 +156,7 @@ export function newOpenSend(send, { id, now = Date.now() }) {
  */
 export function isOpenSendLive(record, now = Date.now()) {
   if (!record || !record.createdAt) return false;
+  if (record.walletType === 'lnd' && record.paymentHash && record.state !== OPEN_SEND_STATE.REFUSED) return true;
   return now < (record.expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
 }
 

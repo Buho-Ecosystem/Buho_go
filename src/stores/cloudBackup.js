@@ -1,3 +1,4 @@
+import { nodeBackupRecord } from '../utils/lndConnect.js';
 /**
  * Cloud Backup Store
  *
@@ -378,6 +379,8 @@ export const useCloudBackupStore = defineStore('cloudBackup', {
           adminKey: w.connectionData.adminKey,
         }));
       if (lnbits.length) payload.lnbits = lnbits;
+      const nodes = wallet.wallets.filter(w => w.type === 'lnd').map(nodeBackupRecord);
+      if (nodes.length) payload.lnd = nodes;
 
       if (identity.bootstrapped) {
         payload.identity = { mnemonic: await identity.getMnemonic() };
@@ -665,6 +668,13 @@ export const useCloudBackupStore = defineStore('cloudBackup', {
         }
       }
 
+      for (const entry of Array.isArray(payload.lnd) ? payload.lnd : []) {
+        const label = String(entry?.name || 'LND');
+        try {
+          const restoredNode = await wallet.restoreLndRecord(entry);
+          (restoredNode ? restored : skipped).push(label);
+        } catch (error) { fail(label, error); }
+      }
       for (const entry of payload.lnbits || []) {
         if (!entry?.serverUrl || !entry?.adminKey) continue;
         const label = entry.name || 'LNbits wallet';

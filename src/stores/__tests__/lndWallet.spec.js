@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHarness } from './sparkWalletHarness.js';
-import { nodeAuthority } from '../../utils/lndConnect.js';
+import { nodeAuthority, nodeBackupRecord } from '../../utils/lndConnect.js';
 import { WALLET_TYPES, inferWalletType } from '../../utils/walletKinds.js';
 
 export function nodeStore() {
@@ -29,7 +29,7 @@ export function nodeStore() {
   });
   const result = createHarness({validate: true, deps: {
     vue: { markRaw: v => v, toRaw: v => v },
-    '../utils/lndConnect.js': {nodeAuthority},
+    '../utils/lndConnect.js': {nodeAuthority,nodeBackupRecord},
     '../providers/WalletFactory': {WALLET_TYPES, inferWalletType, createWalletProvider: make},
     '../services/nodeCredentials.js': creds,
   }});
@@ -102,4 +102,17 @@ test('a refused durable save restores the old connection and forgets the staged 
   assert.equal(keys.size, 1);
   assert.equal(wallet.connectionData, original);
   assert.equal(store.getProvider(wallet.id).isConnected, true);
+});
+
+test('restoring node metadata discards credential fields and requires explicit enrollment', async () => {
+  const {store, keys, connects} = nodeStore();
+  const entry = {...node, name:'Restored', keyRevision:'previous', permissions:['offchain:read']};
+  const restored = await store.restoreLndRecord(entry);
+  assert.equal(restored.connectionData.trust, null);
+  assert.equal(keys.size, 0);
+  assert.deepEqual(connects, []);
+  assert.ok(!JSON.stringify(restored).includes(node.macaroon));
+  assert.ok(!JSON.stringify(restored).includes(node.trust.sha256));
+  await assert.rejects(store.ensureLndConnected(restored.id), /NODE_RECONNECT/);
+  assert.equal(await store.restoreLndRecord(entry), null);
 });

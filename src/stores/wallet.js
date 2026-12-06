@@ -1,3 +1,4 @@
+import { describeSend } from '../utils/openSends.js';
 import { verifyKioskOwner } from '../utils/kioskOwnerRecovery.js';
 import { preferredProfileLightningAddress as preferredProfileAddress } from '../utils/profilePaymentAddress.js';
 import { walletLightningAddress } from '../utils/walletLightningAddress.js';
@@ -11,7 +12,7 @@ import { walletLightningAddress } from '../utils/walletLightningAddress.js';
 import { defineStore } from 'pinia';
 import { markRaw, toRaw } from 'vue';
 import { forgetNodeCredentials, nodeCredentials, saveNodeCredentials } from '../services/nodeCredentials.js';
-import { nodeAuthority } from '../utils/lndConnect.js';
+import { nodeAuthority, nodeBackupRecord } from '../utils/lndConnect.js';
 import { createNwcProvider } from '../services/nwcClient.js';
 import { parseNwcConnection } from '../utils/nwcConnection.js';
 import { capabilitiesOf, openSendFactsOf, cleanWalletText, nip47Methods, spendingLimitFrom, suggestedWalletName, walletAddressOf, walletKeyOf } from '../utils/nwcWallet.js';
@@ -1575,7 +1576,9 @@ export const useWalletStore = defineStore('wallet', {
           if (this.activeWalletId) {
             const activeWallet = this.wallets.find(w => w.id === this.activeWalletId);
             if (activeWallet && activeWallet.type !== WALLET_TYPES.SPARK) {
-              if (activeWallet.type === WALLET_TYPES.LNBITS) {
+              if (activeWallet.type === WALLET_TYPES.LND) {
+                await this.ensureLndConnected(activeWallet.id).catch(() => {});
+              } else if (activeWallet.type === WALLET_TYPES.LNBITS) {
                 await this.connectLNBitsWallet(this.activeWalletId).catch((err) => {
                   console.warn('LNBits auto-connect failed:', err.message);
                 });
@@ -3498,6 +3501,23 @@ export const useWalletStore = defineStore('wallet', {
       return wallet;
     },
 
+    async restoreLndRecord(entry) {
+      this._assertSavable();
+      const { name, ...publicData } = nodeBackupRecord({name:entry?.name, connectionData:entry});
+      const origin = nodeAuthority(publicData.host, publicData.port);
+      if (this.wallets.some(w => w.type === 'lnd' && nodeAuthority(w.connectionData.host, w.connectionData.port) === origin)) return null;
+      const previous = this.activeWalletId;
+      const id = this.generateWalletId();
+      const wallet = { id, type:'lnd', name, connectionData:{...publicData, trust:null},
+        createdAt:Date.now(), lastUsed:Date.now(), metadata:{}, isActive:!previous, isDefault:!this.wallets.length };
+      addingWallets.add(id);
+      this.wallets.push(wallet);
+      if (!previous) this.activeWalletId = id;
+      await this._saveAddedWallets([wallet], previous);
+      this._noteWalletsChanged();
+      return wallet;
+    },
+
     async addLndWallet(connection, name) {
       const {host,port,permissions,caveats,expiresAt,macaroon,trust} = connection;
       if (!trust || !['pin', 'system'].includes(trust.mode)) throw new Error('NODE_INVALID_TRUST');
@@ -4556,6 +4576,17 @@ export const useWalletStore = defineStore('wallet', {
      * @param {string} [description]
      * @returns {Promise<string>} bolt11
      */
+    async payLndPurchase(walletId, invoice, amountSats) {
+      const payment = { invoice };
+      const facts = openSendFactsOf(invoice);
+      if (!facts?.paymentHash) throw new Error('NODE_INVALID_INVOICE');
+      const send = describeSend({ walletId, walletType:'lnd', payment, invoice:facts, amountSats, context:'purchase' });
+      return this.trackedSend(send, async () => {
+        const provider = await this.ensureLndConnected(walletId);
+        return provider.payInvoice({ invoice, amountSats, feeLimitSats:unquotedFeeLimitSats(amountSats, 'lnd') });
+      });
+    },
+
     async createInvoiceOnWallet(walletId, amountSats, description = '') {
       return (await this.createInvoiceDetailsOnWallet(walletId, amountSats, description)).paymentRequest;
     },
@@ -4767,14 +4798,14 @@ export const useWalletStore = defineStore('wallet', {
           paymentResult = await this.trackedSend(openSend, (hand) => {
             // What the payment is looked up by later, should no answer come.
             hand.noteInvoice(openSendFactsOf(invoice));
-            if (fromType === 'spark' || fromType === 'lnbits' || fromType === 'arkade') {
+            if (fromType === 'spark' || fromType === 'lnbits' || fromType === 'lnd' || fromType === 'arkade') {
               // Spark, LNBits and Arkade all use payInvoice({ invoice }). For
               // Arkade this is a Boltz submarine swap.
               // The limit the transfer's review states goes to the wallet the
               // app can hold to one (feeLimitHolder); no other takes a limit.
               return fromProvider.payInvoice({
                 invoice,
-                ...(feeLimitHolder(fromType) === FEE_LIMIT_HOLDER.APP ? { feeLimitSats: unquotedFeeLimitSats(amountSats) } : {}),
+                ...(feeLimitHolder(fromType) === FEE_LIMIT_HOLDER.APP ? { feeLimitSats: unquotedFeeLimitSats(amountSats, fromType) } : {}),
                 ...(hand.key ? { idempotencyKey: hand.key } : {}),
               });
             }

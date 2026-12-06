@@ -40,11 +40,11 @@
  * Nothing here sends on its own: a payment is only handed over inside the
  * `pay` a caller passes, which runs because a person or a rule asked for it.
  */
-import { OPEN_SEND_STATE } from '../utils/openSends.js';
+import { OPEN_SEND_STATE, sendFingerprint } from '../utils/openSends.js';
 import { PAYMENT_FAILED, isUnconfirmedPayment, unconfirmedPayment } from '../utils/paymentOutcome.js';
 
 /** How an earlier try ended, as its wallet says. */
-export const SEEN = Object.freeze({ SETTLED: 'settled', FAILED: 'failed', PENDING: 'pending', UNKNOWN: 'unknown' });
+export const SEEN = Object.freeze({ SETTLED: 'settled', NEVER_SENT: 'never_sent', FAILED: 'failed', PENDING: 'pending', UNKNOWN: 'unknown' });
 
 /** Wallets that take a payment key and return the first payment for it. */
 export const knowsPaymentKeys = (walletType) => walletType === 'spark';
@@ -61,6 +61,7 @@ export function createTrackedSend({ ledger, lookup }) {
   // Records being paid by this running app: a second hand-over of the same
   // payment while the first is still out is refused, not raced.
   const inFlight = new Set();
+  const resolving = new Set();
 
   /**
    * @param {object} send what is paid: see utils/openSends.newOpenSend
@@ -71,6 +72,14 @@ export function createTrackedSend({ ledger, lookup }) {
    * @returns {Promise<object>} the wallet's result
    */
   async function trackedSend(send, pay) {
+    const key = sendFingerprint(send);
+    if (resolving.has(key))
+      throw Object.assign(new Error('This payment is already being sent'), { code: 'PAYMENT_ALREADY_SENDING', neverSent: true });
+    resolving.add(key);
+    try { return await resolveAndPay(send, pay); }
+    finally { resolving.delete(key); }
+  }
+  async function resolveAndPay(send, pay) {
     let record = ledger.find(send);
     if (record && inFlight.has(record.id)) {
       throw Object.assign(new Error('This payment is already being sent'), { code: 'PAYMENT_ALREADY_SENDING', neverSent: true });
@@ -79,7 +88,7 @@ export function createTrackedSend({ ledger, lookup }) {
     // One the wallet turned down has nothing to be asked about: it keeps its key.
     if (record && record.state !== OPEN_SEND_STATE.REFUSED) {
       const seen = await lookup(record);
-      if (seen.state === SEEN.FAILED) {
+      if (seen.state === SEEN.FAILED || seen.state === SEEN.NEVER_SENT) {
         // The earlier try was not made: this one is a new payment.
         ledger.close(record.id);
         record = null;
@@ -138,7 +147,7 @@ export function createTrackedSend({ ledger, lookup }) {
     for (const record of [...ledger.live]) {
       if (inFlight.has(record.id) || record.state === OPEN_SEND_STATE.REFUSED) continue;
       const seen = await lookup(record);
-      if (seen.state !== SEEN.SETTLED && seen.state !== SEEN.FAILED) continue;
+      if (![SEEN.SETTLED, SEEN.FAILED, SEEN.NEVER_SENT].includes(seen.state)) continue;
       ledger.close(record.id);
       try { onSeen(record, seen.state); } catch { /* the outcome stands */ }
     }

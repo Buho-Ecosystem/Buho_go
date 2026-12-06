@@ -1834,7 +1834,7 @@ export default {
         await this.loadSparkTransactionsBatch();
       } else if (this.walletStore.isActiveWalletArkade) {
         await this.loadArkadeTransactionsBatch();
-      } else if (this.walletStore.isActiveWalletLNBits) {
+      } else if (this.walletStore.isActiveWalletLNBits || this.walletStore.activeWalletType === 'lnd') {
         await this.loadLNBitsTransactionsBatch();
       } else if (this.walletStore.isActiveWalletNWC) {
         await this.loadNWCTransactionsBatch();
@@ -2068,7 +2068,8 @@ export default {
       let provider = this.walletStore.providers[activeWallet.id];
       if (!provider) {
         // Try to connect
-        await this.walletStore.connectLNBitsWallet(activeWallet.id);
+        if (activeWallet.type === 'lnd') await this.walletStore.ensureLndConnected(activeWallet.id);
+        else await this.walletStore.connectLNBitsWallet(activeWallet.id);
         provider = this.walletStore.providers[activeWallet.id];
       }
 
@@ -2088,7 +2089,7 @@ export default {
       }
 
       // Normalize and append to transactions array
-      const normalizedTransactions = lnbitsTransactions.map(tx => this.normalizeForList(tx, 'lnbits'));
+      const normalizedTransactions = lnbitsTransactions.map(tx => this.normalizeForList(tx, activeWallet.type));
 
       console.log(`LNbits batch loaded: ${normalizedTransactions.length} transactions`);
 

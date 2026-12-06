@@ -19,7 +19,7 @@ const kinds = [
   ['lnbits', 'LNbits', true, true, 'server', true],
   ['arkade', 'Arkade', true, false, 'none', true],
   ['nwc', 'NWC', true, true, 'none', true],
-  ['lnd', 'LND', true, false, null, false],
+  ['lnd', 'LND', true, true, 'app', true],
   ['future', '', false, false, null, false],
   ['constructor', '', false, false, null, false],
   [undefined, '', false, false, null, false],
@@ -27,14 +27,14 @@ const kinds = [
 
 for (const [type, label, available, lightning, holder, watched] of kinds) {
   test(`wallet decisions for ${type}`, async () => {
-    const wallet = { id: 'test', type };
+    const wallet = { id: 'test', type, ...(type === 'lnd' && { connectionData:{ permissions:['offchain:read','offchain:write','invoices:read','invoices:write'] } }) };
     assert.equal(walletTypeLabel(wallet), label);
     assert.equal(supportsWalletType(type), available);
     assert.equal(canWalletPay(type, 'lightning_invoice'), lightning);
     assert.equal(canWalletReceiveLightning(wallet), lightning);
     assert.equal(kioskWalletBlocker(wallet) === null, lightning);
     for (const grant of ['send', 'receive', 'balance', 'history', 'lookup']) {
-      assert.equal(capabilitiesOf(wallet)[grant], available && type !== 'lnd', grant);
+      assert.equal(capabilitiesOf(wallet)[grant], available, grant);
     }
     assert.equal(listPayingWallets({ wallets: [wallet] })[0].usable, lightning);
     assert.equal(feeLimitHolder(type), holder);

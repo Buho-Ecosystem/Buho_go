@@ -56,5 +56,11 @@ export default {
   "Access": "Acceso",
   "Node connection": "Conexión al nodo",
   "Yes": "Sí",
-  "No": "No"
+  "No": "No",
+  "Fee up to {amount}": "Comisión de hasta {amount}",
+  "Your node can send up to {amount}": "Tu nodo puede enviar hasta {amount}",
+  "Your node can receive up to {amount}": "Tu nodo puede recibir hasta {amount}",
+  "Your node could not find a payment route.": "Tu nodo no ha encontrado una ruta de pago.",
+  "The recipient refused the payment details.": "El destinatario ha rechazado los datos de pago.",
+  "The payment was cancelled.": "El pago se ha cancelado."
 };

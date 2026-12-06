@@ -98,6 +98,10 @@ const isWatched = (wallet) => Object.prototype.hasOwnProperty.call(PAYMENTS, wal
  * `owner` is what the store connects: the provider, or the NWC connection.
  */
 export const PAYMENTS = Object.freeze({
+  lnd: {
+    readPage: (provider, offset, limit) => provider.getTransactions({ offset, limit, invoicesOnly: true }),
+    find: (provider, paymentHash) => provider.getPayment(paymentHash, 'receive'),
+  },
   lnbits: {
     watch: (provider, onHint) => provider.watchPayments(onHint),
     readPage: (provider, offset, limit) => provider.listPayments({ offset, limit }),
@@ -547,7 +551,7 @@ export function startWalletWatch(walletStore, autoTransferStore) {
     // A wallet on its way off the phone is not watched (nor reconnected).
     wallets: () => walletStore.wallets.filter((w) => !walletStore.isRemovingWallet?.(w.id)),
     connect: (walletId) => walletStore.ensureWalletConnectedForTransfer(walletId),
-    canReadHistory: (wallet) => capabilitiesOf(wallet).history,
+    canReadHistory: (wallet) => wallet.type === 'lnd' ? capabilitiesOf(wallet).lookup : capabilitiesOf(wallet).history,
     ruleFor: (walletId) => autoTransferStore.getConfig(walletId),
     refreshBalance: (walletId) => walletStore.refreshBalance(walletId),
     ledger: receiptLedger(),

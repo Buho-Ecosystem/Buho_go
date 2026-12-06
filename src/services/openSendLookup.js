@@ -39,6 +39,16 @@ export function createOpenSendLookup(walletStore, { waitMs = PAYMENT_LOOKUP_WAIT
       const provider = await walletStore.ensureSparkConnected(record.walletId);
       return { state: STATE_OF_STATUS[await provider.sendStatusByKey(record.id)] || SEEN.UNKNOWN };
     },
+    async lnd(record) {
+      if (!record.paymentHash) return UNKNOWN;
+      const provider = await walletStore.ensureLndConnected(record.walletId);
+      const payment = await provider.outgoingPayment(record.paymentHash);
+      if (payment.status === 'never_sent') return { state: SEEN.NEVER_SENT };
+      const state = STATE_OF_STATUS[payment.status] || SEEN.UNKNOWN;
+      if (state !== SEEN.SETTLED) return { state };
+      if (payment.amount !== record.amountSats && !record.payoutKey) return UNKNOWN;
+      return { state, result: payment };
+    },
     async lnbits(record) {
       if (!record.paymentHash) return UNKNOWN;
       const provider = await walletStore.ensureLNBitsConnected(record.walletId);

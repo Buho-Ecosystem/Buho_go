@@ -45,7 +45,7 @@ export const CURRENCY_CODE = /^[A-Z]{3}$/;
  * @param {string|null} walletType
  */
 export function sendsPayoutAmount(walletType) {
-  return walletType === 'spark' || walletType === 'arkade' || walletType === 'lnbits';
+  return walletType === 'spark' || walletType === 'arkade' || walletType === 'lnbits' || walletType === 'lnd';
 }
 
 /**
