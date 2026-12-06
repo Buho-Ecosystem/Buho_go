@@ -90,5 +90,7 @@ export default {
   "Copy funding transaction ID": "ID der Eröffnungstransaktion kopieren",
   "Copy closing transaction ID": "ID der Schließtransaktion kopieren",
   "Could not copy": "Kopieren fehlgeschlagen",
-  "Channels are opened and closed on your node.": "Kanäle öffnest und schließt du auf deinem Node."
+  "Channels are opened and closed on your node.": "Kanäle öffnest und schließt du auf deinem Node.",
+  "Local balance": "Lokales Guthaben",
+  "Remote balance": "Guthaben der Gegenseite"
 };

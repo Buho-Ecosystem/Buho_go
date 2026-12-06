@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import https from 'node:https';
 import { createHash, randomBytes, X509Certificate } from 'node:crypto';
-import { cli, compose, nodes, prepare, until } from './prepare.mjs';
+import { cli, compose, nodes, prepare, until, mineRegtestBlocks } from './prepare.mjs';
 import { LndWalletProvider } from '../../src/providers/LndWalletProvider.js';
 import { readMacaroon } from '../../src/utils/lndMacaroon.js';
 
@@ -74,6 +74,8 @@ for (const { name, port } of nodes) {
     const provider = new LndWalletProvider(name, config, deps);
     await provider.connect();
     assert.equal(provider.isConnected, true);
+    if (file === 'readonly') assert.ok((await provider.listChannels()).rows.length > 0);
+    if (file === 'invoice') await assert.rejects(provider.listChannels(), /NODE_INSUFFICIENT_ACCESS/);
     if (file === 'admin') {
       assert.ok((await provider.getBalance()).balance > 0);
       const channelList = await provider.listChannels();
@@ -136,3 +138,36 @@ for (const [i, payer] of wallets.entries()) {
   }
   console.log(payer.walletId, 'tracked a held payment before and after settlement');
 }
+
+// Only this extra regtest channel is closed. The two funded fixture channels
+// stay available for subsequent payment tests and simulator runs.
+const miner = cli('lnd20', 'newaddress', 'p2wkh').address;
+const peer = cli('lnd21', 'getinfo').identity_pubkey;
+const {funding_txid: txid} = cli('lnd20', 'openchannel', '--node_key=' + peer, '--local_amt=100000');
+assert.match(txid, /^[a-f0-9]{64}$/);
+let point;
+for (const provider of wallets) {
+  await until(provider.walletId + ' opening channel', async () => {
+    const {rows, summary} = await provider.listChannels();
+    const row = rows.find(row => row.point.startsWith(txid + ':'));
+    if (row?.state !== 'Opening') return false;
+    assert.equal(summary.send, rows.filter(r => r.state === 'Online').reduce((n,r) => n + r.send, 0));
+    point = row.point;
+    return true;
+  });
+}
+mineRegtestBlocks(6, miner);
+await until('new channel can close cooperatively', () =>
+  cli('lnd20', 'listchannels').channels.some(row => row.channel_point === point && row.active));
+cli('lnd20', 'closechannel', ...point.split(':'));
+for (const provider of wallets) {
+  await until(provider.walletId + ' closing channel', async () => {
+    const {rows, summary} = await provider.listChannels();
+    const row = rows.find(row => row.point === point);
+    if (row?.state !== 'Closing') return false;
+    assert.equal(summary.send, rows.filter(r => r.state === 'Online').reduce((n,r) => n + r.send, 0));
+    return true;
+  });
+  console.log(provider.walletId, 'observed the same channel opening and closing outside spendable capacity');
+}
+mineRegtestBlocks(6, miner);

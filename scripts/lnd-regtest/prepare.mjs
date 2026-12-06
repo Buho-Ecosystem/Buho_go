@@ -38,11 +38,15 @@ export async function until(description, check) {
   throw new Error('Timed out waiting for ' + description);
 }
 
+export function mineRegtestBlocks(count, address) {
+  return bitcoin('generatetoaddress', String(count), address);
+}
+
 export async function prepare() {
   compose('up', '-d');
   for (const { name } of nodes) await until(name + ' RPC', () => cli(name, 'getinfo').identity_pubkey);
   const addresses = nodes.map(({ name }) => cli(name, 'newaddress', 'p2wkh').address);
-  const mine = (count, address = addresses[0]) => bitcoin('generatetoaddress', String(count), address);
+  const mine = (count, address = addresses[0]) => mineRegtestBlocks(count, address);
   if (Number(bitcoin('getblockcount')) < 202) {
     for (const address of addresses) mine(101, address);
     mine(2);

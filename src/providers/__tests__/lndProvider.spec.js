@@ -134,6 +134,7 @@ test('pay and recover only on verified hash, amount and proof; an ambiguous resp
     request: async (req) => {
       if (req.url.endsWith('/v1/state')) return { status: 200, body: '{"state":"SERVER_ACTIVE"}' };
       if (req.url.endsWith('/balance/channels')) return { status: 200, body: '{}' };
+      if (req.url.endsWith('/v1/channels/pending')) return {status:200,body:'{}'};
       if (req.url.includes('/v1/channels?')) return { status: 200, body: JSON.stringify({channels:[{
         active:true, local_balance:'500', remote_balance:'500', local_chan_reserve_sat:'0', remote_chan_reserve_sat:'0'
       }]}) };
@@ -196,21 +197,23 @@ test('channel details preserve the funding outpoint and keep pending funds outsi
     active:true, capacity:'1100', local_balance:'800', remote_balance:'300',
     local_chan_reserve_sat:'10', remote_chan_reserve_sat:'20', private:true, initiator:false,
   };
-  const pendingChannel = {...template, channel_point:'2'.repeat(64) + ':1', remote_node_pub:template.remote_pubkey, initiator:'INITIATOR_LOCAL'};
+  const {remote_pubkey, active, peer_alias, ...pendingFields} = template;
+  const pendingChannel = {...pendingFields, channel_point:'2'.repeat(64) + ':1', remote_node_pub:template.remote_pubkey, initiator:'INITIATOR_LOCAL'};
   const pending = {pending_open_channels:[], waiting_close_channels:[], pending_force_closing_channels:[]};
   const result = nodeChannelList([template], {...pending, pending_open_channels:[{channel:pendingChannel}]});
   assert.deepEqual(result.summary, {send:790, receive:280, offline:0, held:10});
   assert.deepEqual(result.rows.map(row => [row.state, row.opener, row.advertised]), [
     ['Online','Other node',false], ['Opening','You',false],
   ]);
-  const closing = nodeChannelList([{...template,active:false}], {
-    ...pending, pending_force_closing_channels:[{channel:template, limbo_balance:'17', closing_txid:'3'.repeat(64)}],
+  assert.ok(result.rows[1].name.endsWith(template.remote_pubkey.slice(-6)));
+  const closing = nodeChannelList([template], {
+    ...pending, pending_force_closing_channels:[{channel:{...pendingChannel,channel_point:template.channel_point}, limbo_balance:'17', closing_txid:'3'.repeat(64)}],
   });
   assert.equal(closing.rows.length, 1);
   assert.equal(closing.rows[0].state, 'Closing');
   assert.equal(closing.rows[0].locked, 17);
   assert.equal(closing.summary.send, 0);
-  assert.throws(() => nodeChannelList([template], {}), /NODE_INVALID_CHANNELS/);
+  assert.throws(() => nodeChannelList([template], {waiting_close_channels:null}), /NODE_INVALID_CHANNELS/);
 });
 
 test('a scoped or unreadable wallet cannot list channels', async () => {

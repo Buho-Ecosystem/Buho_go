@@ -5,8 +5,8 @@
       <h1>{{ $t('Channels') }}<span v-if="list"> ({{ list.rows.length }})</span></h1>
       <q-btn flat round icon="refresh" :disable="busy || !allowed" :aria-label="$t('Refresh')" @click="load()" />
     </header>
-    <q-pull-to-refresh @refresh="load">
-      <main class="channels-body">
+    <q-pull-to-refresh :disable="busy || !allowed" @refresh="load">
+      <div class="channels-body">
         <p v-if="!allowed">{{ $t('This key does not allow that action') }}</p>
         <p v-else-if="error" role="alert">{{ $t(error) }}</p>
         <q-spinner v-else-if="!list" :aria-label="$t('Loading')" />
@@ -29,7 +29,7 @@
           <h2>{{ $t('No channels yet') }}</h2>
           <p>{{ $t('Open a channel on your node to pay and receive Bitcoin.') }}</p>
         </div>
-      </main>
+      </div>
     </q-pull-to-refresh>
     <q-dialog :model-value="!!selected" position="bottom" @update:model-value="value => { if (!value) selected = null; }">
       <section v-if="selected" class="iform-sheet channel-detail" aria-labelledby="channel-name">
@@ -38,7 +38,7 @@
           <LndChannelAmounts :row="selected" />
           <div class="iform-group channel-details">
             <div class="iform-line"><span>{{ $t('Channel size') }}</span><strong>{{ amount(selected.capacity) }}</strong></div>
-            <div class="iform-line"><span>{{ $t('Held back') }}</span><strong>{{ amount(selected.held) }}</strong></div>
+            <div v-if="selected.state !== 'Closing'" class="iform-line"><span>{{ $t('Held back') }}</span><strong>{{ amount(selected.held) }}</strong></div>
             <div v-if="selected.locked != null" class="iform-line"><span>{{ $t('Awaiting settlement') }}</span><strong>{{ amount(selected.locked) }}</strong></div>
             <div v-if="selected.forceClosing" class="iform-line">{{ $t('Force close in progress') }}</div>
             <div v-if="selected.advertised != null" class="iform-line"><span>{{ $t('Shown to the network') }}</span>{{ $t(selected.advertised ? 'Yes' : 'No') }}</div>
@@ -83,12 +83,15 @@ async function load(done) {
     busy.value = true; error.value = '';
     const provider = await store.ensureLndConnected(id);
     const result = await provider.listChannels();
-    if (run === generation && allowed.value && wallet.value?.id === id) list.value = result;
+    if (run === generation && allowed.value && wallet.value?.id === id) {
+      list.value = result;
+      if (selected.value) selected.value = result.rows.find(row => row.point === selected.value.point) || null;
+    }
   } catch (e) {
-    if (run === generation) { list.value = null; error.value = lndAttention(e); }
+    if (run === generation) { list.value = selected.value = null; error.value = lndAttention(e); }
   } finally { if (run === generation) busy.value = false; if (typeof done === 'function') done(); }
 }
-watch([() => wallet.value?.connectionData, allowed], () => {
+watch([() => wallet.value?.id, () => wallet.value?.connectionData?.keyRevision, allowed], () => {
   list.value = selected.value = null;
   load();
 }, {immediate:true, flush:'sync'});
@@ -107,7 +110,7 @@ async function copy(value) {
 .channels-body { max-width:42rem; margin:auto; padding:12px 18px 48px; min-height:65vh; }
 .channels-empty { text-align:center; margin:25vh auto 0; color:var(--text-secondary); }
 .channels-list, .channel-details { margin-top:18px; }
-.channel-row { display:block; width:100%; padding:16px; border:0; border-bottom:1px solid var(--border-color); background:transparent; color:inherit; font:inherit; text-align:start; }
+.channel-row { display:block; width:100%; padding:16px; border:0; border-bottom:1px solid var(--border-card); background:transparent; color:inherit; font:inherit; text-align:start; }
 .channel-row:last-child { border-bottom:0; }
 .channel-row.inactive { color:var(--text-secondary); }
 .channel-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
