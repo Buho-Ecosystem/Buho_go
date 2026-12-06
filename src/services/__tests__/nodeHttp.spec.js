@@ -22,7 +22,7 @@ Capacitor.nativePromise ??= () => { throw new Error('unexpected bridge call'); }
 test('all node operations refuse web use before handling a credential', async () => {
   for (const action of [() => nodeRequest(options), () => peekCertificate({host:'localhost',port:8080}),
     () => setNodeSecret('wallet', 'aa'), () => getNodeSecret('wallet'), () => removeNodeSecret('wallet')]) {
-    await assert.rejects(action, /NODE_NATIVE_ONLY/);
+    await assert.rejects(action, {code:'NODE_NATIVE_ONLY'});
   }
 });
 
@@ -34,7 +34,7 @@ test('rejects invalid endpoints, trust modes, credential placement, headers and 
     {trust:{mode:'pin'}}, {trust:{mode:'pin',sha256:'AA'}}, {trust:{mode:'ignore'}},
     {method:'PUT'}, {method:'GET',body:'{}'}, {timeoutMs:0}, {headers:{Host:'other'}},
     {headers:{'Grpc-Metadata-macaroon':'not hex'}}, {headers:{Accept:'application/json\r\nX: value'}},
-  ]) await assert.rejects(nodeRequest({ ...options, ...input }), /NODE_INVALID_ARGUMENT/);
+  ]) await assert.rejects(nodeRequest({ ...options, ...input }), {code:'NODE_INVALID_ARGUMENT'});
   assert.equal(calls.length, 0);
 });
 

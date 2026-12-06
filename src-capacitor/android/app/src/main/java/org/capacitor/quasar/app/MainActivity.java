@@ -9,6 +9,7 @@ import android.util.Log;
 import androidx.core.splashscreen.SplashScreen;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.CapConfig;
 import com.getcapacitor.PluginHandle;
 
 /**
@@ -71,8 +72,12 @@ public class MainActivity extends BridgeActivity implements NfcAdapter.ReaderCal
         registerPlugin(FileExportPlugin.class);
         registerPlugin(LaunchPlugin.class);
         registerPlugin(WalletAppsPlugin.class);
-        registerPlugin(NodeSecretsPlugin.class);
-        registerPlugin(NodeHttpPlugin.class);
+        // BridgeActivity passes this same config to the bridge and its argument logger.
+        config = CapConfig.loadDefault(this);
+        if (!config.isLoggingEnabled()) {
+            registerPlugin(NodeSecretsPlugin.class);
+            registerPlugin(NodeHttpPlugin.class);
+        }
         registerPlugin(QuickAccessPlugin.class);
 
         if (SecureScreenPlugin.readPersistedPreference(this)) {

@@ -3,12 +3,16 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 const http = registerPlugin('NodeHttp');
 const secrets = registerPlugin('NodeSecrets');
 
+function nodeError(code) {
+  return Object.assign(new Error(code), { code });
+}
+
 function requireNative() {
-  if (!Capacitor.isNativePlatform()) throw new Error('NODE_NATIVE_ONLY');
+  if (!Capacitor.isNativePlatform()) throw nodeError('NODE_NATIVE_ONLY');
 }
 
 function invalid() {
-  throw new Error('NODE_INVALID_ARGUMENT');
+  throw nodeError('NODE_INVALID_ARGUMENT');
 }
 
 function parseEndpoint(raw) {
@@ -85,7 +89,7 @@ export async function setNodeSecret(id, value) {
 
 export async function getNodeSecret(id) {
   const { value } = await secrets.get({ id: secretId(id) });
-  if (value !== null && !isMacaroon(value)) throw new Error('NODE_SECRET_UNREADABLE');
+  if (value !== null && !isMacaroon(value)) throw nodeError('NODE_SECRET_UNREADABLE');
   return value;
 }
 
