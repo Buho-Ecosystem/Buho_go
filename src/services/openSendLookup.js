@@ -46,7 +46,8 @@ export function createOpenSendLookup(walletStore, { waitMs = PAYMENT_LOOKUP_WAIT
       if (payment.status === 'never_sent') return { state: SEEN.NEVER_SENT };
       const state = STATE_OF_STATUS[payment.status] || SEEN.UNKNOWN;
       if (state !== SEEN.SETTLED) return { state };
-      if (payment.amount !== record.amountSats && !record.payoutKey) return UNKNOWN;
+      const expected = record.invoiceAmountSats ?? record.amountSats;
+      if (payment.amount !== expected) return UNKNOWN;
       return { state, result: payment };
     },
     async lnbits(record) {

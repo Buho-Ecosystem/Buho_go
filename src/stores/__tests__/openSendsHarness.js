@@ -30,10 +30,10 @@ export function loadOpenSends(storage = new Map()) {
     }
     // The store saves through the storage it was built over, whatever a spec installs later.
     const persist = store._persist;
-    store._persist = function () {
+    store._persist = function (required) {
       const current = globalThis.localStorage;
       globalThis.localStorage = { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) };
-      try { persist.call(this); } finally { globalThis.localStorage = current; }
+      try { persist.call(this, required); } finally { globalThis.localStorage = current; }
     };
     return store;
   } finally {

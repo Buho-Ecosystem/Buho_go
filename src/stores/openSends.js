@@ -18,16 +18,20 @@ function storage() {
 }
 
 function load() {
-  try {
-    const parsed = JSON.parse(storage()?.getItem(OPEN_SENDS_STORAGE_KEY) || 'null');
-    return Array.isArray(parsed?.sends) ? liveOpenSends(parsed.sends) : [];
-  } catch {
-    return [];
-  }
+  const disk = storage();
+  if (!disk) throw new Error('PAYMENT_RECORD_UNAVAILABLE');
+  const raw = disk.getItem(OPEN_SENDS_STORAGE_KEY);
+  if (raw === null) return [];
+  const saved = JSON.parse(raw);
+  if (!Array.isArray(saved?.sends)) throw new Error('PAYMENT_RECORD_UNAVAILABLE');
+  return liveOpenSends(saved.sends);
 }
 
 export const useOpenSendsStore = defineStore('openSends', {
-  state: () => ({ sends: load() }),
+  state: () => {
+    try { return { sends: load(), unreadable: false }; }
+    catch { return { sends: [], unreadable: true }; }
+  },
 
   getters: {
     /** Records that still stand, oldest first. */
@@ -36,10 +40,20 @@ export const useOpenSendsStore = defineStore('openSends', {
     find: (state) => (send) => findOpenSend(state.sends, send),
     /** Whether a wallet has a payment of this context that may have been made (Auto-Transfer waits on it). */
     hasOpen: (state) => (walletId, context) => liveOpenSends(state.sends)
-      .some((record) => record.walletId === walletId && record.context === context && record.state !== OPEN_SEND_STATE.REFUSED),
+      .some((record) => record.walletId === walletId && record.context === context && ![OPEN_SEND_STATE.REFUSED, OPEN_SEND_STATE.SETTLED].includes(record.state)),
   },
 
   actions: {
+    restoreUnreadLedger() {
+      if (!this.unreadable) return;
+      try {
+        this.sends = [...load(), ...this.sends];
+        this.unreadable = false;
+      } catch {
+        throw Object.assign(new Error('PAYMENT_RECORD_UNAVAILABLE'), {neverSent:true});
+      }
+    },
+
     /**
      * Write a payment down, before its wallet is asked. Saved before this
      * returns. Where it cannot be saved the record still stands for as long
@@ -58,6 +72,7 @@ export const useOpenSendsStore = defineStore('openSends', {
       const record = this.sends.find((entry) => entry.id === id);
       if (!record) return;
       if (facts.paymentHash) record.paymentHash = facts.paymentHash;
+      if (record.walletType === 'lnd' && Number.isSafeInteger(facts.invoiceAmountSats) && facts.invoiceAmountSats > 0) record.invoiceAmountSats = facts.invoiceAmountSats;
       if (Number(facts.expiresAt) > 0) record.expiresAt = Number(facts.expiresAt);
       this._persist(record.walletType === 'lnd');
     },
@@ -79,6 +94,13 @@ export const useOpenSendsStore = defineStore('openSends', {
       this._persist();
     },
 
+    // A background lookup found settlement after the user lost the response.
+    // The next explicit retry must return that payment before a fresh invoice can be paid.
+    acknowledgeOnRetry(id) {
+      const record = this.sends.find(entry => entry.id === id);
+      if (record) { record.state = OPEN_SEND_STATE.SETTLED; this._persist(); }
+    },
+
     /** The outcome is known: the record goes. */
     close(id) {
       this.sends = this.sends.filter((entry) => entry.id !== id);
@@ -87,6 +109,7 @@ export const useOpenSendsStore = defineStore('openSends', {
 
     _persist(required = false) {
       try {
+        this.restoreUnreadLedger();
         const disk = storage();
         if (!disk && required) throw new Error('PAYMENT_RECORD_UNAVAILABLE');
         disk?.setItem(OPEN_SENDS_STORAGE_KEY, JSON.stringify({ v: 1, sends: this.sends }));

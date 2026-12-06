@@ -29,7 +29,7 @@ export const OPEN_SEND_WINDOW_MS = 60 * 60 * 1000;
  *             refusal is recognised by the wallet's wording, and the same
  *             key costs nothing when nothing left.
  */
-export const OPEN_SEND_STATE = Object.freeze({ SENDING: 'sending', UNKNOWN: 'unknown', REFUSED: 'refused' });
+export const OPEN_SEND_STATE = Object.freeze({ SENDING: 'sending', UNKNOWN: 'unknown', SETTLED: 'settled', REFUSED: 'refused' });
 
 const text = (value) => String(value ?? '').trim();
 

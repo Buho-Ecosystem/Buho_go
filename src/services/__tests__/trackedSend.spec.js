@@ -280,3 +280,48 @@ test('what names a payment, and the id it is written down under', () => {
   trackedSendsFor().trackedSend(null, (hand) => { untracked = hand.key; return Promise.resolve(); });
   assert.equal(untracked, null);
 });
+
+test('settling a lost node payment in the background preserves the receipt for an explicit retry', async () => {
+  const storage = new Map(), send = {...toAnn(), walletType:'lnd'};
+  const hash = 'ad'.repeat(32);
+  const proof = {status:'completed', paymentHash:hash, amount:send.amountSats};
+  let posted = 0;
+  let ledger = loadOpenSends(storage);
+  let tracker = createTrackedSend({ledger, lookup: async () => ({state:SEEN.SETTLED, result:proof})});
+  await assert.rejects(tracker.trackedSend(send, async hand => {
+    hand.noteInvoice({paymentHash:hash}); posted++;
+    throw unconfirmedPayment('timeout', {paymentHash:hash});
+  }));
+  await tracker.settle();
+  ledger = loadOpenSends(storage);
+  tracker = createTrackedSend({ledger, lookup: async () => ({state:SEEN.SETTLED, result:proof})});
+  assert.deepEqual(await tracker.trackedSend(send, () => { posted++; }), proof);
+  assert.equal(ledger.live.length,0);
+  assert.equal(posted,1);
+});
+
+test('a node cannot dispatch after its durable ledger or invoice hash write fails', async () => {
+  const send = {...toAnn(), walletType:'lnd'};
+  for (const failAt of [1,2]) {
+    const storage = new Map();
+    let writes = 0, posts = 0;
+    storage.set = function(key, value) {
+      if (++writes === failAt) throw new Error('device storage unavailable');
+      return Map.prototype.set.call(this,key,value);
+    };
+    const ledger = loadOpenSends(storage);
+    const tracked = createTrackedSend({ledger,lookup:async () => ({state:SEEN.UNKNOWN})});
+    await assert.rejects(tracked.trackedSend(send, async hand => {
+      hand.noteInvoice({paymentHash:'aa'.repeat(32)}); posts++;
+    }), /PAYMENT_RECORD_UNAVAILABLE/);
+    assert.equal(posts,0);
+  }
+});
+
+test('an unreadable saved ledger cannot be replaced by a fresh node payment', async () => {
+  const storage = new Map([['buhoGO_open_sends_v1', '{truncated']]);
+  const ledger = loadOpenSends(storage);
+  const tracker = createTrackedSend({ledger,lookup:async () => ({state:SEEN.UNKNOWN})});
+  await assert.rejects(tracker.trackedSend({...toAnn(), walletType:'lnd'}, () => assert.fail('dispatched')), /PAYMENT_RECORD_UNAVAILABLE/);
+  assert.equal(storage.get('buhoGO_open_sends_v1'), '{truncated');
+});
