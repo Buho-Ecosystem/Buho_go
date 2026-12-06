@@ -22,6 +22,7 @@ import * as amountFormatting from '../../utils/amountFormatting.js'
 import * as paymentAmountInput from '../../utils/paymentAmountInput.js'
 import * as amountSwitch from '../../utils/amountSwitch.js'
 import * as payingWallets from '../../utils/payingWallets.js'
+import * as firstCharacter from '../../utils/firstCharacter.js'
 import { safeBrantaUrl, brantaAvatar } from '../../utils/branta.js'
 import '../../__tests__/memoryStorage.js'
 
@@ -72,6 +73,7 @@ const baseDeps = {
   '../utils/paymentAmountInput.js': paymentAmountInput,
   '../utils/amountSwitch.js': amountSwitch,
   '../utils/payingWallets.js': payingWallets,
+  '../utils/firstCharacter.js': firstCharacter,
 }
 
 function run(code, extra = {}, deps = {}) {
