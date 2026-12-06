@@ -4862,6 +4862,7 @@ export const useWalletStore = defineStore('wallet', {
               // app can hold to one (feeLimitHolder); no other takes a limit.
               return fromProvider.payInvoice({
                 invoice,
+                ...(fromType === 'lnd' ? { amountSats } : {}),
                 ...(feeLimitHolder(fromType) === FEE_LIMIT_HOLDER.APP ? { feeLimitSats: unquotedFeeLimitSats(amountSats, fromType) } : {}),
                 ...(hand.key ? { idempotencyKey: hand.key } : {}),
               });

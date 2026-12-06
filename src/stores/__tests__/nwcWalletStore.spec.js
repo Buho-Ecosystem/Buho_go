@@ -160,6 +160,26 @@ test('an internal transfer into an NWC wallet takes the same path', async () => 
   assert.deepEqual(paid, ['lnbc210n1nwc']);
 });
 
+test('an LND transfer passes the approved amount and routing ceiling to its payer', async () => {
+  const {invoiceFor} = await import('../../utils/__tests__/lnurlPayFixtures.js');
+  const hash = 'ab'.repeat(32);
+  const invoice = invoiceFor(21, {paymentHash: hash});
+  const {store, setBalance} = receivingStore();
+  store.connectionStates.hub.nwcInstance.client.makeInvoice = async () => ({invoice, payment_hash: hash});
+  const wallet = store.wallets.find(w => w.id === 'kitty');
+  wallet.type = 'lnd';
+  const posted = [];
+  const payer = {payInvoice: async request => {
+    posted.push(request);
+    return {paymentHash: hash, status: 'completed'};
+  }};
+  setBalance(wallet.id, 5000);
+  store.ensureWalletConnectedForTransfer = async id => id === wallet.id ? payer : store.connectionStates[id].nwcInstance;
+  store.refreshWalletData = async () => {};
+  await store.transferBetweenWallets(wallet.id, 'hub', 21, 'Rent');
+  assert.deepEqual(posted, [{invoice, amountSats: 21, feeLimitSats: 3}]);
+});
+
 test('a transfer that fails keeps its code and says its amounts, so the dialog and Auto-Transfer know why', async () => {
   const { store, setBalance } = receivingStore();
   const lnbits = { payInvoice: async () => {
