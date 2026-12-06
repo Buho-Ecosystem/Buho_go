@@ -3,7 +3,7 @@ import { WalletProvider } from './WalletProvider.js';
 import { nodeRequest } from '../services/nodeHttp.js';
 import { nodeCredentials } from '../services/nodeCredentials.js';
 import { nodeAuthority } from '../utils/lndConnect.js';
-import { bytesHex, hashHex, hexBytes, safeAmount, toBase64 } from '../utils/lndCodec.js';
+import { verifiedPreimage, hashHex, hexBytes, safeAmount, toBase64 } from '../utils/lndCodec.js';
 import { invoiceMsat, invoiceSats } from '../utils/lightningInvoice.js';
 import { nodeHistory, invoiceRow, outgoingRow, paymentAmounts } from '../utils/lndHistory.js';
 import { lndAccess } from '../utils/lndMacaroon.js';
@@ -57,9 +57,8 @@ async function paymentResult(payment, expectedHash, expectedMsat) {
   if (payment.status !== 'SUCCEEDED') return { status: 'pending' };
   const { amount, amountMsat, fee } = paymentAmounts(payment);
   if (expectedMsat != null && amountMsat !== expectedMsat) throw failure('NODE_INVALID_RESPONSE');
-  const preimage = hashHex(payment.payment_preimage);
-  const proof = bytesHex(new Uint8Array(await crypto.subtle.digest('SHA-256', hexBytes(preimage))));
-  if (proof !== expectedHash) throw failure('NODE_INVALID_RESPONSE');
+  const preimage = verifiedPreimage(payment.payment_preimage, expectedHash);
+  if (!preimage) throw failure('NODE_INVALID_RESPONSE');
   return { status: 'completed', paymentHash: expectedHash, preimage, amount, fee };
 }
 
@@ -230,9 +229,8 @@ export class LndWalletProvider extends WalletProvider {
       if (hashHex(row.r_hash) !== hash) throw failure('NODE_INVALID_RESPONSE');
       let preimage = null;
       if (row.state === 'SETTLED' && row.r_preimage && !row.is_amp) {
-        preimage = hashHex(row.r_preimage);
-        const proof = bytesHex(new Uint8Array(await crypto.subtle.digest('SHA-256', hexBytes(preimage))));
-        if (proof !== hash) throw failure('NODE_INVALID_RESPONSE');
+        preimage = verifiedPreimage(row.r_preimage, hash);
+        if (!preimage) throw failure('NODE_INVALID_RESPONSE');
       }
       return {
         paid: row.state === 'SETTLED',
