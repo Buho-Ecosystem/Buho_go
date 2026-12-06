@@ -1332,7 +1332,8 @@ async function loadOnchainQuotes() {
     let entry
     try {
       requirePayer()
-      const provider = walletStore.getProvider(walletId)
+      const provider = await walletStore.ensureWalletConnectedForTransfer(walletId)
+      requirePayer()
       const tiers = await provider.getWithdrawalFeeQuote(getContactAmount(contact), contact.address || contact.lightningAddress)
       // Medium speed, as before: batch rows have no fee picker.
       const quote = tiers?.medium
@@ -1546,6 +1547,14 @@ async function startBatch() {
       requirePayer()
       const address = result.contact.address || result.contact.lightningAddress
       const addressType = result.contact.addressType || 'lightning'
+
+      if (!Object.prototype.hasOwnProperty.call(BATCH_TARGET_FIELD, addressType)
+        || (['bitcoin', 'spark'].includes(addressType) && walletType !== WALLET_TYPES.SPARK)
+        || (addressType === 'arkade' && walletType !== WALLET_TYPES.ARKADE)) {
+        result.status = 'skipped'
+        result.error = t(addressType === 'arkade' ? 'Requires Arkade' : ['bitcoin', 'spark'].includes(addressType) ? 'Requires Spark' : 'Unknown type')
+        continue
+      }
 
       // Written down before the wallet is asked, and handed over through the
       // one tracked send: a row tried again never pays twice, also after the

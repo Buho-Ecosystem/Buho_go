@@ -240,7 +240,7 @@ test('selection, balance, exit checks and an on-chain quote belong to the wallet
   assert.equal(h.state.batchCost.ready, true)
   await h.state.startBatch()
   assert.equal(h.paid('withdrawToL1')[0][1].feeQuoteId, 'first-wallet-quote')
-  assert.deepEqual(h.paid('connect'), [['connect', 'wallet']])
+  assert.deepEqual(h.paid('connect'), [['connect', 'wallet'], ['connect', 'wallet']])
   assert.equal(h.paid('metadata')[0][1].walletId, 'wallet')
   assert.deepEqual(h.paid('refresh'), [['refresh', 'wallet']])
 })
