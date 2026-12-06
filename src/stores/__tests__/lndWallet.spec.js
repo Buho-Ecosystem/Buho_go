@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHarness } from './sparkWalletHarness.js';
-import { nodeAuthority } from '../../utils/lndConnect.js';
+import { nodeAuthority, nodeBackupRecord } from '../../utils/lndConnect.js';
 import { WALLET_TYPES, inferWalletType } from '../../utils/walletKinds.js';
 
 export function nodeStore({pubkey = () => '02' + 'de'.repeat(32)} = {}) {
@@ -29,7 +29,7 @@ export function nodeStore({pubkey = () => '02' + 'de'.repeat(32)} = {}) {
   });
   const result = createHarness({validate: true, deps: {
     vue: { markRaw: v => v, toRaw: v => v },
-    '../utils/lndConnect.js': {nodeAuthority},
+    '../utils/lndConnect.js': {nodeAuthority, nodeBackupRecord},
     '../providers/WalletFactory': {WALLET_TYPES, inferWalletType, createWalletProvider: make},
     '../services/nodeCredentials.js': creds,
   }});
