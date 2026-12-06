@@ -191,7 +191,7 @@ export class LndWalletProvider extends WalletProvider {
       const record = await this.rpc('/v2/router/send', { body, streamed: true, timeoutMs: 75000 });
       result = await paymentResult(record, hash, expectedMsat);
     } catch (error) {
-      if (error.rejectedBeforeDispatch || ['NODE_RECONNECT', 'NODE_TLS_ERROR'].includes(error.code)) throw error;
+      if (error.rejectedBeforeDispatch || error.code === 'NODE_RECONNECT') throw error;
       if (error.code !== 'NODE_ALREADY_SENT')
         throw unconfirmedPayment('Payment not confirmed', { paymentHash: hash });
       try {
