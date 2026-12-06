@@ -15,7 +15,7 @@ import { forgetNodeCredentials, nodeCredentials, saveNodeCredentials } from '../
 import { nodeAuthority, nodeBackupRecord } from '../utils/lndConnect.js';
 import { createNwcProvider } from '../services/nwcClient.js';
 import { parseNwcConnection } from '../utils/nwcConnection.js';
-import { capabilitiesOf, openSendFactsOf, cleanWalletText, nip47Methods, spendingLimitFrom, suggestedWalletName, walletAddressOf, walletKeyOf } from '../utils/nwcWallet.js';
+import { capabilitiesOf, openSendFactsOf, readInvoice, cleanWalletText, nip47Methods, spendingLimitFrom, suggestedWalletName, walletAddressOf, walletKeyOf } from '../utils/nwcWallet.js';
 import { NWC_ERROR, isNotOffered, isRelayFailure, nwcError } from '../utils/nwcErrors.js';
 import { isConnectionEnded } from '../utils/connectionEnded.js';
 import { probeNwcConnection } from '../services/nwcProbe.js';
@@ -4635,7 +4635,7 @@ export const useWalletStore = defineStore('wallet', {
      */
     async payLndPurchase(walletId, invoice, amountSats) {
       const payment = { invoice };
-      const facts = openSendFactsOf(invoice);
+      const facts = readInvoice(invoice);
       if (!facts?.paymentHash) throw new Error('NODE_INVALID_INVOICE');
       const send = describeSend({ walletId, walletType:'lnd', payment, invoice:facts, amountSats, context:'purchase' });
       return this.trackedSend(send, async () => {
