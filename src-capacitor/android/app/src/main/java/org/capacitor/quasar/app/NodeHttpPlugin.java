@@ -26,6 +26,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
+import java.security.cert.CertPathValidatorException;
 import java.security.cert.X509Certificate;
 import java.util.Collections;
 import java.util.HashSet;
@@ -36,11 +37,13 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
@@ -51,6 +54,7 @@ import okhttp3.Authenticator;
 import okhttp3.Call;
 import okhttp3.ConnectionPool;
 import okhttp3.CookieJar;
+import okhttp3.EventListener;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -66,6 +70,7 @@ import okio.BufferedSource;
 public class NodeHttpPlugin extends Plugin {
     private static final int CONNECT_MS = 10000;
     private static final int BYTE_LIMIT = 8 * 1024 * 1024;
+    private static final Pattern TRACK_PATH = Pattern.compile("/v2/router/track/[^/]+/?");
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(32));
     private final OkHttpClient system = new OkHttpClient.Builder()
@@ -86,34 +91,52 @@ public class NodeHttpPlugin extends Plugin {
         Refusal(String code) { this.code = code; }
     }
 
-    private void run(PluginCall call, Operation operation) {
-        try {
-            workers.execute(() -> {
-                try {
-                    call.resolve(operation.run());
-                } catch (Refusal e) {
-                    call.reject("Node request refused", e.code);
-                } catch (IllegalArgumentException e) {
-                    call.reject("Invalid node request", "NODE_INVALID_ARGUMENT");
-                } catch (InterruptedIOException e) {
-                    call.reject("Node request timed out", "NODE_TIMEOUT");
-                } catch (SSLException | GeneralSecurityException e) {
-                    call.reject("Node certificate could not be verified", "NODE_TLS_ERROR");
-                } catch (CharacterCodingException e) {
-                    call.reject("Invalid node response", "NODE_INVALID_RESPONSE");
-                } catch (Exception e) {
-                    // The exchange may already have reached the node. Never repeat it here.
-                    call.reject("Node request could not be completed", "NODE_NETWORK_ERROR");
-                }
-            });
-        } catch (RejectedExecutionException e) {
+    private static final class PendingCall implements Runnable {
+        private final PluginCall call;
+        private final Operation operation;
+
+        PendingCall(PluginCall call, Operation operation) {
+            this.call = call;
+            this.operation = operation;
+        }
+
+        void rejectUnavailable() {
             call.reject("Node request unavailable", "NODE_NETWORK_ERROR");
+        }
+
+        @Override public void run() {
+            try {
+                call.resolve(operation.run());
+            } catch (Refusal e) {
+                call.reject("Node request refused", e.code);
+            } catch (IllegalArgumentException e) {
+                call.reject("Invalid node request", "NODE_INVALID_ARGUMENT");
+            } catch (InterruptedIOException e) {
+                call.reject("Node request timed out", "NODE_TIMEOUT");
+            } catch (CharacterCodingException e) {
+                call.reject("Invalid node response", "NODE_INVALID_RESPONSE");
+            } catch (Exception e) {
+                // The exchange may already have reached the node. Never repeat it here.
+                call.reject("Node request could not be completed", "NODE_NETWORK_ERROR");
+            }
+        }
+    }
+
+    private void run(PluginCall call, Operation operation) {
+        PendingCall pending = new PendingCall(call, operation);
+        try {
+            workers.execute(pending);
+        } catch (RejectedExecutionException e) {
+            pending.rejectUnavailable();
         }
     }
 
     @Override
     protected void handleOnDestroy() {
-        workers.shutdownNow();
+        for (Runnable queued : workers.shutdownNow()) {
+            ((PendingCall) queued).rejectUnavailable();
+        }
+        system.dispatcher().cancelAll();
     }
 
     @PluginMethod
@@ -160,12 +183,34 @@ public class NodeHttpPlugin extends Plugin {
         return url;
     }
 
+    // OkHttp checks the chain, pin and hostname before starting the request headers.
+    // A TLS failure after that point can be the loss of an already-dispatched payment.
+    static final class Dispatch extends EventListener {
+        private boolean headersStarted;
+
+        @Override public void requestHeadersStart(Call call) { headersStarted = true; }
+
+        boolean rejectedCertificate(SSLException error) {
+            return !headersStarted && certificateFailure(error);
+        }
+    }
+
+    private static boolean certificateFailure(SSLException error) {
+        if (error instanceof SSLPeerUnverifiedException) return true;
+        if (!(error instanceof SSLHandshakeException)) return false;
+        for (Throwable cause = error.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof CertificateException || cause instanceof CertPathValidatorException) return true;
+        }
+        return false;
+    }
+
     private JSObject exchange(PluginCall call) throws Exception {
         HttpUrl url = endpoint(call.getString("url"));
         String method = call.getString("method");
         require("GET".equals(method) || "POST".equals(method));
         int timeout = number(call, "timeoutMs", 120000);
-        OkHttpClient.Builder client = system.newBuilder()
+        Dispatch dispatch = new Dispatch();
+        OkHttpClient.Builder client = system.newBuilder().eventListener(dispatch)
                 .readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS)
                 .callTimeout(CONNECT_MS + timeout, TimeUnit.MILLISECONDS);
         JSObject trust = call.getObject("trust");
@@ -223,7 +268,7 @@ public class NodeHttpPlugin extends Plugin {
                 }
             }
             boolean track = response.code() == 200 && "GET".equals(method)
-                    && url.encodedPath().startsWith("/v2/router/track/");
+                    && TRACK_PATH.matcher(url.uri().getPath()).matches();
             String text;
             if (track) {
                 try {
@@ -235,6 +280,9 @@ public class NodeHttpPlugin extends Plugin {
                 text = read(response.body());
             }
             return new JSObject().put("status", response.code()).put("headers", resultHeaders).put("body", text);
+        } catch (SSLException e) {
+            if (dispatch.rejectedCertificate(e)) throw new Refusal("NODE_TLS_ERROR");
+            throw e;
         }
     }
 
@@ -351,6 +399,7 @@ public class NodeHttpPlugin extends Plugin {
             der = session.getPeerCertificates()[0].getEncoded();
             trusted = system.hostnameVerifier().verify(host, session);
         } catch (SSLHandshakeException rejected) {
+            if (!certificateFailure(rejected)) throw rejected;
             // A failed system handshake hides the chain. Capture the presented leaf
             // in a new handshake whose trust manager always aborts before application data.
             LeafCheck capture = new LeafCheck(null);
