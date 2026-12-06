@@ -93,7 +93,8 @@ export function readMacaroon(encoded) {
 }
 
 export function lndAccess(permissions = []) {
-  const has = (rule) => permissions.includes(rule);
+  const grants = Array.isArray(permissions) ? permissions.filter((p) => typeof p === 'string') : [];
+  const has = (rule) => grants.includes(rule);
   return {
     see: has('offchain:read'),
     balance: has('offchain:read'),
@@ -101,9 +102,9 @@ export function lndAccess(permissions = []) {
     lookup: has('invoices:read'),
     receive: has('invoices:read') && has('invoices:write'),
     send: has('offchain:write'),
-    manage: permissions.some(
+    manage: grants.some(
       (p) =>
-        p === 'macaroon:generate' ||
+        p === 'macaroon:generate' || p.startsWith('uri:') ||
         (p.endsWith(':write') && !['offchain:write', 'invoices:write'].includes(p)),
     ),
   };

@@ -1,5 +1,11 @@
 import { hashHex, safeAmount, uint64 } from './lndCodec.js';
 
+export function paymentAmounts(row) {
+  const amountMsat = row.value_msat == null ? uint64(row.value_sat) * 1000n : uint64(row.value_msat);
+  const feeMsat = row.fee_msat == null ? uint64(row.fee_sat) * 1000n : uint64(row.fee_msat);
+  return { amountMsat, amount: safeAmount((amountMsat + 999n) / 1000n), fee: safeAmount((feeMsat + 999n) / 1000n) };
+}
+
 export function invoiceRow(row) {
   const hash = hashHex(row.r_hash);
   return {
@@ -14,18 +20,19 @@ export function invoiceRow(row) {
     bolt11: row.payment_request,
     description: row.memo || '',
     expiry: safeAmount(row.expiry),
-    preimage: row.state === 'SETTLED' ? hashHex(row.r_preimage) : null,
+    preimage: row.state === 'SETTLED' && row.r_preimage ? hashHex(row.r_preimage) : null,
   };
 }
 
 export function outgoingRow(row) {
   const hash = hashHex(row.payment_hash);
+  const { amount, fee } = paymentAmounts(row);
   return {
     id: 'out-' + hash,
     paymentHash: hash,
     type: 'send',
-    amount: safeAmount(row.value_sat),
-    fee: safeAmount(row.fee_sat),
+    amount,
+    fee,
     timestamp: Number(uint64(row.creation_time_ns) / 1000000000n),
     status: row.status === 'SUCCEEDED' ? 'completed' : row.status === 'FAILED' ? 'failed' : 'pending',
     bolt11: row.payment_request,
@@ -51,7 +58,8 @@ async function* historyList(rpc, incoming, pageSize) {
       const index = uint64(row[field]);
       if (index === 0n || (cursor !== 0n && index >= cursor)) throw new Error('NODE_INVALID_HISTORY');
       cursor = index;
-      yield incoming ? invoiceRow(row) : outgoingRow(row);
+      if (!incoming || ['SETTLED', 'ACCEPTED'].includes(row.state))
+        yield incoming ? invoiceRow(row) : outgoingRow(row);
     }
     if (rows.length < pageSize) return;
   }

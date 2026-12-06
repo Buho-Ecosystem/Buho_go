@@ -37,6 +37,7 @@ export function hashHex(value) {
 
 // Keep cursors, nanosecond times and channel ids exact. Convert only figures the UI can represent.
 export function uint64(value) {
+  if (!['string', 'bigint', 'number'].includes(typeof value)) throw new Error('NODE_INVALID_INTEGER');
   if (typeof value === 'number' && !Number.isSafeInteger(value)) throw new Error('NODE_INVALID_INTEGER');
   if (!/^\d{1,20}$/.test(String(value))) throw new Error('NODE_INVALID_INTEGER');
   const result = BigInt(value);

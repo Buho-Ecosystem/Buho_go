@@ -48,13 +48,16 @@ function timestampWords(seconds) {
  * amount. It carries a plain description, or `descriptionHash` (hex) in its
  * place, and was made at `createdAt` (seconds).
  */
-export function invoiceFor(sats, { msat = sats * 1000, descriptionHash = null, createdAt = INVOICE_TIME } = {}) {
+export function invoiceFor(sats, { msat = sats * 1000, descriptionHash = null, paymentHash = null, createdAt = INVOICE_TIME } = {}) {
   const fields = descriptionHash
     ? [...FIELDS.filter(({ type }) => type !== DESCRIPTION_TAG), { type: DESCRIPTION_HASH_TAG, data: bech32.toWords(hexToBytes(descriptionHash)) }]
     : FIELDS;
   const words = [
     ...timestampWords(createdAt),
-    ...fields.flatMap(({ type, data }) => [type, data.length >> 5, data.length & 31, ...data]),
+    ...fields.flatMap(({ type, data }) => {
+      const field = type === 1 && paymentHash ? bech32.toWords(hexToBytes(paymentHash)) : data;
+      return [type, field.length >> 5, field.length & 31, ...field];
+    }),
     ...SIGNATURE,
   ];
   // `p` is a tenth of a millisat, so any millisat amount can be written.

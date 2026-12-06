@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import https from 'node:https';
-import { X509Certificate } from 'node:crypto';
-import { cli, compose, nodes, prepare } from './prepare.mjs';
+import { createHash, randomBytes, X509Certificate } from 'node:crypto';
+import { cli, compose, nodes, prepare, until } from './prepare.mjs';
 import { LndWalletProvider } from '../../src/providers/LndWalletProvider.js';
 import { readMacaroon } from '../../src/utils/lndMacaroon.js';
 
@@ -36,6 +36,10 @@ for (const { name, port } of nodes) {
           res.setEncoding('utf8');
           res.on('data', (chunk) => {
             data += chunk;
+            if (method === 'GET' && url.includes('/v2/router/track/') && res.statusCode === 200 && data.includes('\n')) {
+              resolve({ status: res.statusCode, headers: res.headers, body: data.split('\n')[0] });
+              res.destroy();
+            }
           });
           res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: data }));
           res.on('error', reject);
@@ -45,6 +49,14 @@ for (const { name, port } of nodes) {
       req.on('error', reject);
       req.end(body);
     });
+  const grants = ['info:read', 'offchain:read', 'offchain:write', 'invoices:read', 'invoices:write'];
+  for (const timed of [false, true]) {
+    const key = cmd('lncli', '--network=regtest', 'bakemacaroon', ...(timed ? ['--timeout=600'] : []), ...grants);
+    const decoded = readMacaroon(key);
+    assert.deepEqual([...decoded.permissions].sort(), [...grants].sort());
+    if (timed) assert.ok(decoded.expiresAt > Date.now() && decoded.expiresAt <= Date.now() + 601000);
+    else assert.equal(decoded.expiresAt, null);
+  }
   for (const file of ['admin', 'readonly', 'invoice']) {
     const decoded = readMacaroon(keyFor(file));
     const expected = cli(name, 'printmacaroon', '--macaroon_file=' + keyDir + file + '.macaroon');
@@ -98,4 +110,25 @@ for (const [i, payer] of wallets.entries()) {
   assert.notEqual(firstPage[0].id, secondPage[0]?.id);
   assert.equal((await payer.getPayment(invoice.paymentHash)).paymentHash, invoice.paymentHash);
   console.log(payer.walletId, 'paid, tracked and verified a settled receipt');
+}
+
+// A held payment exercises a live stream which has headers and an in-flight
+// update but no final payment yet. Tracking must return promptly enough to reconcile it.
+for (const [i, payer] of wallets.entries()) {
+  const receiver = nodes[1 - i].name;
+  const preimage = randomBytes(32);
+  const hash = createHash('sha256').update(preimage).digest('hex');
+  const held = cli(receiver, 'addholdinvoice', hash, '50');
+  const send = payer.payInvoice({ invoice: held.payment_request, feeLimitSats: 3 });
+  // Keep the rejection handled while the fixture looks up the pending state.
+  send.catch(() => {});
+  try {
+    await until('in-flight hold', async () => (await payer.outgoingPayment(hash)).status === 'pending');
+    cli(receiver, 'settleinvoice', preimage.toString('hex'));
+    assert.equal((await send).preimage, preimage.toString('hex'));
+    assert.equal((await payer.outgoingPayment(hash)).status, 'completed');
+  } finally {
+    try { cli(receiver, 'cancelinvoice', hash); } catch { /* Already settled. */ }
+  }
+  console.log(payer.walletId, 'tracked a held payment before and after settlement');
 }

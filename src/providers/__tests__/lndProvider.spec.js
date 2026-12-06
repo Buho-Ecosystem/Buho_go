@@ -81,7 +81,7 @@ test('history consumes each source with its own cursor across interleaved pages'
       ? {
           add_index: String(n),
           r_hash: n.toString(16).padStart(64, '0'),
-          state: 'OPEN',
+          state: 'ACCEPTED',
           value: '5',
           expiry: '600',
           creation_date: String(2 * n),
@@ -111,4 +111,64 @@ test('history consumes each source with its own cursor across interleaved pages'
   );
   assert.equal(new Set(rows.map((r) => r.id)).size, 10);
   assert.equal(paths.filter((p) => p.includes('index_offset=2')).length, 2);
+});
+
+test('pay and recover only on verified hash, amount and proof; an ambiguous response never triggers another send', async () => {
+  const { invoiceFor } = await import('../../utils/__tests__/lnurlPayFixtures.js');
+  const preimage = '42'.repeat(32);
+  const paymentHash = bytesHex(new Uint8Array(await crypto.subtle.digest('SHA-256', hexBytes(preimage))));
+  const invoice = invoiceFor(0, { paymentHash });
+  const settled = {
+    payment_hash: paymentHash, payment_preimage: preimage, status: 'SUCCEEDED',
+    value_msat: '100000', fee_msat: '1100',
+  };
+  const duplicate = { status: 409, body: JSON.stringify({ message: 'already paid' }) };
+  const stream = (row) => ({ status: 200, body: JSON.stringify({ result: row }) + '\n' });
+  const trust = { mode: 'system' };
+  const config = { host: 'node.home', port: 8080, permissions: ['offchain:read', 'offchain:write'], trust };
+  const posts = [];
+  let replies = [];
+  const provider = new LndWalletProvider('test', config, {
+    credentials: async () => ({ macaroon: 'aaaa', trust }),
+    request: async (req) => {
+      if (req.url.endsWith('/v1/state')) return { status: 200, body: '{"state":"SERVER_ACTIVE"}' };
+      if (req.url.endsWith('/balance/channels')) return { status: 200, body: '{}' };
+      if (req.method === 'POST') posts.push(JSON.parse(req.body));
+      const response = replies.shift();
+      if (response instanceof Error) throw response;
+      assert.ok(response);
+      return response;
+    },
+  });
+  await provider.connect();
+  const pay = (feeLimitSats) => provider.payInvoice({ invoice, amountSats: 100, feeLimitSats });
+  await assert.rejects(pay(), /NODE_FEE_LIMIT_CHANGED/);
+  config.expiresAt = Date.now() - 1;
+  await assert.rejects(pay(3), /NODE_ACCESS_DENIED/);
+  assert.equal(posts.length, 0);
+  delete config.expiresAt;
+  replies = [duplicate, stream(settled)];
+  assert.deepEqual(await pay(3), { status: 'completed', amount: 100, paymentHash, preimage, fee: 2 });
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0], { payment_request: invoice, amt: '100', fee_limit_sat: '3', timeout_seconds: 60, no_inflight_updates: true });
+  for (const responses of [
+    [duplicate, stream({ ...settled, value_msat: '99000' })],
+    [stream({ ...settled, payment_preimage: 'dd'.repeat(32) })],
+    [duplicate, new Error('dropped')],
+    [new Error('client timed out')],
+  ]) {
+    replies = responses;
+    const before = posts.length;
+    await assert.rejects(pay(3), { code: 'PAYMENT_UNCONFIRMED', paymentHash });
+    assert.equal(posts.length, before + 1);
+  }
+  replies = [stream({ payment_hash: paymentHash, status: 'FAILED', failure_reason: 'FAILURE_REASON_NO_ROUTE' })];
+  await assert.rejects(pay(3), { code: 'PAYMENT_FAILED', paymentHash });
+  replies = [stream({ payment_hash: paymentHash, status: 'INITIATED' }), stream(settled),
+    { status: 404, body: JSON.stringify({ error: { code: 5, message: "payment isn't initiated" } }) },
+    { status: 404, body: '{}' }];
+  assert.equal((await provider.outgoingPayment(paymentHash)).status, 'pending');
+  assert.equal((await provider.outgoingPayment(paymentHash)).status, 'completed');
+  assert.equal((await provider.outgoingPayment(paymentHash)).status, 'never_sent');
+  await assert.rejects(provider.outgoingPayment(paymentHash), /NODE_RPC_ERROR/);
 });

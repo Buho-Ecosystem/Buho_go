@@ -3424,6 +3424,7 @@ export const useWalletStore = defineStore('wallet', {
 
     async addLndWallet(connection, name) {
       const {host,port,permissions,caveats,expiresAt,macaroon,trust} = connection;
+      if (!trust || !['pin', 'system'].includes(trust.mode)) throw new Error('NODE_INVALID_TRUST');
       const origin = nodeAuthority(host,port);
       if (this.wallets.some(w => w.type === 'lnd' && nodeAuthority(w.connectionData.host,w.connectionData.port) === origin)) {
         throw codedError('WALLET_ALREADY_CONNECTED', 'This node is already connected');
@@ -3444,7 +3445,8 @@ export const useWalletStore = defineStore('wallet', {
         await this._saveAddedWallets([wallet],previous);
       } catch (error) {
         try { await forgetNodeCredentials(id,connectionData); }
-        finally { if (this.wallets.some(w => w.id === id)) await this._undoAdd([wallet],previous); }
+        catch { /* The add failed. The new id is never reused. */ }
+        if (this.wallets.some(w => w.id === id)) await this._undoAdd([wallet],previous);
         throw error;
       }
       this._noteWalletsChanged();
