@@ -1064,6 +1064,8 @@ export default {
       serverFeeLimitSats: null,
       // Why the fee check reached no server, said before the slide.
       nodeSendLimit: null,
+      // The node the limit was read for: a new amount for the same payer keeps it.
+      nodeLimitWalletId: null,
       connectionNotice: '',
       isEstimatingFee: false,
       arkadeFeeQuote: null,
@@ -2783,6 +2785,8 @@ export default {
       {
         flush: 'sync',
         handler(next, previous) {
+          // Another payment reads its node's limit afresh; a new amount on the same one does not.
+          if (next !== previous) this.nodeLimitWalletId = null;
           if (previous?.type === 'lnurl_withdraw' && next !== previous && this.withdrawSheetIsBusy) {
             this.resetWithdrawState();
             if (next?.type !== 'lnurl_withdraw') this.showWithdrawSheet = false;
@@ -7245,7 +7249,12 @@ export default {
       // still in flight for the previous payment or paying wallet: the last
       // call wins.
       this._feeEstimateRun = (this._feeEstimateRun || 0) + 1;
-      this.nodeSendLimit = null;
+      // A node's limit is read once per payer and payment, not on every keystroke.
+      const payerId = this.pendingPayment ? this.getSendingWallet()?.id : null;
+      if (this.nodeLimitWalletId !== payerId) {
+        this.nodeSendLimit = null;
+        this.nodeLimitWalletId = null;
+      }
       this.estimatedFee = null;
       this.estimatedFeeIsGuess = false;
       this.serverFeeLimitSats = null;
@@ -7263,11 +7272,14 @@ export default {
 
       if (walletType === 'lnd') {
         const run = this._feeEstimateRun, id = this.getSendingWallet()?.id;
+        if (this.nodeLimitWalletId === id) return;
         try {
           const provider = await this.walletStore.ensureLndConnected(id);
           const limits = await provider.channelLimits();
-          if (run === this._feeEstimateRun && limits)
+          if (run === this._feeEstimateRun && limits) {
             this.nodeSendLimit = maxNodePayment(limits.send);
+            this.nodeLimitWalletId = id;
+          }
         } catch (error) {
           if (run === this._feeEstimateRun) this.connectionNotice = this.$t(lndAttention(error));
         }
