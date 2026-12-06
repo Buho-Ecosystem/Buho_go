@@ -22,6 +22,7 @@ import refundAddress from './refundAddress.js';
 import tillCodes from './tillCodes.js';
 import kioskPos from './kioskPos.js';
 import settingsLayout from './settingsLayout.js';
+import contacts from './contacts.js';
 export default {
   ...lightningAddress,
   ...emoji,
@@ -85,6 +86,7 @@ export default {
   ...tillCodes,
   ...kioskPos,
   ...settingsLayout,
+  ...contacts,
   // Spend: Bitrefill door
   "Gift cards, mobile top-ups and more": "Tarjetas regalo, recargas móviles y más",
   "Bitrefill is on its way": "Bitrefill está en camino",
@@ -2252,8 +2254,6 @@ export default {
   "Feature-rich open-source Android client.": "Cliente Android de código abierto con muchas funciones.",
   "Lightweight mobile client built for quick browsing.": "Cliente móvil ligero diseñado para navegar rápido.",
   "Browse and post from any browser. No install needed.": "Navega y publica desde cualquier navegador. Sin necesidad de instalar.",
-  "iOS, Android": "iOS, Android",
-  "Android": "Android",
   "Tap to show again": "Toca para mostrar de nuevo",
   "Anyone with this key controls your profile. Keep it private.": "Quien tenga esta clave controla tu perfil. Mantenla privada.",
   "Use your profile instead of passwords.": "Usa tu perfil en lugar de contraseñas.",
@@ -2917,7 +2917,6 @@ export default {
   "These Nostr apps can use the same public profile. Only enter your secret key in an app you chose and trust.": "Estas apps Nostr pueden usar el mismo perfil público. Introduce tu clave secreta solo en una app que hayas elegido y en la que confíes.",
   "{site} still keeps your publicly shareable npub. Removing it here only clears the record on your phone.": "{site} conserva tu npub público para compartir. Al quitarlo aquí solo se borra el registro de tu dispositivo.",
   "Profile apps": "Apps de perfil",
-  "Web app": "App web",
   "One peaceful place for your day, your people and your ideas.": "Un lugar tranquilo para tu día, tu gente y tus ideas.",
   // ─── Depósitos Bitcoin instantáneos ───
   "Add now": "Añadir ahora",
@@ -2993,16 +2992,12 @@ export default {
   "Only for an app you trust": "Solo para una app de confianza",
   "Show secret key": "Mostrar clave secreta",
   "Hide secret key": "Ocultar clave secreta",
-  "Your card works in other apps": "Tu tarjeta funciona en otras apps",
   "This is what people see when they find or scan you.": "Esto es lo que ve la gente cuando te encuentra o te escanea.",
   "New identity": "Nueva identidad",
   "The same 12 words recover this identity too.": "Las mismas 12 palabras recuperan también esta identidad.",
   "Copy one contact into the new identity.": "Copiar un contacto a la nueva identidad.",
   "Copy {n} contacts into the new identity.": "Copiar {n} contactos a la nueva identidad.",
   "Creating your identity…": "Creando tu identidad…",
-  "how apps and people find you.": "así te encuentran las apps y la gente.",
-  "how you sign in as you.": "así inicias sesión como tú.",
-  "Sign in with it in an app you trust and your name, photo and contacts come with you. No new account, no password.": "Inicia sesión con ella en una app de confianza y tu nombre, tu foto y tus contactos van contigo. Sin cuenta nueva, sin contraseña.",
   "Apps to try": "Apps para probar",
   "Help": "Ayuda",
   "The words that back up every identity here": "Las palabras que respaldan cada identidad aquí",

@@ -648,12 +648,8 @@
             />
           </div>
           <div class="save-contact-address" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'">
-            <Icon
-              :icon="saveContactData.service ? 'tabler:building-store' : (saveContactData.addressType === 'spark' ? 'tabler:flame' : 'tabler:bolt')"
-              width="16" height="16"
-              :style="saveContactData.service ? null : { color: saveContactData.addressType === 'spark' ? '#4caf50' : '#ffc107' }"
-              class="q-mr-xs"
-            />
+            <Icon v-if="saveContactData.service" icon="tabler:building-store" width="16" height="16" class="q-mr-xs" />
+            <PaymentMark v-else class="q-mr-xs" :address-type="saveContactData.addressType" :address="saveContactData.address" :size="14" />
             <span class="address-preview">{{ saveContactData.service ? saveContactData.service.domain : truncateAddress(saveContactData.address) }}</span>
           </div>
 
@@ -717,7 +713,7 @@ import { bitcoinDustLimit } from '../utils/bitcoinDust.js';
 import { USE_ALL, capToRecipient, useAllByQuote, useAllKeepingAllowance, useAllPlan } from '../utils/useAll.js';
 import { diagnoseConnection } from '../utils/connectivity.js';
 import { counterpartyError, isCounterpartyError, keepOrigin } from '../utils/errorOrigin.js';
-import { PAY_REQUEST_ERROR, fetchPayRequest, lightningAddressUrl, payoutCeilingSats, readPayRequest, requestPayInvoice } from '../utils/lnurlPay.js';
+import { PAY_REQUEST_ERROR, fetchAddressPayRequest, fetchPayRequest, lightningAddressUrl, payoutCeilingSats, readPayRequest, requestPayInvoice } from '../utils/lnurlPay.js';
 import {parsePayRequestMetadata, serviceTitle, normalizeServiceImage, serviceIdentity} from '../utils/lnurlMetadata.js';
 import {isLightningInvoice as isLightningInvoiceShared, isLightningAddress as isLightningAddressShared, stripWrapperScheme, nativeRailsFromBip21, canonicalLnurl, lnurlDomain, lnurlToUrl} from '../utils/addressUtils.js';
 // One rule for "what is this string", shared with the Send field and the
@@ -797,6 +793,8 @@ import WalletBrandMark from '../components/WalletBrandMark.vue';
 import WalletSwitcherSheet from '../components/wallets/WalletSwitcherSheet.vue';
 import PaymentConfirmSheet from '../components/PaymentConfirmSheet.vue';
 import ContactAvatar from '../components/AddressBook/ContactAvatar.vue';
+import PaymentMark from '../components/PaymentMark.vue';
+import { canonicalContactAddress } from '../utils/contactAddress.js';
 import WaitingForYou from '../components/WaitingForYou.vue';
 import {useWaiting} from '../composables/useWaiting.js';
 import BatchSendModal from '../components/BatchSendModal.vue';
@@ -854,6 +852,8 @@ function emptySaveContactData() {
     // link is stamped on that wallet's history (not whichever is active when
     // the user finally taps Save).
     walletId: null,
+    // The id an on-chain send is listed under; it has no address to match by.
+    transactionId: null,
   };
 }
 
@@ -865,6 +865,7 @@ export default {
     paymentIntent: { type: Object, default: null },
   },
   components: {
+    PaymentMark,
     DefaultPaymentWalletDialog,
     WalletBrandMark,
     LndAttentionLine,
@@ -3607,6 +3608,8 @@ export default {
         // So does what Pay again may pay: the withdrawal's id is the one its payment is listed under.
         const payAgain = this.payAgainRecordFor({ result: { id: result.requestId }, amount: amountSats, payLink: null, walletType: 'spark', isNostrSend: false, payment });
         if (payAgain) this.queueOnChainPayAgain(payAgain, result.requestId, walletId);
+        // The saved contact it pays, found now: Quick pay moves once it completes.
+        const paidContactId = payAgain ? this.addressBookStore.findContactByAddress(destinationAddress)?.id || null : null;
 
         // Same post-submit lifecycle as before the fold: close the sheet,
         // clear the payment, poll in the background with toasts. Polling
@@ -3619,7 +3622,7 @@ export default {
         this.l1Fee = null;
         this.sendSheetAmountSats = 0;
         this.refreshPayerBalance(walletId);
-        this._monitorL1Withdrawal(result.requestId, walletId);
+        this._monitorL1Withdrawal(result.requestId, walletId, paidContactId);
       } catch (error) {
         console.error('Withdrawal failed:', error);
         // Sent off, and nobody has said how it ended. A second payment to a
@@ -3650,7 +3653,7 @@ export default {
      * state. Notification handles update in place: persistent "submitted"
      * → success-with-mempool-link or a clear failure message.
      */
-    async _monitorL1Withdrawal(requestId, walletId = null) {
+    async _monitorL1Withdrawal(requestId, walletId = null, paidContactId = null) {
       // The wallet that submitted the withdrawal watches it; the active wallet
       // only when no other was named.
       const provider = walletId
@@ -3683,6 +3686,8 @@ export default {
           this.refreshPayerBalance(walletId);
           return;
         }
+
+        this.recordContactPayment(paidContactId);
 
         const mempoolUrl = provider.getMempoolExplorerUrl?.();
         const txId = final.txId;
@@ -5209,8 +5214,11 @@ export default {
           }
 
           // Fetch LNURL info for all wallet types
-          const lnurlInfo = await this.fetchLightningAddressInfo(paymentData.data);
+          const { answeredAs, ...lnurlInfo } = await this.fetchLightningAddressInfo(paymentData.data);
           if (!alive()) return;
+          // Its service knew the address only in lower case ("Buhogo@" from a
+          // contact or a profile): that spelling is shown, paid and kept.
+          if (answeredAs && answeredAs !== paymentData.data) paymentData = { ...paymentData, data: answeredAs };
 
           // NIP-05 fallback. A name@domain that didn't resolve as a Lightning
           // Address (empty lnurlInfo) might be a NIP-05 identifier instead —
@@ -5560,6 +5568,20 @@ export default {
       }
     },
 
+    /**
+     * Tell the address book a saved contact was paid (Quick pay, "Last
+     * paid"). Best effort: it is never part of how the payment ended.
+     */
+    recordContactPayment(contactId) {
+      if (!contactId) return;
+      try {
+        Promise.resolve(this.addressBookStore.recordPayment(contactId))
+          .catch((err) => console.warn('[wallet] could not record the payment for Quick pay:', err?.message || err));
+      } catch (err) {
+        console.warn('[wallet] could not record the payment for Quick pay:', err?.message || err);
+      }
+    },
+
     emitPaymentSent(payload) {
       // The debit may finish after an identity switch. Its old chat context
       // must never be announced using the newly active identity's signer.
@@ -5779,11 +5801,25 @@ export default {
         const invoiceContactId = payment.type === 'lightning_invoice' && payment.paymentContactId
           && this.addressBookStore.getEntryById(payment.paymentContactId)
           ? payment.paymentContactId : null;
-        const shouldOfferSave = isCompletedSend && !!(recipientAddress && !existingContact);
+        // What Pay again may pay later, kept only on a payment it can prove.
+        const payAgain = this.payAgainRecordFor({ result, amount, payLink, walletType, isNostrSend, payment, payout });
+        // A plain Bitcoin address is a lasting destination too: Pay again
+        // already decided it is one (never a checkout's address for one
+        // order, a till or a verified business). It carries no address stamp
+        // (see below), so it only finds its contact and offers the save.
+        const onChainAddress = payAgain?.addressType === 'bitcoin'
+          ? canonicalContactAddress(payAgain.address, 'bitcoin') || null : null;
+        const onChainContact = onChainAddress ? this.addressBookStore.findContactByAddress(onChainAddress) : null;
+        const saveAddress = recipientAddress || onChainAddress;
+        const shouldOfferSave = isCompletedSend && !!(saveAddress && !existingContact && !onChainContact);
+        // Quick pay and "Last paid" move once a payment to a saved contact
+        // went through; a payment still on its way is dated by History later.
+        const paidContactId = existingContact?.id || invoiceContactId || onChainContact?.id || null;
+        if (isCompletedSend && this.isPaymentIdentityCurrent()) this.recordContactPayment(paidContactId);
         const tillStoreName = payment.source === SA_RETAIL_SOURCE ? (payment.merchant?.displayName || null) : null;
         const recipientLabel = isServiceSend && !existingContact
           ? serviceName
-          : this.getRecipientDisplayLabel(existingContact, payment);
+          : this.getRecipientDisplayLabel(existingContact || onChainContact, payment);
 
         // LUD-21 fiat delivery: only meaningful for a recognized fiat-payout
         // provider (ChapSmart/Tando/Bitzed) — an ordinary LNURL/LUD-21 endpoint
@@ -5814,10 +5850,8 @@ export default {
 
         // A verified business stays with the payment (History, details).
         const merchantVerification = this.brantaReceipt(payment);
-        // What Pay again may pay later, kept only on a payment it can prove.
         // An on-chain send has no address stamp to be matched by, so its
-        // record waits on its own for the payment's id.
-        const payAgain = this.payAgainRecordFor({ result, amount, payLink, walletType, isNostrSend, payment, payout });
+        // Pay again record waits on its own for the payment's id.
         if (payAgain?.addressType === 'bitcoin') this.queueOnChainPayAgain(payAgain, result?.id, sendingWalletId);
         const addressPayAgain = payAgain?.addressType === 'bitcoin' ? null : payAgain;
 
@@ -5904,7 +5938,7 @@ export default {
           // Fiat-payout numbers (Bitzed/Tando): prefill the note so the saved
           // contact reads clearly as a mobile-money recipient. Empty for any
           // other address.
-          const payoutService = matchLnAddressService(recipientAddress);
+          const payoutService = matchLnAddressService(saveAddress);
           const profile = payment.nostrProfile || null;
           const profileEvent = payment.nostrProfileEvent || null;
           const nostrIdentity = recipientNostrPubkey && recipientNostrNpub && profileEvent
@@ -5919,8 +5953,8 @@ export default {
               }
             : null;
           this.saveContactData = {
-            address: recipientAddress,
-            addressType: recipientAddressType,
+            address: saveAddress,
+            addressType: onChainAddress && !recipientAddress ? 'bitcoin' : recipientAddressType,
             name: nostrIdentity
               ? (profileDisplayName(profile) || shortenNpub(recipientNostrNpub))
               : serviceName,
@@ -5945,6 +5979,8 @@ export default {
             // ... and the wallet that sent it: that is the history the link
             // belongs to, whichever wallet is active by the time Save is tapped.
             walletId: sendingWalletId,
+            // An on-chain send is found in History by its id only.
+            transactionId: onChainAddress && !recipientAddress ? (result?.id || null) : null,
           };
         }
 
@@ -6861,7 +6897,10 @@ export default {
         // (or is about to land). The pending-link consumer matches by
         // address + amount + recent timestamp on the next tx-list
         // refresh, so we don't need to know the provider-assigned id.
-        if (newContact?.id) {
+        // An on-chain send is matched by its id alone: by amount and time it
+        // could take an unrelated payment.
+        const linkable = data.addressType !== 'bitcoin' || !!data.transactionId;
+        if (newContact?.id && linkable) {
           try {
             await this.transactionMetadataStore.enqueuePendingContactLink({
               contactId: newContact.id,
@@ -6872,11 +6911,14 @@ export default {
               // active one). Without it - a dialog staged some other way - the
               // active wallet, which was the only possibility before.
               walletId: data.walletId || this.activeWallet?.id || null,
+              ...(data.transactionId ? { transactionId: data.transactionId } : {}),
             });
           } catch (err) {
             console.warn('[wallet] could not queue contact link for new contact:', err);
           }
         }
+        // The dialog only follows a payment that went through: they were just paid.
+        this.recordContactPayment(newContact?.id);
 
         this.showSaveContactDialog = false;
         this.saveContactData = emptySaveContactData();
@@ -6988,7 +7030,9 @@ export default {
 
     /**
      * Fetch LNURL info from a Lightning address
-     * Returns min/max amounts and whether it's a fixed amount.
+     * Returns min/max amounts and whether it's a fixed amount, and
+     * `answeredAs`: the spelling its service knew (utils/lnurlPay
+     * fetchAddressPayRequest).
      * A server that answers but doesn't serve the address yields {} ("not
      * found"), with `httpStatus` when it said so in HTTP; a transport failure (timeout, DNS, CORS on web) yields
      * { error: true, reason } so the caller doesn't misreport a reachable
@@ -6996,8 +7040,7 @@ export default {
      * the Send sheet spinning forever.
      */
     async fetchLightningAddressInfo(address) {
-      const url = lightningAddressUrl(address);
-      if (!url) {
+      if (!lightningAddressUrl(address)) {
         return {};
       }
 
@@ -7016,11 +7059,12 @@ export default {
       }
 
       try {
-        const data = await fetchPayRequest(url, { timeoutMs: 10000 });
+        const { payRequest: data, address: answeredAs } = await fetchAddressPayRequest(address, { timeoutMs: 10000 });
         const { minSendable, maxSendable } = data;
         const isFixedAmount = minSendable === maxSendable;
 
         return {
+          answeredAs,
           minSendable,
           maxSendable,
           minSats: Math.ceil(minSendable / 1000),
@@ -7171,11 +7215,10 @@ export default {
      *   `payerData` what went with it (see requestPayInvoice)
      */
     async fetchLightningAddressInvoice(address, amountSats, comment, payout = null, payerData = null) {
-      const url = lightningAddressUrl(address);
-      if (!url) {
+      if (!lightningAddressUrl(address)) {
         throw new Error('Invalid Lightning address');
       }
-      const payRequest = await fetchPayRequest(url);
+      const { payRequest } = await fetchAddressPayRequest(address);
       const { pr, amountSats: invoiceSats, successAction, verify, payerData: shared } = await requestPayInvoice(payRequest, { amountSats, payout, comment, payerData });
       return { pr, invoiceSats, successAction, verify, payerData: shared };
     },

@@ -22,6 +22,7 @@ import refundAddress from './refundAddress.js';
 import tillCodes from './tillCodes.js';
 import kioskPos from './kioskPos.js';
 import settingsLayout from './settingsLayout.js';
+import contacts from './contacts.js';
 export default {
   ...lightningAddress,
   ...emoji,
@@ -85,6 +86,7 @@ export default {
   ...tillCodes,
   ...kioskPos,
   ...settingsLayout,
+  ...contacts,
   // Spend: Bitrefill door
   "Gift cards, mobile top-ups and more": "Gift cards, mobile top-ups and more",
   "Bitrefill is on its way": "Bitrefill is on its way",
@@ -2258,8 +2260,6 @@ export default {
   "Feature-rich open-source Android client.": "Feature-rich open-source Android client.",
   "Lightweight mobile client built for quick browsing.": "Lightweight mobile client built for quick browsing.",
   "Browse and post from any browser. No install needed.": "Browse and post from any browser. No install needed.",
-  "iOS, Android": "iOS, Android",
-  "Android": "Android",
   "Tap to show again": "Tap to show again",
   "Anyone with this key controls your profile. Keep it private.": "Anyone with this key controls your profile. Keep it private.",
   "Use your profile instead of passwords.": "Use your profile instead of passwords.",
@@ -2920,7 +2920,6 @@ export default {
   "These Nostr apps can use the same public profile. Only enter your secret key in an app you chose and trust.": "These Nostr apps can use the same public profile. Only enter your secret key in an app you chose and trust.",
   "{site} still keeps your publicly shareable npub. Removing it here only clears the record on your phone.": "{site} still keeps your publicly shareable npub. Removing it here only clears the record on your phone.",
   "Profile apps": "Profile apps",
-  "Web app": "Web app",
   "One peaceful place for your day, your people and your ideas.": "One peaceful place for your day, your people and your ideas.",
   // ─── Instant Bitcoin deposits ───
   "Add now": "Add now",
@@ -2996,16 +2995,12 @@ export default {
   "Only for an app you trust": "Only for an app you trust",
   "Show secret key": "Show secret key",
   "Hide secret key": "Hide secret key",
-  "Your card works in other apps": "Your card works in other apps",
   "This is what people see when they find or scan you.": "This is what people see when they find or scan you.",
   "New identity": "New identity",
   "The same 12 words recover this identity too.": "The same 12 words recover this identity too.",
   "Copy one contact into the new identity.": "Copy one contact into the new identity.",
   "Copy {n} contacts into the new identity.": "Copy {n} contacts into the new identity.",
   "Creating your identity…": "Creating your identity…",
-  "how apps and people find you.": "how apps and people find you.",
-  "how you sign in as you.": "how you sign in as you.",
-  "Sign in with it in an app you trust and your name, photo and contacts come with you. No new account, no password.": "Sign in with it in an app you trust and your name, photo and contacts come with you. No new account, no password.",
   "Apps to try": "Apps to try",
   "Help": "Help",
   "The words that back up every identity here": "The words that back up every identity here",

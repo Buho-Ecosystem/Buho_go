@@ -108,11 +108,14 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, otherP
     '../utils/fiatRates.js': { fiatRatesService: { freshRate: () => 0, convertFiatToSatsSync: () => null, formatSatsAsFiat: () => '', getRates: async () => ({}) } },
     '../utils/walletCapabilities': walletCapabilities,
     '../stores/wallet': { useWalletStore: () => walletStore },
-    '../stores/addressBook': { useAddressBookStore: () => ({ entries: [], initialize: async () => {}, isEntryPayable: () => true, updateLastUsed: async () => {} }) },
+    '../stores/addressBook': { useAddressBookStore: () => ({ entries: [], initialize: async () => {}, isEntryPayable: () => true, recordPayment: async () => {} }) },
     '../stores/transactionMetadata': { useTransactionMetadataStore: () => ({ enqueuePendingContactLink: record('metadata') }) },
+    '../utils/lightning.js': { default: class {} },
     '../utils/lnurlPay.js': {
       lightningAddressUrl: (address) => `https://example.com/${address}`,
       fetchPayRequest: record('fetchPayRequest', { callback: 'https://example.com/invoice' }),
+      // The one way to fetch an address, recorded as the request it makes.
+      fetchAddressPayRequest: async (address) => ({ payRequest: await record('fetchPayRequest', { callback: 'https://example.com/invoice' })(`https://example.com/${address}`), address }),
       linkAmountSats: (_request, sats) => sats,
       requestPayInvoice: record('requestPayInvoice', requestInvoice),
     },

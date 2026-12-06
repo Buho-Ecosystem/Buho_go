@@ -685,7 +685,7 @@ import { keptAmount, switchAmountUnit } from '../utils/amountSwitch.js'
 import { useAddressBookStore } from '../stores/addressBook'
 import { useTransactionMetadataStore } from '../stores/transactionMetadata'
 import LightningPaymentService from '../utils/lightning.js'
-import { fetchPayRequest, lightningAddressUrl, linkAmountSats, requestPayInvoice } from '../utils/lnurlPay.js'
+import { fetchAddressPayRequest, fetchPayRequest, lightningAddressUrl, linkAmountSats, requestPayInvoice } from '../utils/lnurlPay.js'
 import { lnurlToUrl } from '../utils/addressUtils'
 import { resolveSuccessAction, formatSuccessActionUrl } from '../utils/successAction.js'
 import { openInAppBrowser } from '../utils/inAppBrowser.js'
@@ -1128,10 +1128,6 @@ watch(exchangeRate, (rate) => {
 // ─────────────────────────────────────────────────────────────
 // Methods - Helpers
 // ─────────────────────────────────────────────────────────────
-function getInitial(name) {
-  return name ? name.charAt(0).toUpperCase() : '?'
-}
-
 function truncateAddress(addr) {
   if (!addr) return ''
   if (addr.length <= 20) return addr
@@ -1434,11 +1430,10 @@ async function fetchLightningAddressInvoice(address, amountSats) {
   // LUD-11 (`disposable`) is ignored here on purpose: a batch fans out to
   // addresses that are already durable, and there is no per-payment surface
   // to offer a repeat from. The single-send path in Wallet.vue reads it.
-  const url = lightningAddressUrl(address)
-  if (!url) {
+  if (!lightningAddressUrl(address)) {
     throw new Error('Invalid Lightning address')
   }
-  const payRequest = await fetchPayRequest(url)
+  const { payRequest } = await fetchAddressPayRequest(address)
   requirePayer()
   const { pr, successAction } = await requestPayInvoice(payRequest, { amountSats })
   return { pr, successAction }
@@ -1707,11 +1702,8 @@ async function startBatch() {
         } catch (metaError) {
           console.warn('Batch send metadata link failed:', metaError)
         }
-        try {
-          await addressBookStore.updateLastUsed(result.contact.id)
-        } catch (error) {
-          console.warn('Could not update last-used contact:', error)
-        }
+        // Quick pay: a contact paid in the batch was paid. Best-effort, like the metadata above.
+        await addressBookStore.recordPayment(result.contact.id).catch(() => {})
       }
     } catch (error) {
       console.error('Batch send payment failed:', error)

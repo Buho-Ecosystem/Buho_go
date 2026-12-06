@@ -755,10 +755,12 @@ import { listNwcTransactions } from '../services/nwcReceive.js';
 import { EARN_BRAND, earnRewardKind } from '../services/earnBrand';
 import RequestMoneyFlow from '../components/chat/RequestMoneyFlow.vue';
 import RecipientPaymentsSheet from '../components/RecipientPaymentsSheet.vue';
+import { paymentTimeMs } from '../services/recipientPayments.js';
 import BrantaVerificationDetails from '../components/BrantaVerificationDetails.vue';
 import { useChatRuntime } from '../composables/useChatRuntime.js';
 import { useMessagesStore } from '../stores/messages.js';
 import { useAutoWithdrawStore } from '../stores/autoWithdraw';
+import { contactSaveError } from '../utils/contactErrors.js';
 
 // "Type" row text per metadata source (i18n message keys, resolved through
 // $t at render time). Lookup map on purpose: later passes stamp more sources
@@ -1081,7 +1083,7 @@ export default {
     filteredContacts() {
       if (!this.addressBookStore) return [];
       const entries = [...this.addressBookStore.entries].sort((a, b) => {
-        return (b.lastUsedAt || 0) - (a.lastUsedAt || 0);
+        return (b.lastPaidAt || 0) - (a.lastPaidAt || 0);
       });
       const query = this.contactSearch.toLowerCase();
       if (!query) return entries;
@@ -1309,8 +1311,13 @@ export default {
         this.showContactPicker = false;
         this.contactSearch = '';
 
-        // Update lastUsedAt in address book
-        await this.addressBookStore.updateEntry(contact.id, { lastUsedAt: Date.now() });
+        // A settled send assigned to them is a payment to them, made when
+        // it was made: an older one never moves a newer "Last paid" back.
+        // Something received from them is not paying them.
+        if (this.transaction.type === 'outgoing' && this.isSettled) {
+          const paidAt = paymentTimeMs(this.transaction);
+          if (paidAt) await this.addressBookStore.recordPayment(contact.id, paidAt).catch(() => {});
+        }
 
         this.$q.notify({
           type: 'positive',
@@ -1666,8 +1673,10 @@ export default {
         });
         this.$q.notify({ type: 'positive', message: this.$t('Contact added') });
       } catch (error) {
-        // Most common: already saved — surface the store's message as-is.
-        this.$q.notify({ type: 'info', message: error?.message || this.$t("Couldn't save contact") });
+        // Most common: already saved. The words come from the error's code,
+        // never from the store's English message.
+        const { type, message, caption } = contactSaveError(error, this.$t.bind(this));
+        this.$q.notify({ type, message, caption: caption || undefined });
       } finally {
         this.savingZapper = false;
       }
