@@ -113,7 +113,18 @@ export function createTrackedSend({ ledger, lookup }) {
     try {
       const result = await pay({
         key: knowsPaymentKeys(send.walletType) ? record.id : null,
-        noteInvoice: (facts) => ledger.note(record.id, facts || {}),
+        noteInvoice: (facts = {}) => {
+          if (record.walletType === 'lnd') {
+            const hash = facts.paymentHash || record.paymentHash;
+            if (record.paymentHash && record.paymentHash !== hash) {
+              throw unconfirmedPayment('Conflicting invoice for this payment', { paymentHash: record.paymentHash });
+            }
+            if (!/^[0-9a-f]{64}$/.test(hash || '')) {
+              throw Object.assign(new Error('NODE_INVALID_INVOICE'), { neverSent: true });
+            }
+          }
+          ledger.note(record.id, facts);
+        },
       });
       // The wallet answered: its history is the word on this payment now.
       ledger.close(record.id);
