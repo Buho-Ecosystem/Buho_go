@@ -2666,3 +2666,13 @@ test('"Use all": each kind of wallet gives the amount it can stand by, and a tap
   assert.equal(sheet({ ...spark, pendingDestinationType: 'lightning_address', pendingPayment: { lightningAddress: 'a@b.c' }, paymentIntent: { context: 'kiosk-withdraw' } }).sendUseAll, null);
   assert.equal(sheet({ ...spark, pendingDestinationType: 'bitcoin', pendingPayment: { bitcoinAddress: 'bc1q' } }).sendUseAll, null, 'the Bitcoin-address panel brings its own');
 });
+
+test('a node paying an address shows the limit for the largest invoice a payout may bring', () => {
+  const { vm, options } = payingHarness({ wallets: [...PAY_WALLETS, { id: 'node', name: 'Node', type: 'lnd' }], funds: { ...PAY_FUNDS, node: 50000 } });
+  vm.resolveWalletBrand = () => null;
+  Object.assign(vm, { pendingPayment: lnAddressPayment(), sendingWalletId: 'node', sendSheetAmountSats: 20000 });
+  // The service's invoice may reach the ceiling; the node is held to 1 % of what it pays.
+  const ceiling = lnurlPay.payoutCeilingSats(20000);
+  assert.deepEqual(options.computed.paymentSheetProps.call(vm).feeEstimate,
+    { sats: 200, isEstimating: false, isLimit: true, payoutSats: ceiling - 20000 + Math.ceil(ceiling / 100) });
+});

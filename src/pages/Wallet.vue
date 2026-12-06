@@ -1946,7 +1946,13 @@ export default {
       const appHeld = feeLimitHolder(payerType) === FEE_LIMIT_HOLDER.APP;
       const serverHeld = feeLimitHolder(payerType) === FEE_LIMIT_HOLDER.SERVER && !!p.invoice;
       if (payerType === 'lnd' && this.payingAmountSats > 0) {
-        feeEstimate = { sats: unquotedFeeLimitSats(this.payingAmountSats, payerType), isEstimating: false, isLimit: true };
+        // The node is held to 1% of the invoice it pays. Typed in the recipient's
+        // currency, that invoice may reach payoutCeilingSats, and so may its limit.
+        const ceiling = payoutCeilingSats(this.payingAmountSats);
+        feeEstimate = {
+          sats: unquotedFeeLimitSats(this.payingAmountSats, payerType), isEstimating: false, isLimit: true,
+          ...((p.lightningAddress || p.lnurl) && { payoutSats: ceiling - this.payingAmountSats + unquotedFeeLimitSats(ceiling, payerType) }),
+        };
       } else if ((canQuote || serverHeld) && this.isEstimatingFee) {
         feeEstimate = { sats: null, isEstimating: true };
       } else if (serverHeld && Number.isSafeInteger(this.serverFeeLimitSats)) {
@@ -6493,8 +6499,11 @@ export default {
       const node = this.getWalletById(walletId)?.type === 'lnd';
       const provider = await beforePaymentLeaves(node
         ? this.walletStore.ensureLndConnected(walletId) : this.walletStore.ensureLNBitsConnected(walletId));
+      // A node is held to the limit of the invoice it pays. That invoice is the
+      // reviewed amount, or for a payout at most payoutCeilingSats of it (checked
+      // when it is fetched), whose limit the review showed.
       const pay = (invoice, invoiceAmount) => provider.payInvoice({
-        invoice, ...(node && { amountSats: invoiceAmount, feeLimitSats: unquotedFeeLimitSats(amount, 'lnd') }),
+        invoice, ...(node && { amountSats: invoiceAmount, feeLimitSats: unquotedFeeLimitSats(invoiceAmount, 'lnd') }),
       });
 
       // Lightning invoice payment
