@@ -76,6 +76,10 @@ for (const { name, port } of nodes) {
     assert.equal(provider.isConnected, true);
     if (file === 'admin') {
       assert.ok((await provider.getBalance()).balance > 0);
+      const channelList = await provider.listChannels();
+      assert.deepEqual(channelList.summary, await provider.channelLimits());
+      assert.ok(channelList.rows.some(row => row.state === 'Online' && row.send > 0));
+      console.log(name, 'verified channel detail and payment limits');
       wallets.push(provider);
       const changed = new LndWalletProvider(
         name,

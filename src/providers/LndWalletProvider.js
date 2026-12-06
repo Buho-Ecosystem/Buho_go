@@ -7,7 +7,7 @@ import { bytesHex, hashHex, hexBytes, safeAmount, toBase64 } from '../utils/lndC
 import { invoiceMsat, invoiceSats } from '../utils/lightningInvoice.js';
 import { nodeHistory, invoiceRow, outgoingRow, paymentAmounts } from '../utils/lndHistory.js';
 import { lndFeeLimit } from '../utils/payingWallets.js';
-import { canReadNodeChannels, channelSummary, maxNodePayment } from '../utils/nodeChannels.js';
+import { canReadNodeChannels, nodeChannelList, channelSummary, maxNodePayment } from '../utils/nodeChannels.js';
 import { lndAccess } from '../utils/lndMacaroon.js';
 import { PAYMENT_FAILED, unconfirmedPayment } from '../utils/paymentOutcome.js';
 
@@ -156,6 +156,14 @@ export class LndWalletProvider extends WalletProvider {
     if (!canReadNodeChannels(this.walletData)) return null;
     const { channels } = await this.rpc('/v1/channels?peer_alias_lookup=true');
     return channelSummary(channels);
+  }
+  async listChannels() {
+    if (!canReadNodeChannels(this.walletData)) throw failure('NODE_INSUFFICIENT_ACCESS');
+    const [open, pending] = await Promise.all([
+      this.rpc('/v1/channels?peer_alias_lookup=true'),
+      this.rpc('/v1/channels/pending'),
+    ]);
+    return nodeChannelList(open.channels, pending);
   }
   async checkLimit(direction, amount) {
     const limits = await this.channelLimits();

@@ -188,3 +188,35 @@ test('active liquidity subtracts each reserve, caps it per channel and leaves ro
   assert.equal(canReadNodeChannels({permissions:['offchain:read'],caveats:{account:true}}),false);
   assert.equal(canReadNodeChannels({permissions:['invoices:read']}),false);
 });
+
+test('channel details preserve the funding outpoint and keep pending funds outside payment limits', async () => {
+  const {nodeChannelList} = await import('../../utils/nodeChannels.js');
+  const template = {
+    remote_pubkey:'02' + 'ab'.repeat(32), peer_alias:'Local peer', channel_point:'1'.repeat(64) + ':0',
+    active:true, capacity:'1100', local_balance:'800', remote_balance:'300',
+    local_chan_reserve_sat:'10', remote_chan_reserve_sat:'20', private:true, initiator:false,
+  };
+  const pendingChannel = {...template, channel_point:'2'.repeat(64) + ':1', remote_node_pub:template.remote_pubkey, initiator:'INITIATOR_LOCAL'};
+  const pending = {pending_open_channels:[], waiting_close_channels:[], pending_force_closing_channels:[]};
+  const result = nodeChannelList([template], {...pending, pending_open_channels:[{channel:pendingChannel}]});
+  assert.deepEqual(result.summary, {send:790, receive:280, offline:0, held:10});
+  assert.deepEqual(result.rows.map(row => [row.state, row.opener, row.advertised]), [
+    ['Online','Other node',false], ['Opening','You',false],
+  ]);
+  const closing = nodeChannelList([{...template,active:false}], {
+    ...pending, pending_force_closing_channels:[{channel:template, limbo_balance:'17', closing_txid:'3'.repeat(64)}],
+  });
+  assert.equal(closing.rows.length, 1);
+  assert.equal(closing.rows[0].state, 'Closing');
+  assert.equal(closing.rows[0].locked, 17);
+  assert.equal(closing.summary.send, 0);
+  assert.throws(() => nodeChannelList([template], {}), /NODE_INVALID_CHANNELS/);
+});
+
+test('a scoped or unreadable wallet cannot list channels', async () => {
+  for (const [permissions, caveats] of [[[],{}], [['offchain:read'], {account:true}]]) {
+    const p = new LndWalletProvider('node',{host:'localhost',port:8080,permissions,caveats},
+      { request: () => assert.fail('must refuse before requesting channels') });
+    await assert.rejects(p.listChannels(), /NODE_INSUFFICIENT_ACCESS/);
+  }
+});

@@ -73,6 +73,11 @@
           {{ $t('Back up') }}
         </button>
       </section>
+      <section v-if="wallet.type === 'lnd' && canReadNodeChannels(wallet.connectionData)" class="detail-group">
+        <button type="button" class="detail-group-action" @click="$router.push({name:'lnd-channels', params:{walletId:wallet.id}})">
+          {{ $t('Channels') }} <Icon icon="tabler:chevron-right" width="16" />
+        </button>
+      </section>
       <section v-if="wallet.type === 'lnd'" class="detail-group" :aria-label="$t('Access')">
         <div class="detail-group-row"><span class="detail-group-copy">
           <span class="detail-group-label">{{ $t('Node') }}</span>
@@ -212,6 +217,7 @@
 </template>
 
 <script setup>
+import { canReadNodeChannels } from '../../utils/nodeChannels.js';
 import LndAccess from '../lnd/LndAccess.vue';
 import { computed, getCurrentInstance, nextTick, onMounted, ref } from 'vue';
 import { Icon } from '@iconify/vue';
