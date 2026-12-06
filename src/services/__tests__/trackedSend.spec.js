@@ -37,14 +37,15 @@ function sparkWallet() {
 
 const toAnn = (over = {}) => describeSend({ payment: { lightningAddress: 'Ann@Example.com' }, walletId: 'w1', walletType: 'spark', amountSats: 1000, ...over });
 /** A running app: a ledger over `storage`, and the tracked send wired to the real lookups. */
-function app(storage, wallets) {
+function app(storage, wallets, { now } = {}) {
   const ledger = loadOpenSends(storage);
   const walletStore = {
     ensureSparkConnected: async () => wallets.spark,
     ensureLNBitsConnected: async () => wallets.lnbits,
+    ensureLndConnected: async () => wallets.lnd,
     nwcConnection: async () => wallets.nwc,
   };
-  return { ledger, ...createTrackedSend({ ledger, lookup: createOpenSendLookup(walletStore, { waitMs: 200 }) }) };
+  return { ledger, ...createTrackedSend({ ledger, lookup: createOpenSendLookup(walletStore, { waitMs: 200, now }) }) };
 }
 
 test('the payment is written down before the wallet is asked, under a key the wallet accepts', async () => {
@@ -389,4 +390,28 @@ test('a payment the wallet accepted but reports as pending stays written down un
   assert.equal(kept?.paymentHash, HASH, 'a repeat of it is checked first, never paid blind');
   await trackedSend(describeSend({ payment: { invoice: 'lnbc2' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000 }), async () => ({ status: 'completed' }));
   assert.equal(ledger.find(describeSend({ payment: { invoice: 'lnbc2' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000 })), null, 'a settled answer closes its record');
+});
+
+test('a node that has not started a payment yet may still start it: a retry pays only once it had every chance', async () => {
+  const { NODE_NOT_STARTED_AFTER_MS } = await import('../../utils/openSends.js');
+  const send = toAnn({ walletType: 'lnd' });
+  const storage = new Map();
+  const lnd = { outgoingPayment: async (hash) => { assert.equal(hash, HASH); return { status: 'never_sent' }; } };
+  const first = app(storage, { lnd });
+  await assert.rejects(first.trackedSend(send, async ({ noteInvoice }) => {
+    noteInvoice({ paymentHash: HASH });
+    throw unconfirmedPayment('no answer');
+  }));
+  const writtenAt = first.ledger.live[0].createdAt;
+  let paid = 0;
+  const pay = async () => { paid += 1; return { status: 'completed', paymentHash: 'new' }; };
+
+  const soon = app(storage, { lnd }, { now: () => writtenAt + NODE_NOT_STARTED_AFTER_MS - 1 });
+  const error = await soon.trackedSend(send, pay).then(() => null, (reason) => reason);
+  assert.equal(isUnconfirmedPayment(error), true, 'still unknown: the first request may start on the node');
+  assert.equal(paid, 0);
+
+  const later = app(storage, { lnd }, { now: () => writtenAt + NODE_NOT_STARTED_AFTER_MS });
+  assert.equal((await later.trackedSend(send, pay)).paymentHash, 'new');
+  assert.equal(paid, 1);
 });

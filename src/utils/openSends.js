@@ -19,6 +19,13 @@ import { supportsWalletType } from './walletKinds.js';
 /** A record without an expiry of its own is kept this long. */
 export const OPEN_SEND_WINDOW_MS = 60 * 60 * 1000;
 
+// How long the app waits for a node to answer a payment (LndWalletProvider).
+export const NODE_SEND_DEADLINE_MS = 75 * 1000;
+// A node that has not started a payment may still start it: a request on its
+// way, or queued on a busy node, outlives the app's wait. "Not started" means
+// never sent only once this long has passed since the payment was written down.
+export const NODE_NOT_STARTED_AFTER_MS = 2 * NODE_SEND_DEADLINE_MS;
+
 /**
  * How a record stands:
  *   sending   handed over, the answer still to come (also what a record
