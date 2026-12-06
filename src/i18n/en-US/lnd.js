@@ -56,5 +56,11 @@ export default {
   "Access": "Access",
   "Node connection": "Node connection",
   "Yes": "Yes",
-  "No": "No"
+  "No": "No",
+  "This key has expired": "This key has expired",
+  "This key does not allow that action": "This key does not allow that action",
+  "Wait for the current payment or key change": "Wait for the current payment or key change",
+  "Previous certificate fingerprint": "Previous certificate fingerprint",
+  "Previous access": "Previous access",
+  "The old key stays valid until you revoke it on your node.": "The old key stays valid until you revoke it on your node."
 };

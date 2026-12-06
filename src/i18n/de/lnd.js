@@ -56,5 +56,11 @@ export default {
   "Access": "Zugriff",
   "Node connection": "Node-Verbindung",
   "Yes": "Ja",
-  "No": "Nein"
+  "No": "Nein",
+  "This key has expired": "Dieser Schlüssel ist abgelaufen",
+  "This key does not allow that action": "Dieser Schlüssel erlaubt diese Aktion nicht",
+  "Wait for the current payment or key change": "Warte, bis die Zahlung oder der Schlüsselwechsel abgeschlossen ist",
+  "Previous certificate fingerprint": "Vorheriger Zertifikat-Fingerabdruck",
+  "Previous access": "Bisheriger Zugriff",
+  "The old key stays valid until you revoke it on your node.": "Der alte Schlüssel bleibt gültig, bis du ihn auf deinem Node widerrufst."
 };
