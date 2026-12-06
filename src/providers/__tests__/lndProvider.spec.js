@@ -188,3 +188,12 @@ test('active liquidity subtracts each reserve, caps it per channel and leaves ro
   assert.equal(canReadNodeChannels({permissions:['offchain:read'],caveats:{account:true}}),false);
   assert.equal(canReadNodeChannels({permissions:['invoices:read']}),false);
 });
+
+test('history omits an unverifiable or multi-part AMP preimage and preserves the payment row', async () => {
+  const {invoiceRow, outgoingRow} = await import('../../utils/lndHistory.js');
+  const hash = 'ad'.repeat(32), preimage = 'be'.repeat(32);
+  const invoice = {r_hash:hash, state:'SETTLED', amt_paid_sat:'79', creation_date:'1', settle_date:'2', expiry:'60', r_preimage:preimage};
+  assert.equal(invoiceRow(invoice).preimage,null);
+  assert.equal(invoiceRow({...invoice,is_amp:true}).preimage,null);
+  assert.equal(outgoingRow({payment_hash:hash,status:'SUCCEEDED',value_sat:'79',fee_sat:'0',creation_time_ns:'1',payment_preimage:preimage}).preimage,null);
+});
