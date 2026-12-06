@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createHarness } from './sparkWalletHarness.js';
+import { nodeAuthority } from '../../utils/lndConnect.js';
+import { WALLET_TYPES, inferWalletType } from '../../utils/walletKinds.js';
+
+export function nodeStore() {
+  const keys = new Map(), connects = [];
+  const slot = (id, data) => [id, data.keyRevision || 'original'].join(':');
+  const creds = {
+    async nodeCredentials(id, data) {
+      const current = keys.get(slot(id, data));
+      if (!current) throw new Error('NODE_RECONNECT');
+      return current;
+    },
+    async saveNodeCredentials(id, data, macaroon, trust) { keys.set(slot(id, data), {macaroon, trust}); },
+    async forgetNodeCredentials(id, data) { keys.delete(slot(id, data)); },
+  };
+  const make = w => ({
+    isConnected: false,
+    async connect() {
+      const {macaroon} = await creds.nodeCredentials(w.id, w.connectionData);
+      if (macaroon === 'bad0') throw new Error('NODE_ACCESS_DENIED');
+      connects.push(w.id); this.isConnected = true;
+    },
+    disconnect() { this.isConnected = false; },
+    async getInfo() { return { alias: 'Local test', pubkey: '02' + 'de'.repeat(32) }; },
+    async getBalance() { return {balance: 100, pending: 0}; },
+  });
+  const result = createHarness({validate: true, deps: {
+    vue: { markRaw: v => v, toRaw: v => v },
+    '../utils/lndConnect.js': {nodeAuthority},
+    '../providers/WalletFactory': {WALLET_TYPES, inferWalletType, createWalletProvider: make},
+    '../services/nodeCredentials.js': creds,
+  }});
+  result.store.savedStateLoaded = true;
+  return {...result, keys, connects};
+}
+
+export const node = {
+  host: 'node.test', port: 8080, permissions: ['offchain:read'], expiresAt: null, caveats:{},
+  macaroon: 'd1'.repeat(64), trust: { mode: 'pin', sha256: 'c2'.repeat(32) },
+};
+
+test('a saved node contains its public settings, and removal erases its device credential', async () => {
+  const {store, keys} = nodeStore();
+  const wallet = await store.addLndWallet(node, 'Test node');
+  assert.equal(keys.size, 1);
+  assert.equal(store.getProvider(wallet.id).isConnected, true);
+  const publicState = JSON.stringify([...localStorage.map.values()]);
+  assert.ok(publicState.includes('node.test'));
+  assert.ok(!publicState.includes(node.macaroon));
+  assert.ok(!publicState.includes(node.trust.sha256));
+  assert.ok(!JSON.stringify(wallet).includes(node.macaroon));
+  await store.disconnectWallet(wallet.id);
+  await store.connectWallet(wallet.id);
+  await store.removeWallet(wallet.id);
+  assert.equal(keys.size, 0);
+  assert.equal(store.wallets.length, 0);
+});
+
+test('refused authentication rolls the add back and removes its provisional key', async () => {
+  const {store, keys} = nodeStore();
+  await assert.rejects(store.addLndWallet({...node, macaroon: 'bad0'}, 'Test'), /NODE_ACCESS_DENIED/);
+  assert.equal(keys.size, 0);
+  assert.equal(store.wallets.length, 0);
+  assert.ok(!JSON.stringify([...localStorage.map.values()]).includes('bad0'));
+});
