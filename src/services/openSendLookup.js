@@ -14,6 +14,7 @@
 import { SEEN } from './trackedSend.js';
 import { lookupNwcPayment } from './nwcPayment.js';
 import { PAYMENT_LOOKUP_WAIT_MS } from '../utils/paymentOutcome.js';
+import { NODE_NOT_STARTED_AFTER_MS } from '../utils/openSends.js';
 
 const UNKNOWN = Object.freeze({ state: SEEN.UNKNOWN });
 const STATE_OF_STATUS = Object.freeze({ completed: SEEN.SETTLED, pending: SEEN.PENDING, failed: SEEN.FAILED });
@@ -33,7 +34,7 @@ function within(work, ms) {
  *   own pay call returns, so a try that ends with the earlier payment reads
  *   like any other paid one.
  */
-export function createOpenSendLookup(walletStore, { waitMs = PAYMENT_LOOKUP_WAIT_MS } = {}) {
+export function createOpenSendLookup(walletStore, { waitMs = PAYMENT_LOOKUP_WAIT_MS, now = Date.now } = {}) {
   const ask = {
     async spark(record) {
       const provider = await walletStore.ensureSparkConnected(record.walletId);
@@ -43,7 +44,11 @@ export function createOpenSendLookup(walletStore, { waitMs = PAYMENT_LOOKUP_WAIT
       if (!record.paymentHash) return UNKNOWN;
       const provider = await walletStore.ensureLndConnected(record.walletId);
       const payment = await provider.outgoingPayment(record.paymentHash);
-      if (payment.status === 'never_sent') return { state: SEEN.NEVER_SENT };
+      // Not started yet is not never sent until the node had every chance to start it.
+      if (payment.status === 'never_sent') {
+        const settled = Number.isFinite(record.createdAt) && now() >= record.createdAt + NODE_NOT_STARTED_AFTER_MS;
+        return settled ? { state: SEEN.NEVER_SENT } : UNKNOWN;
+      }
       const state = STATE_OF_STATUS[payment.status] || SEEN.UNKNOWN;
       if (state !== SEEN.SETTLED) return { state };
       const expected = record.invoiceAmountSats ?? record.amountSats;

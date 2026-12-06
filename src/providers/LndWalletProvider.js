@@ -10,6 +10,7 @@ import { lndFeeLimit } from '../utils/payingWallets.js';
 import { canReadNodeChannels, channelSummary, maxNodePayment } from '../utils/nodeChannels.js';
 import { lndAccess } from '../utils/lndMacaroon.js';
 import { PAYMENT_FAILED, unconfirmedPayment } from '../utils/paymentOutcome.js';
+import { NODE_SEND_DEADLINE_MS } from '../utils/openSends.js';
 
 const failure = (code) => Object.assign(new Error(code), { code });
 
@@ -239,7 +240,7 @@ export class LndWalletProvider extends WalletProvider {
     catch (error) { throw Object.assign(error, {neverSent:true}); }
     let result;
     try {
-      const record = await this.rpc('/v2/router/send', { body, streamed: true, timeoutMs: 75000, longRunning: true });
+      const record = await this.rpc('/v2/router/send', { body, streamed: true, timeoutMs: NODE_SEND_DEADLINE_MS, longRunning: true });
       result = await paymentResult(record, hash, expectedMsat);
     } catch (error) {
       if (error.rejectedBeforeDispatch || error.code === 'NODE_RECONNECT') throw error;
