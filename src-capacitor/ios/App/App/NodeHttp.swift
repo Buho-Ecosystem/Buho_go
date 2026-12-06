@@ -58,14 +58,17 @@ private enum NodeTrust {
         SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
     }
 
-    func accepts(_ trust: SecTrust) -> Bool {
+    enum Decision { case accept, pinMismatch, reject }
+
+    func check(_ trust: SecTrust) -> Decision {
         switch self {
         case .system:
             // The session supplied its SSL policy for the requested host.
-            return SecTrustEvaluateWithError(trust, nil)
+            return SecTrustEvaluateWithError(trust, nil) ? .accept : .reject
         case .pin(let expected):
             SecTrustSetNetworkFetchAllowed(trust, false)
-            return Self.leaf(trust).map(Self.fingerprint) == expected
+            guard let leaf = Self.leaf(trust) else { return .reject }
+            return Self.fingerprint(leaf) == expected ? .accept : .pinMismatch
         }
     }
 }
@@ -204,6 +207,8 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
     private let queue = DispatchQueue(label: "mybuho.buhogo.node-request")
     private var deadline: DispatchWorkItem?
     private var verified = false
+    private var initialPinMismatch = false
+    private var noHTTPRequestSent = false
     private var response: HTTPURLResponse?
     private var body: NodeResponseBody!
 
@@ -214,6 +219,7 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
 
     func start() {
         let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
         config.urlCache = nil
         config.urlCredentialStorage = nil
         config.httpCookieStorage = nil
@@ -227,14 +233,14 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
         delegates.underlyingQueue = queue
         let session = URLSession(configuration: config, delegate: self, delegateQueue: delegates)
         let timer = DispatchWorkItem { [weak session, weak self] in
-            if let session { self?.fail(session, "NODE_TIMEOUT") }
+            if let session { self?.fail(session) }
         }
         deadline = timer
         queue.asyncAfter(deadline: .now() + NodeRequest.connectSeconds, execute: timer)
         session.dataTask(with: input.request).resume()
     }
 
-    private func fail(_ session: URLSession, _ code: String) {
+    private func fail(_ session: URLSession, _ code: String = "NODE_NETWORK_ERROR") {
         guard let call else { return }
         self.call = nil
         deadline?.cancel()
@@ -250,9 +256,14 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
             return
         }
         guard call != nil, !space.isProxy(), NodeRequest.host(space.host) == input.host, space.port == input.port,
-              let trust = space.serverTrust, input.trust.accepts(trust) else {
+              let trust = space.serverTrust else {
             completionHandler(.cancelAuthenticationChallenge, nil)
-            fail(session, "NODE_TLS_ERROR")
+            return
+        }
+        let decision = input.trust.check(trust)
+        guard decision == .accept else {
+            initialPinMismatch = decision == .pinMismatch && !verified && challenge.previousFailureCount == 0
+            completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
         verified = true
@@ -263,20 +274,20 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
-        fail(session, "NODE_REDIRECT")
+        fail(session)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard verified, let http = response as? HTTPURLResponse else {
             completionHandler(.cancel)
-            fail(session, "NODE_TLS_ERROR")
+            fail(session)
             return
         }
         body = NodeResponseBody(request: input.request, status: http.statusCode)
         guard body.firstRecordOnly || response.expectedContentLength <= Int64(NodeRequest.byteLimit) else {
             completionHandler(.cancel)
-            fail(session, "NODE_RESPONSE_TOO_LARGE")
+            fail(session)
             return
         }
         self.response = http
@@ -287,22 +298,28 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
         guard call != nil, response != nil else { return }
         do {
             if try body.append(data) { succeed(session) }
-        } catch NodeResponseBody.Failure.tooLarge {
-            fail(session, "NODE_RESPONSE_TOO_LARGE")
         } catch {
-            fail(session, "NODE_INVALID_RESPONSE")
+            fail(session)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        // Include every transaction in case the transport opened another connection.
+        let transactions = metrics.transactionMetrics
+        noHTTPRequestSent = !transactions.isEmpty && transactions.allSatisfy {
+            $0.requestStartDate == nil && $0.countOfRequestHeaderBytesSent == 0 && $0.countOfRequestBodyBytesSent == 0
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard call != nil else { return }
-        if let error {
-            fail(session, (error as NSError).code == NSURLErrorTimedOut ? "NODE_TIMEOUT" : "NODE_NETWORK_ERROR")
+        if error != nil || initialPinMismatch {
+            fail(session, initialPinMismatch && noHTTPRequestSent ? "NODE_TLS_ERROR" : "NODE_NETWORK_ERROR")
             return
         }
         // A server may close immediately after a valid final JSON object without a newline.
         if let body, (try? body.validateRecord()) == nil {
-            fail(session, "NODE_INVALID_RESPONSE")
+            fail(session)
             return
         }
         succeed(session)
@@ -311,7 +328,7 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
     private func succeed(_ session: URLSession) {
         guard let call else { return }
         guard verified, let response, let body, let text = String(data: body.data, encoding: .utf8) else {
-            fail(session, "NODE_INVALID_RESPONSE")
+            fail(session)
             return
         }
         var headers = [String: String]()
@@ -360,8 +377,9 @@ private final class CertificatePeek {
             guard let leaf else { self.finish(); return }
             self.finish(["sha256": NodeTrust.fingerprint(leaf), "der": leaf.base64EncodedString(), "trustedBySystem": trusted])
         }, queue)
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!,
-                                      using: NWParameters(tls: tls, tcp: NWProtocolTCP.Options()))
+        let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+        parameters.preferNoProxies = true
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: parameters)
         self.connection = connection
         connection.stateUpdateHandler = { state in
             switch state {
