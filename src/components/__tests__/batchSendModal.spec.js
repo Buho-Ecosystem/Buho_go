@@ -76,6 +76,8 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, otherP
     wallets: [{ id: 'wallet', type, name: 'First' }, { id: 'other', type, name: 'Second' }],
     get activeWallet() { return this.wallets.find(w => w.id === this.activeWalletId) },
     isRemovingWallet: () => false,
+    // No node limit unless a spec gives one (stores/wallet nodePaymentLimits).
+    nodePaymentLimits: async () => null,
     // The store's tracked send, with the record's id as the wallet's payment key.
     trackedSend: record('trackedSend', (send, pay) => pay({ key: `key:${send.target.kind}:${send.target.value}:${send.amountSats}`, noteInvoice() {} })),
     balances: { wallet: balance, other: 1_000_000 },
@@ -521,4 +523,12 @@ test('node batch rows forward the approved invoice amount and fee ceiling', asyn
     assert.equal(request.amountSats, 1000)
     assert.equal(request.feeLimitSats, 10)
   }
+})
+
+test('a node payer cannot start a batch above what its channels can send now', async ctx => {
+  const h = harness(ctx, { type: 'lnd', store: { nodePaymentLimits: async () => ({ send: 1500, receive: 0 }) } })
+  await h.review([contact('ann', 'lightning'), contact('bob', 'lightning')], 1000)
+  await Vue.nextTick()
+  assert.equal(h.state.isOverNodeLimit, true, 'two rows of 1000 exceed 1500')
+  assert.equal(h.state.canProceedFromAmount, false)
 })

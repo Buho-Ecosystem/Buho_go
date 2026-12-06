@@ -343,6 +343,10 @@
             <Icon icon="tabler:alert-circle" />
             <span>{{ $t('Insufficient balance') }}</span>
           </div>
+          <div v-else-if="isOverNodeLimit" class="error-banner">
+            <Icon icon="tabler:alert-circle" />
+            <span>{{ $t('Your node can send up to {amount}', { amount: amountText(nodeSendLimit) }) }}</span>
+          </div>
           <div v-else-if="isOverSafeLimit" class="warning-banner">
             <Icon icon="tabler:alert-triangle" />
             <span>{{ $t('Fees come on top. Your balance may not cover every payment.') }}</span>
@@ -895,6 +899,15 @@ const batchIsFeeFree = computed(() => selectedContacts.value.length > 0
 const remainingLabel = computed(() => (batchIsFeeFree.value ? t('Remaining') : t('Remaining before fees')))
 
 const isOverBalance = computed(() => walletBalance.value !== null && totalAmount.value > walletBalance.value)
+// A node pays from its channels: the batch must fit what they can send now
+// (stores/wallet nodePaymentLimits; null when no limit is known).
+const nodeSendLimit = ref(null)
+const isOverNodeLimit = computed(() => nodeSendLimit.value !== null && totalAmount.value > nodeSendLimit.value)
+watch(() => payer.value?.id, async (id) => {
+  nodeSendLimit.value = null
+  const limits = id ? await walletStore.nodePaymentLimits(id) : null
+  if (payer.value?.id === id) nodeSendLimit.value = limits?.send ?? null
+}, { immediate: true })
 // The amounts fit, but with the app's fee reserve for each paying row
 // (feeReserveSats, for a Spark wallet the limit its sends are held to) they
 // may not: said as a warning, without a figure.
@@ -916,9 +929,9 @@ const allContactsHaveAmount = computed(() => {
 const canProceedFromAmount = computed(() => {
   if (balanceUnavailable.value || !Number.isSafeInteger(totalAmount.value)) return false
   if (customAmountsMode.value) {
-    return allContactsHaveAmount.value && !isOverBalance.value
+    return allContactsHaveAmount.value && !isOverBalance.value && !isOverNodeLimit.value
   }
-  return amountPerRecipient.value > 0 && !isOverBalance.value
+  return amountPerRecipient.value > 0 && !isOverBalance.value && !isOverNodeLimit.value
 })
 
 const fiatEquivalent = computed(() => getFiatValue(amountPerRecipient.value))
