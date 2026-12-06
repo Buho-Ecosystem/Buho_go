@@ -415,3 +415,16 @@ test('a node that has not started a payment yet may still start it: a retry pays
   assert.equal((await later.trackedSend(send, pay)).paymentHash, 'new');
   assert.equal(paid, 1);
 });
+
+test('a removed wallet takes its open payments with it: a node payment no one can ask about is not kept forever', async () => {
+  const storage = new Map();
+  const { ledger, trackedSend } = app(storage, { lnd: { outgoingPayment: async () => ({ status: 'pending' }) } });
+  await assert.rejects(trackedSend(toAnn({ walletType: 'lnd' }), async ({ noteInvoice }) => {
+    noteInvoice({ paymentHash: HASH });
+    throw unconfirmedPayment('no answer');
+  }));
+  ledger.begin({ ...toAnn({ walletId: 'other' }), id: 'kept', fingerprint: 'other-fp', createdAt: Date.now(), state: 'sending' });
+  const removed = ledger.live.find((record) => record.walletType === 'lnd').walletId;
+  ledger.forgetWallet(removed);
+  assert.deepEqual(loadOpenSends(storage).live.map((record) => record.walletId), ['other'], 'gone after a restart too; other wallets keep theirs');
+});
