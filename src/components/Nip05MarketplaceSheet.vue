@@ -281,7 +281,7 @@ import { invoiceAmountMsat } from '../utils/addressUtils';
 import { fiatRatesService } from '../utils/fiatRates';
 import { formatCalendarDate } from '../utils/timeFormatting';
 import { capabilitiesOf } from '../utils/nwcWallet.js';
-import { feeReserveSats, unquotedFeeLimitSats } from '../utils/payingWallets.js';
+import { unquotedFeeLimitSats } from '../utils/payingWallets.js';
 import { isUnconfirmedPayment } from '../utils/paymentOutcome.js';
 import { buildPaymentError } from '../utils/userErrors.js';
 
@@ -449,7 +449,7 @@ export default {
       const total = this.totalSats;
       if (!total) return [];
       // A wallet that "has exactly enough" is not offered (shared reserve rule).
-      const reserve = feeReserveSats(total);
+
       const activeId = this.walletStore.activeWalletId;
       return (this.walletStore.wallets || [])
         .filter(wallet => capabilitiesOf(wallet).send && wallet.type !== 'arkade')
@@ -460,7 +460,7 @@ export default {
           type: wallet.type,
           balance: this.walletStore.balances?.[wallet.id] || 0,
         }))
-        .filter((wallet) => wallet.balance >= total + reserve)
+        .filter((wallet) => wallet.balance >= total + unquotedFeeLimitSats(total, wallet.type))
         .sort((a, b) => Number(b.id === activeId) - Number(a.id === activeId));
     },
 

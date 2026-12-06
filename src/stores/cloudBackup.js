@@ -379,7 +379,12 @@ export const useCloudBackupStore = defineStore('cloudBackup', {
           adminKey: w.connectionData.adminKey,
         }));
       if (lnbits.length) payload.lnbits = lnbits;
-      const nodes = wallet.wallets.filter(w => w.type === 'lnd').map(nodeBackupRecord);
+      const nodes = [];
+      for (const w of wallet.wallets) {
+        if (w.type !== 'lnd') continue;
+        try { nodes.push(nodeBackupRecord(w)); }
+        catch { console.warn('[backup] Skipped an invalid node address'); }
+      }
       if (nodes.length) payload.lnd = nodes;
 
       if (identity.bootstrapped) {

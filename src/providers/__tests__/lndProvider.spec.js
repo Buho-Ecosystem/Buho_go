@@ -154,7 +154,7 @@ test('pay and recover only on verified hash, amount and proof; an ambiguous resp
   replies = [duplicate, stream(settled)];
   assert.deepEqual(await pay(3), { status: 'completed', amount: 100, paymentHash, preimage, fee: 2 });
   assert.equal(posts.length, 1);
-  assert.deepEqual(posts[0], { payment_request: invoice, amt: '100', fee_limit_sat: '3', timeout_seconds: 60, no_inflight_updates: true });
+  assert.deepEqual(posts[0], { payment_request: invoice, amt: '100', fee_limit_sat: '3', timeout_seconds: 60, max_parts: 16, no_inflight_updates: true });
   for (const responses of [
     [duplicate, stream({ ...settled, value_msat: '99000' })],
     [stream({ ...settled, payment_preimage: 'dd'.repeat(32) })],

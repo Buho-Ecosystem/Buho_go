@@ -1,4 +1,3 @@
-import { unquotedFeeLimitSats } from '../utils/payingWallets.js';
 /**
  * Auto-Transfer: rules that move money out of a wallet once it holds more
  * than an amount. The rule itself (its shape, routes, amounts, destination
@@ -10,6 +9,9 @@ import { unquotedFeeLimitSats } from '../utils/payingWallets.js';
  * that could not run while the app was closed runs on the first verified
  * balance after it opens again.
  */
+import { unquotedFeeLimitSats } from '../utils/payingWallets.js'
+import { MIN_TRANSFER_SATS } from '../utils/autoTransfer.js'
+import { maxNodePayment } from '../utils/nodeChannels.js'
 import { defineStore } from 'pinia'
 import { useTransactionMetadataStore } from './transactionMetadata'
 import { WALLET_TYPES } from '../providers/WalletFactory'
@@ -323,6 +325,13 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         let quote = null
         if (route === ROUTE.BITCOIN) quote = await this._bitcoinQuote(walletStore, walletId, rule, verified - keepSats)
         amount = transferAmount({ balanceSats: verified, thresholdSats, keepSats, route, feeSats: quote?.totalFee ?? null })
+        if (walletType === 'lnd' && route === ROUTE.LIGHTNING && verified > thresholdSats) {
+          const provider = await walletStore.ensureLndConnected(walletId)
+          const limits = await provider.channelLimits()
+          if (this.configs[walletId] !== rule || !rule.enabled || !walletStore.wallets.includes(wallet)) return
+          amount = maxNodePayment(Math.max(0, Math.min(verified - keepSats, limits?.send ?? verified)))
+          if (amount < MIN_TRANSFER_SATS) amount = 0
+        }
         if (!amount) {
           this._skip(walletId, 'below_minimum')
           return

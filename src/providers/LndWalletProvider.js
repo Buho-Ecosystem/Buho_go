@@ -198,6 +198,7 @@ export class LndWalletProvider extends WalletProvider {
       payment_request: invoice,
       fee_limit_sat: String(fee),
       timeout_seconds: 60,
+      max_parts: 16,
       no_inflight_updates: true,
     };
     if (!fixed) body.amt = String(amount);
@@ -205,7 +206,8 @@ export class LndWalletProvider extends WalletProvider {
     if (!this.#key) throw failure('NODE_RECONNECT');
     if (this.walletData.expiresAt != null && Date.now() >= this.walletData.expiresAt)
       throw failure('NODE_ACCESS_DENIED');
-    await this.checkLimit('send', amount);
+    try { await this.checkLimit('send', amount); }
+    catch (error) { throw Object.assign(error, {neverSent:true}); }
     let result;
     try {
       const record = await this.rpc('/v2/router/send', { body, streamed: true, timeoutMs: 75000 });
