@@ -184,6 +184,7 @@ export default {
   "1 waiting payment": "1 wartende Zahlung",
   "This screen updates when the payment arrives.": "Dieser Bildschirm aktualisiert sich, sobald die Zahlung eingeht.",
   "Nothing was charged": "Es wurde nichts abgebucht",
+  "This register can receive up to {amount} right now.": "Diese Kasse kann gerade bis zu {amount} empfangen.",
   "The payment request could not be created.": "Die Zahlungsanforderung konnte nicht erstellt werden.",
   "No payment arrived for this code.": "Für diesen Code ist keine Zahlung eingegangen.",
   "Save for later": "Für später speichern",

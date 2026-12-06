@@ -251,6 +251,7 @@ import { createNwcAtRest } from '../utils/nwcAtRest.js';
 import { clearCachedTransactions } from '../utils/txCache.js';
 import { i18n } from '../boot/i18n';
 import { canWalletPay, canWalletReceiveLightning } from '../utils/walletCapabilities.js';
+import { canReadNodeChannels, maxNodePayment } from '../utils/nodeChannels.js';
 import { hashKioskPin, kioskPinMatches, kioskPinWaitMs, readKioskPinWait, savedKioskPinHash, writeKioskPinWait } from '../utils/kioskPin.js';
 import {
   setScreenPrivacyEnabled as nativeSetScreenPrivacyEnabled,
@@ -3391,6 +3392,39 @@ export const useWalletStore = defineStore('wallet', {
     showLndAttention(walletId, open) {
       if (open) lndAttentionSheets.add(walletId);
       else lndAttentionSheets.delete(walletId);
+    },
+
+    /**
+     * What a node wallet can send and receive right now, from its channels
+     * (utils/nodeChannels): `send` already leaves room for the fee limit.
+     * Null for any other wallet, a key that cannot read channels, or a node
+     * that does not answer: then nothing is blocked up front, and the node's
+     * own check when paying still stands (LndWalletProvider.checkLimit).
+     *
+     * @param {string} walletId
+     * @returns {Promise<{send: number, receive: number}|null>}
+     */
+    async nodePaymentLimits(walletId) {
+      const wallet = this.wallets.find(w => w.id === walletId);
+      if (wallet?.type !== WALLET_TYPES.LND || !canReadNodeChannels(wallet.connectionData)) return null;
+      try {
+        const limits = await (await this.ensureLndConnected(walletId)).channelLimits();
+        return limits ? { send: maxNodePayment(limits.send), receive: limits.receive } : null;
+      } catch {
+        return null;
+      }
+    },
+
+    /**
+     * Refuse an amount above what a node can send now, before anything is
+     * written down or sent. Passes for any other wallet and whenever no limit
+     * is known (see nodePaymentLimits).
+     */
+    async assertNodeCanSend(walletId, amountSats) {
+      const limits = await this.nodePaymentLimits(walletId);
+      if (limits && amountSats > limits.send) {
+        throw Object.assign(new Error('NODE_SEND_LIMIT'), { code: 'NODE_SEND_LIMIT', limitSats: limits.send, neverSent: true });
+      }
     },
 
     async ensureLndConnected(walletId) {

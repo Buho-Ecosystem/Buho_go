@@ -11,20 +11,31 @@ import { defineStore } from 'pinia';
 import { OPEN_SEND_STATE, findOpenSend, liveOpenSends, newOpenSend, newSendId } from '../utils/openSends.js';
 
 export const OPEN_SENDS_STORAGE_KEY = 'buhoGO_open_sends_v1';
+/** Where a saved ledger that cannot be read is set aside, for support. */
+export const OPEN_SENDS_UNREADABLE_KEY = 'buhoGO_open_sends_v1_unreadable';
 
 function storage() {
   const candidate = globalThis.localStorage;
   return candidate && typeof candidate.getItem === 'function' ? candidate : null;
 }
 
+/**
+ * The saved ledger, or none. A saved copy that cannot be read is set aside,
+ * never overwritten, and the ledger starts again: one damaged write must not
+ * stop payments for good. Throws only while the phone offers no storage.
+ */
 function load() {
   const disk = storage();
   if (!disk) throw new Error('PAYMENT_RECORD_UNAVAILABLE');
   const raw = disk.getItem(OPEN_SENDS_STORAGE_KEY);
   if (raw === null) return [];
-  const saved = JSON.parse(raw);
-  if (!Array.isArray(saved?.sends)) throw new Error('PAYMENT_RECORD_UNAVAILABLE');
-  return liveOpenSends(saved.sends);
+  let saved = null;
+  try { saved = JSON.parse(raw); } catch { /* set aside below */ }
+  if (Array.isArray(saved?.sends)) return liveOpenSends(saved.sends);
+  disk.setItem(OPEN_SENDS_UNREADABLE_KEY, raw);
+  disk.removeItem(OPEN_SENDS_STORAGE_KEY);
+  console.error('[openSends] set aside a saved ledger that could not be read');
+  return [];
 }
 
 export const useOpenSendsStore = defineStore('openSends', {
@@ -96,8 +107,9 @@ export const useOpenSendsStore = defineStore('openSends', {
       this._persist();
     },
 
-    // A background lookup found settlement after the user lost the response.
-    // The next explicit retry must return that payment before a fresh invoice can be paid.
+    // A background lookup found a node payment settled after its answer was lost.
+    // A repeat within the payment's window returns it instead of paying again
+    // (utils/openSends isOpenSendLive); after the window a repeat is a new payment.
     acknowledgeOnRetry(id) {
       const record = this.sends.find(entry => entry.id === id);
       if (record) { record.state = OPEN_SEND_STATE.SETTLED; this._persist(); }
@@ -109,12 +121,12 @@ export const useOpenSendsStore = defineStore('openSends', {
       this._persist();
     },
 
+    // Saves only over a ledger that was read: while storage is unavailable nothing
+    // is written, and a node payment (required) is refused before it leaves.
     _persist(required = false) {
       try {
         this.restoreUnreadLedger();
-        const disk = storage();
-        if (!disk && required) throw new Error('PAYMENT_RECORD_UNAVAILABLE');
-        disk?.setItem(OPEN_SENDS_STORAGE_KEY, JSON.stringify({ v: 1, sends: this.sends }));
+        storage().setItem(OPEN_SENDS_STORAGE_KEY, JSON.stringify({ v: 1, sends: this.sends }));
       } catch (error) {
         if (required) throw Object.assign(new Error('PAYMENT_RECORD_UNAVAILABLE'), { neverSent: true });
         console.error('[openSends] could not save:', error?.name || 'Error');

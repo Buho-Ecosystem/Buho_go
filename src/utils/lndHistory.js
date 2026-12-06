@@ -1,5 +1,8 @@
 import { hashHex, safeAmount, uint64, verifiedPreimage } from './lndCodec.js';
 
+/** The id a node payment is listed under in history: one per direction, since both carry the same hash. */
+export const nodeRowId = (direction, hash) => (direction === 'send' ? 'out-' : 'in-') + hash;
+
 export function paymentAmounts(row) {
   const amountMsat = row.value_msat == null ? uint64(row.value_sat) * 1000n : uint64(row.value_msat);
   const feeMsat = row.fee_msat == null ? uint64(row.fee_sat) * 1000n : uint64(row.fee_msat);
@@ -9,7 +12,7 @@ export function paymentAmounts(row) {
 export function invoiceRow(row) {
   const hash = hashHex(row.r_hash);
   return {
-    id: 'in-' + hash,
+    id: nodeRowId('receive', hash),
     paymentHash: hash,
     type: 'receive',
     amount: safeAmount(row.state === 'SETTLED' ? row.amt_paid_sat : row.value),
@@ -28,7 +31,7 @@ export function outgoingRow(row) {
   const hash = hashHex(row.payment_hash);
   const { amount, fee } = paymentAmounts(row);
   return {
-    id: 'out-' + hash,
+    id: nodeRowId('send', hash),
     paymentHash: hash,
     type: 'send',
     amount,

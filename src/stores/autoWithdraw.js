@@ -580,7 +580,8 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       if (walletType === WALLET_TYPES.LND) {
         const provider = await walletStore.ensureLndConnected(walletId);
         const result = await provider.payInvoice({ invoice, amountSats, feeLimitSats: unquotedFeeLimitSats(amountSats, 'lnd') });
-        return { id: result.paymentHash };
+        // Listed in history under its own id, which the result carries.
+        return { id: result.id };
       }
       if (walletType === WALLET_TYPES.LNBITS) {
         // ensureLNBitsConnected heals a connection a 401 marked as lost.

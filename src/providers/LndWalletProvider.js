@@ -5,13 +5,29 @@ import { nodeCredentials } from '../services/nodeCredentials.js';
 import { nodeAuthority } from '../utils/lndConnect.js';
 import { verifiedPreimage, hashHex, hexBytes, safeAmount, toBase64 } from '../utils/lndCodec.js';
 import { invoiceMsat, invoiceSats } from '../utils/lightningInvoice.js';
-import { nodeHistory, invoiceRow, outgoingRow, paymentAmounts } from '../utils/lndHistory.js';
+import { nodeHistory, invoiceRow, nodeRowId, outgoingRow, paymentAmounts } from '../utils/lndHistory.js';
 import { lndFeeLimit } from '../utils/payingWallets.js';
 import { canReadNodeChannels, nodeChannelList, channelSummary, maxNodePayment } from '../utils/nodeChannels.js';
 import { lndAccess } from '../utils/lndMacaroon.js';
 import { PAYMENT_FAILED, unconfirmedPayment } from '../utils/paymentOutcome.js';
 
 const failure = (code) => Object.assign(new Error(code), { code });
+
+// Transport failures the native layer only reports when nothing reached the node:
+// the request was refused before connecting, or the node's certificate was.
+const NOT_DISPATCHED = new Set(['NODE_TLS_ERROR', 'NODE_INVALID_ARGUMENT', 'NODE_NATIVE_ONLY']);
+function transportFailure(error, trust) {
+  const code = typeof error?.code === 'string' && error.code.startsWith('NODE_') ? error.code : 'NODE_NETWORK_ERROR';
+  if (!NOT_DISPATCHED.has(code)) return failure(code);
+  // A pinned node that presents another certificate changed it; say so from the first request.
+  const named = code === 'NODE_TLS_ERROR' && trust?.mode === 'pin' ? 'NODE_CERT_CHANGED' : code;
+  return Object.assign(failure(named), { rejectedBeforeDispatch: true });
+}
+
+// Failures that change what the wallet can do until the owner acts or the node is back.
+const KEY_OR_CERTIFICATE = new Set(['NODE_TLS_ERROR', 'NODE_CERT_CHANGED', 'NODE_ACCESS_DENIED']);
+const CONNECTION_SIGNALS = new Set([...KEY_OR_CERTIFICATE, 'NODE_TIMEOUT', 'NODE_NETWORK_ERROR', 'NODE_UNREACHABLE']);
+
 // Convert a node error to a fixed code. Node-supplied text can echo the original request.
 function rpcFailure(status, detail) {
   const message = String(detail?.message ?? detail?.error ?? '').toLowerCase();
@@ -57,7 +73,7 @@ async function paymentResult(payment, expectedHash, expectedMsat) {
   if (expectedMsat != null && amountMsat !== expectedMsat) throw failure('NODE_INVALID_RESPONSE');
   const preimage = verifiedPreimage(payment.payment_preimage, expectedHash);
   if (!preimage) throw failure('NODE_INVALID_RESPONSE');
-  return { status: 'completed', paymentHash: expectedHash, preimage, amount, fee };
+  return { status: 'completed', id: nodeRowId('send', expectedHash), paymentHash: expectedHash, preimage, amount, fee };
 }
 
 export class LndWalletProvider extends WalletProvider {
@@ -75,7 +91,7 @@ export class LndWalletProvider extends WalletProvider {
   getType() {
     return 'lnd';
   }
-  async rpc(path, { body, streamed = false, unauthenticated = false, timeoutMs = 10000 } = {}) {
+  async rpc(path, { body, streamed = false, unauthenticated = false, timeoutMs = 10000, longRunning = false } = {}) {
     if (!unauthenticated && !this.#key) throw failure('NODE_RECONNECT');
     if (!unauthenticated && this.walletData.expiresAt != null && Date.now() >= this.walletData.expiresAt) {
       this.onConnectionError?.('NODE_KEY_EXPIRED');
@@ -85,19 +101,24 @@ export class LndWalletProvider extends WalletProvider {
     if (!unauthenticated) headers['grpc-metadata-macaroon'] = this.#key;
     if (body !== undefined) headers['content-type'] = 'application/json';
     try {
-      const result = await this.request({
-      url: this.origin + path,
-      trust: this.trust,
-      method: body === undefined ? 'GET' : 'POST',
-      headers,
-      timeoutMs,
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+      let result;
+      try {
+        result = await this.request({
+          url: this.origin + path,
+          trust: this.trust,
+          method: body === undefined ? 'GET' : 'POST',
+          headers,
+          timeoutMs,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+      } catch (error) {
+        throw transportFailure(error, this.trust);
+      }
       return readBody(result, streamed);
     } catch (error) {
-      const code = error.code || error.message;
-      if (['NODE_TLS_ERROR', 'NODE_ACCESS_DENIED', 'NODE_TIMEOUT', 'NODE_NETWORK_ERROR', 'NODE_UNREACHABLE'].includes(code))
-        this.onConnectionError?.(code === 'NODE_TLS_ERROR' && this.trust?.mode === 'pin' ? 'NODE_CERT_CHANGED' : code);
+      // A payment can stay on its way past any timeout: its silence says nothing about reach.
+      const reach = longRunning ? KEY_OR_CERTIFICATE : CONNECTION_SIGNALS;
+      if (reach.has(error.code)) this.onConnectionError?.(error.code);
       throw error;
     }
   }
@@ -221,7 +242,7 @@ export class LndWalletProvider extends WalletProvider {
     catch (error) { throw Object.assign(error, {neverSent:true}); }
     let result;
     try {
-      const record = await this.rpc('/v2/router/send', { body, streamed: true, timeoutMs: 75000 });
+      const record = await this.rpc('/v2/router/send', { body, streamed: true, timeoutMs: 75000, longRunning: true });
       result = await paymentResult(record, hash, expectedMsat);
     } catch (error) {
       if (error.rejectedBeforeDispatch || error.code === 'NODE_RECONNECT') throw error;

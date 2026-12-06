@@ -28,3 +28,8 @@ test('direct routes encode payment IDs and carry the source wallet without chang
     path: '/transaction/payment%2Fa%3Fb%23c', query: { wallet: 'source wallet' },
   });
 });
+
+test('a node transfer is labelled under the id its history row has, not the bare hash', () => {
+  const hash = 'ab'.repeat(32);
+  assert.equal(internalTransferTransactionId('lnd', { id: 'out-' + hash, paymentHash: hash }), 'out-' + hash);
+});

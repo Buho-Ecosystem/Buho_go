@@ -5,7 +5,7 @@
       <div class="iform-sheet-grab" aria-hidden="true"></div>
       <FormSheetStep back :title="$t(title)" :subtitle="subtitle" title-id="node-setup-title" @back="back">
         <template #icon><WalletLogoTile type="lnd" :size="48" /></template>
-        <template v-if="entry.beta && isConnect" #title-extra><span class="iform-beta">{{ $t('Beta') }}</span></template>
+        <template v-if="showBeta" #title-extra><span class="iform-beta">{{ $t('Beta') }}</span></template>
         <template v-if="step === 'web'">
           <div class="node-download"><VueQrcode value="https://home.mybuho.de" :options="{ width: 140, margin: 3 }" /></div>
           <StoreBadges class="node-badges" />
@@ -24,13 +24,13 @@
               </button>
             </div>
             <p class="iform-hint">{{ $t('Find the connection code in your node software. BuhoGO shows what its key allows.') }}</p>
-            <p v-if="entry.beta" class="iform-hint">{{ $t('Beta. Connecting your own node is new in BuhoGO and still being tested.') }}</p>
+            <p v-if="showBeta" class="iform-hint">{{ $t('Beta. Connecting your own node is new in BuhoGO and still being tested.') }}</p>
             <button type="button" class="iform-secondary" :disabled="busy" @click="manual">{{ $t('Enter details by hand') }}</button>
             <button type="button" class="iform-secondary" :disabled="busy" @click="step = 'help'">{{ $t('Which key do I need?') }}</button>
           </template>
           <template v-else>
             <div class="iform-group">
-              <label class="iform-row">{{ $t('Address') }}<input v-model.trim="form.host" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+              <label class="iform-row">{{ $t('Address') }}<input v-model.trim="form.host" autocomplete="off" autocapitalize="off" spellcheck="false" @blur="splitAddress"></label>
               <label class="iform-row">{{ $t('Port') }}<input v-model="form.port" inputmode="numeric" maxlength="5"></label>
               <label class="iform-row">{{ $t('Access key (macaroon)') }}<input v-model="form.macaroon" type="password" autocomplete="off" data-1p-ignore data-lpignore="true" spellcheck="false"></label>
               <label class="iform-row">{{ $t('Choose a macaroon file') }}<input type="file" accept=".macaroon,application/octet-stream" @change="keyFile"></label>
@@ -88,7 +88,7 @@ import { useWalletStore } from '../stores/wallet.js';
 import { connectWallet } from '../utils/connectWallets.js';
 import { formatAmount } from '../utils/amountFormatting.js';
 import { bytesHex } from '../utils/lndCodec.js';
-import { readNodeConnection } from '../utils/lndConnect.js';
+import { readNodeAddress, readNodeConnection } from '../utils/lndConnect.js';
 import { lndAccess } from '../utils/lndMacaroon.js';
 import { lndAttention } from '../utils/lndAttention.js';
 import { importSensitive } from '../utils/sensitiveClipboard.js';
@@ -109,6 +109,16 @@ const scanning = ref(false), busy = ref(false), error = ref(''), copied = ref(fa
 const command = 'lncli bakemacaroon info:read offchain:read offchain:write invoices:read invoices:write';
 let generation = 0, probe;
 const isConnect = computed(() => ['code', 'manual'].includes(step.value));
+// Beta belongs to connecting a node, not to changing the key of one already in use.
+const showBeta = computed(() => entry.beta && isConnect.value && !replaceId);
+// A pasted https://host:port fills both fields, so the port field never disagrees with it.
+function splitAddress() {
+  try {
+    const { host, port } = readNodeAddress(form.host);
+    form.host = host;
+    if (port != null) form.port = String(port);
+  } catch { /* Connect names the problem. */ }
+}
 const title = computed(() => ({ web: 'Your node, in the app', help: 'Which key do I need?', fingerprint: 'Is this your node?',
   found: 'Node found', insufficient: 'This key is not enough' })[step.value] || (replaceId ? 'Use another key' : 'Connect your node'));
 const subtitle = computed(() => {

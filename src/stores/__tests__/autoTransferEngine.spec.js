@@ -480,9 +480,9 @@ test('an automatic node payment forwards the rule amount to the invoice check', 
   const invoice = invoiceFor(310);
   const payments = [];
   const walletStore = {ensureLndConnected: async () => ({
-    payInvoice: async values => { payments.push(values); return {paymentHash: 'ab'.repeat(32)}; },
+    payInvoice: async values => { payments.push(values); return {id: 'out-' + 'ab'.repeat(32), paymentHash: 'ab'.repeat(32)}; },
   })};
   const receipt = await aw._payLightningAddress(walletStore, 'node', 'lnd', invoice, 310);
   assert.deepEqual(payments, [{invoice, amountSats: 310, feeLimitSats: 4}]);
-  assert.equal(receipt.id, 'ab'.repeat(32));
+  assert.equal(receipt.id, 'out-' + 'ab'.repeat(32), 'stamped under the id its history row has');
 });

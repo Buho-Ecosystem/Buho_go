@@ -318,12 +318,40 @@ test('a node cannot dispatch after its durable ledger or invoice hash write fail
   }
 });
 
-test('an unreadable saved ledger cannot be replaced by a fresh node payment', async () => {
+test('an unreadable saved ledger is set aside, never overwritten, and payments go on', async () => {
   const storage = new Map([['buhoGO_open_sends_v1', '{truncated']]);
   const ledger = loadOpenSends(storage);
+  assert.equal(storage.get('buhoGO_open_sends_v1_unreadable'), '{truncated');
   const tracker = createTrackedSend({ledger,lookup:async () => ({state:SEEN.UNKNOWN})});
-  await assert.rejects(tracker.trackedSend({...toAnn(), walletType:'lnd'}, () => assert.fail('dispatched')), /PAYMENT_RECORD_UNAVAILABLE/);
-  assert.equal(storage.get('buhoGO_open_sends_v1'), '{truncated');
+  let posted = 0;
+  await tracker.trackedSend({...toAnn(), walletType:'lnd'}, async hand => {
+    hand.noteInvoice({paymentHash: HASH}); posted++;
+    return {status: 'completed', paymentHash: HASH};
+  });
+  assert.equal(posted, 1);
+  assert.equal(storage.get('buhoGO_open_sends_v1_unreadable'), '{truncated');
+});
+
+test('a node payment settled in the background answers a repeat only within its window', async () => {
+  const storage = new Map(), send = {...toAnn(), walletType:'lnd'};
+  const proof = {status:'completed', paymentHash:HASH, amount:send.amountSats};
+  const ledger = loadOpenSends(storage);
+  const tracker = createTrackedSend({ledger, lookup: async () => ({state:SEEN.SETTLED, result:proof})});
+  await assert.rejects(tracker.trackedSend(send, async hand => {
+    hand.noteInvoice({paymentHash:HASH});
+    throw unconfirmedPayment('timeout', {paymentHash:HASH});
+  }));
+  await tracker.settle();
+  // Two days later the same amount to the same address is a new payment, and it is paid.
+  ledger.sends[0].createdAt -= 2 * 24 * 60 * 60 * 1000;
+  const fresh = 'bc'.repeat(32);
+  let posted = 0;
+  const result = await tracker.trackedSend(send, async hand => {
+    hand.noteInvoice({paymentHash:fresh}); posted++;
+    return {status:'completed', paymentHash:fresh};
+  });
+  assert.equal(posted, 1);
+  assert.equal(result.paymentHash, fresh);
 });
 
 
@@ -349,4 +377,16 @@ test('a node requires a trackable recipient and invoice hash before dispatch', a
     }), isUnconfirmedPayment);
     assert.equal(ledger.find(payment).paymentHash, HASH);
   }
+});
+
+test('a payment the wallet accepted but reports as pending stays written down until it settles', async () => {
+  const storage = new Map();
+  const { ledger, trackedSend } = app(storage, { spark: sparkWallet() });
+  const send = describeSend({ payment: { invoice: 'lnbc1' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000, invoice: { paymentHash: HASH } });
+  const result = await trackedSend(send, async () => ({ status: 'pending', paymentHash: HASH }));
+  assert.equal(result.status, 'pending');
+  const kept = ledger.find(send);
+  assert.equal(kept?.paymentHash, HASH, 'a repeat of it is checked first, never paid blind');
+  await trackedSend(describeSend({ payment: { invoice: 'lnbc2' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000 }), async () => ({ status: 'completed' }));
+  assert.equal(ledger.find(describeSend({ payment: { invoice: 'lnbc2' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000 })), null, 'a settled answer closes its record');
 });

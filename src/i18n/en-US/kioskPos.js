@@ -184,6 +184,7 @@ export default {
   "1 waiting payment": "1 waiting payment",
   "This screen updates when the payment arrives.": "This screen updates when the payment arrives.",
   "Nothing was charged": "Nothing was charged",
+  "This register can receive up to {amount} right now.": "This register can receive up to {amount} right now.",
   "The payment request could not be created.": "The payment request could not be created.",
   "No payment arrived for this code.": "No payment arrived for this code.",
   "Save for later": "Save for later",

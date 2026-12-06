@@ -101,7 +101,9 @@ export function lndAccess(permissions = []) {
     history: has('offchain:read'),
     lookup: has('invoices:read'),
     receive: has('invoices:read') && has('invoices:write'),
-    send: has('offchain:write'),
+    // Paying needs offchain:write, finding out how a payment ended needs offchain:read.
+    // A key that can pay but never check would leave a lost answer unresolved for good.
+    send: has('offchain:write') && has('offchain:read'),
     manage: grants.some(
       (p) =>
         p === 'macaroon:generate' || p.startsWith('uri:') ||

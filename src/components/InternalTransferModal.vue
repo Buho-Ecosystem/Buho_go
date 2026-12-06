@@ -420,7 +420,10 @@ const state = reactive({
   // moved and cost (the fee only when the paying wallet reported one).
   maxKeptSats: 0,
   movedSats: 0,
-  feePaidSats: 0
+  feePaidSats: 0,
+  // What a node source can send and a node destination can receive (null: no limit known).
+  sendLimit: null,
+  receiveLimit: null
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -580,20 +583,29 @@ function maxTransferable(balance) {
   return low;
 }
 
+// Load what the chosen node wallets can move now (stores/wallet nodePaymentLimits).
+// A newer choice wins: an answer for a wallet no longer chosen is dropped.
+async function loadNodeLimits() {
+  const fromId = state.fromWallet?.id, toId = state.toWallet?.id;
+  state.sendLimit = null;
+  state.receiveLimit = null;
+  const [from, to] = await Promise.all([
+    fromId ? store.nodePaymentLimits(fromId) : null,
+    toId ? store.nodePaymentLimits(toId) : null,
+  ]);
+  if (state.fromWallet?.id !== fromId || state.toWallet?.id !== toId) return;
+  state.sendLimit = from?.send ?? null;
+  state.receiveLimit = to?.receive ?? null;
+  validateAmount();
+}
+watch(() => [state.fromWallet?.id, state.toWallet?.id], loadNodeLimits);
+
 async function setMax() {
   if (!state.fromWallet) return;
   const balance = Math.max(0, Math.floor(state.fromWallet.balance || 0));
-  let capacity = balance;
-  if (state.fromWallet.type === 'lnd') {
-    const id = state.fromWallet.id;
-    try {
-      const provider = await store.ensureLndConnected(id);
-      const limits = await provider.channelLimits();
-      if (state.fromWallet?.id !== id) return;
-      if (limits) capacity = Math.min(balance, limits.send);
-    } catch { return; }
-  }
-  const maxAmount = maxTransferable(capacity);
+  // The node's send limit already leaves room for its fee limit.
+  const nodeMax = state.sendLimit ?? Infinity;
+  const maxAmount = Math.min(maxTransferable(balance), nodeMax, state.receiveLimit ?? Infinity);
   state.amount = maxAmount.toString();
   state.maxKeptSats = balance - maxAmount;
   state.isMaxAmount = true;
@@ -607,6 +619,8 @@ function validateAmount() {
   if (n === null) state.amountError = t('Check the amount format.');
   else if (n <= 0) state.amountError = t('Amount must be greater than 0');
   else if (n > (state.fromWallet?.balance || 0)) state.amountError = t('Insufficient balance');
+  else if (state.sendLimit != null && n > state.sendLimit) state.amountError = t('Your node can send up to {amount}', { amount: fmt(state.sendLimit) });
+  else if (state.receiveLimit != null && n > state.receiveLimit) state.amountError = t('Your node can receive up to {amount}', { amount: fmt(state.receiveLimit) });
 }
 
 function onAmountInput() {

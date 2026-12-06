@@ -42,7 +42,8 @@ test('permissions distinguish reading balances, reading receipts and receiving',
   assert.equal(lndAccess(['info:read']).see, false);
   assert.equal(lndAccess(['invoices:read']).receive, false);
   assert.equal(lndAccess(['invoices:read', 'invoices:write']).receive, true);
-  assert.equal(lndAccess(['offchain:write']).send, true);
+  assert.equal(lndAccess(['offchain:write']).send, false, 'a key that cannot check its payments never pays');
+  assert.equal(lndAccess(['offchain:read', 'offchain:write']).send, true);
   assert.equal(lndAccess(['offchain:write']).manage, false);
   assert.equal(lndAccess(['peers:write']).manage, true);
   for (const value of ['00', '!!!!', '020500', 'ee'.repeat(70)])
@@ -157,7 +158,7 @@ test('pay and recover only on verified hash, amount and proof; an ambiguous resp
   assert.equal(posts.length, 0);
   delete config.expiresAt;
   replies = [duplicate, stream(settled)];
-  assert.deepEqual(await pay(3), { status: 'completed', amount: 100, paymentHash, preimage, fee: 2 });
+  assert.deepEqual(await pay(3), { status: 'completed', id: 'out-' + paymentHash, amount: 100, paymentHash, preimage, fee: 2 });
   assert.equal(posts.length, 1);
   assert.deepEqual(posts[0], { payment_request: invoice, amt: '100', fee_limit_sat: '3', timeout_seconds: 60, max_parts: 16, no_inflight_updates: true });
   for (const responses of [
@@ -165,13 +166,16 @@ test('pay and recover only on verified hash, amount and proof; an ambiguous resp
     [stream({ ...settled, payment_preimage: 'dd'.repeat(32) })],
     [duplicate, new Error('dropped')],
     [new Error('client timed out')],
-    [Object.assign(new Error('transport ended'), { code: 'NODE_TLS_ERROR' })],
+    [Object.assign(new Error('transport ended'), { code: 'NODE_NETWORK_ERROR' })],
   ]) {
     replies = responses;
     const before = posts.length;
     await assert.rejects(pay(3), { code: 'PAYMENT_UNCONFIRMED', paymentHash });
     assert.equal(posts.length, before + 1);
   }
+  // The native layer reports a refused certificate only before anything was sent.
+  replies = [Object.assign(new Error('certificate refused'), { code: 'NODE_TLS_ERROR' })];
+  await assert.rejects(pay(3), { code: 'NODE_TLS_ERROR', rejectedBeforeDispatch: true });
   replies = [stream({ payment_hash: paymentHash, status: 'FAILED', failure_reason: 'FAILURE_REASON_NO_ROUTE' })];
   await assert.rejects(pay(3), { code: 'PAYMENT_FAILED', paymentHash });
   replies = [stream({ payment_hash: paymentHash, status: 'INITIATED' }), stream(settled),
@@ -235,4 +239,23 @@ test('history omits an unverifiable or multi-part AMP preimage and preserves the
   assert.equal(invoiceRow(invoice).preimage,null);
   assert.equal(invoiceRow({...invoice,is_amp:true}).preimage,null);
   assert.equal(outgoingRow({payment_hash:hash,status:'SUCCEEDED',value_sat:'79',fee_sat:'0',creation_time_ns:'1',payment_preimage:preimage}).preimage,null);
+});
+
+test('a pinned node that presents another certificate reads as a changed certificate from the first request', async () => {
+  const trust = { mode: 'pin', sha256: 'ab'.repeat(32) };
+  const provider = new LndWalletProvider('pinned', { host: 'node.home', port: 8080, permissions: ['offchain:read'], trust }, {
+    credentials: async () => ({ macaroon: 'aaaa', trust }),
+    request: async () => { throw Object.assign(new Error('handshake'), { code: 'NODE_TLS_ERROR' }); },
+  });
+  await assert.rejects(provider.connect(), { code: 'NODE_CERT_CHANGED', rejectedBeforeDispatch: true });
+});
+
+test('a typed address may carry its scheme and port, plain http is refused by name', async () => {
+  const { readNodeAddress } = await import('../../utils/lndConnect.js');
+  assert.deepEqual(readNodeAddress('https://node.home:10009/'), { host: 'node.home', port: 10009 });
+  assert.deepEqual(readNodeAddress('https://node.home:443'), { host: 'node.home', port: 443 });
+  assert.deepEqual(readNodeAddress('[fe80::1]:8080'), { host: 'fe80::1', port: 8080 });
+  assert.deepEqual(readNodeAddress('fe80::1'), { host: 'fe80::1', port: null });
+  assert.throws(() => readNodeAddress('http://node.home:8080'), /NODE_HTTPS_ONLY/);
+  assert.throws(() => readNodeAddress('https://node.home/v1'), /NODE_INVALID_CONNECTION/);
 });

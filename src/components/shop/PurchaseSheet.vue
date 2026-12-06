@@ -834,6 +834,16 @@ export default {
         if (await this.probeSettled()) return;
       }
 
+      // A node that cannot send this much now is refused before the order is
+      // marked attempted: nothing is written down for a payment that cannot leave.
+      try {
+        await this.walletStore.assertNodeCanSend(wallet.id, this.priceSats);
+      } catch (err) {
+        this.payError = buildPaymentError(err, { context: 'payment', walletType: wallet.type, useBip177Format: this.walletStore.useBip177Format }, this.$t.bind(this)).reason;
+        this.actionInflight = false;
+        return;
+      }
+
       // Record the attempt BEFORE handing the invoice to the wallet. From this
       // moment the order can no longer be discarded, so dismissing the sheet
       // mid-send, or the app dying mid-send, cannot delete the keys that would

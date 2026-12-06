@@ -1064,6 +1064,8 @@ export default {
       serverFeeLimitSats: null,
       // Why the fee check reached no server, said before the slide.
       nodeSendLimit: null,
+      // The node the limit was read for: a new amount for the same payer keeps it.
+      nodeLimitWalletId: null,
       connectionNotice: '',
       isEstimatingFee: false,
       arkadeFeeQuote: null,
@@ -1946,7 +1948,13 @@ export default {
       const appHeld = feeLimitHolder(payerType) === FEE_LIMIT_HOLDER.APP;
       const serverHeld = feeLimitHolder(payerType) === FEE_LIMIT_HOLDER.SERVER && !!p.invoice;
       if (payerType === 'lnd' && this.payingAmountSats > 0) {
-        feeEstimate = { sats: unquotedFeeLimitSats(this.payingAmountSats, payerType), isEstimating: false, isLimit: true };
+        // The node is held to 1% of the invoice it pays. Typed in the recipient's
+        // currency, that invoice may reach payoutCeilingSats, and so may its limit.
+        const ceiling = payoutCeilingSats(this.payingAmountSats);
+        feeEstimate = {
+          sats: unquotedFeeLimitSats(this.payingAmountSats, payerType), isEstimating: false, isLimit: true,
+          ...((p.lightningAddress || p.lnurl) && { payoutSats: ceiling - this.payingAmountSats + unquotedFeeLimitSats(ceiling, payerType) }),
+        };
       } else if ((canQuote || serverHeld) && this.isEstimatingFee) {
         feeEstimate = { sats: null, isEstimating: true };
       } else if (serverHeld && Number.isSafeInteger(this.serverFeeLimitSats)) {
@@ -2777,6 +2785,8 @@ export default {
       {
         flush: 'sync',
         handler(next, previous) {
+          // Another payment reads its node's limit afresh; a new amount on the same one does not.
+          if (next !== previous) this.nodeLimitWalletId = null;
           if (previous?.type === 'lnurl_withdraw' && next !== previous && this.withdrawSheetIsBusy) {
             this.resetWithdrawState();
             if (next?.type !== 'lnurl_withdraw') this.showWithdrawSheet = false;
@@ -6493,8 +6503,11 @@ export default {
       const node = this.getWalletById(walletId)?.type === 'lnd';
       const provider = await beforePaymentLeaves(node
         ? this.walletStore.ensureLndConnected(walletId) : this.walletStore.ensureLNBitsConnected(walletId));
+      // A node is held to the limit of the invoice it pays. That invoice is the
+      // reviewed amount, or for a payout at most payoutCeilingSats of it (checked
+      // when it is fetched), whose limit the review showed.
       const pay = (invoice, invoiceAmount) => provider.payInvoice({
-        invoice, ...(node && { amountSats: invoiceAmount, feeLimitSats: unquotedFeeLimitSats(amount, 'lnd') }),
+        invoice, ...(node && { amountSats: invoiceAmount, feeLimitSats: unquotedFeeLimitSats(invoiceAmount, 'lnd') }),
       });
 
       // Lightning invoice payment
@@ -7236,7 +7249,12 @@ export default {
       // still in flight for the previous payment or paying wallet: the last
       // call wins.
       this._feeEstimateRun = (this._feeEstimateRun || 0) + 1;
-      this.nodeSendLimit = null;
+      // A node's limit is read once per payer and payment, not on every keystroke.
+      const payerId = this.pendingPayment ? this.getSendingWallet()?.id : null;
+      if (this.nodeLimitWalletId !== payerId) {
+        this.nodeSendLimit = null;
+        this.nodeLimitWalletId = null;
+      }
       this.estimatedFee = null;
       this.estimatedFeeIsGuess = false;
       this.serverFeeLimitSats = null;
@@ -7254,11 +7272,14 @@ export default {
 
       if (walletType === 'lnd') {
         const run = this._feeEstimateRun, id = this.getSendingWallet()?.id;
+        if (this.nodeLimitWalletId === id) return;
         try {
           const provider = await this.walletStore.ensureLndConnected(id);
           const limits = await provider.channelLimits();
-          if (run === this._feeEstimateRun && limits)
+          if (run === this._feeEstimateRun && limits) {
             this.nodeSendLimit = maxNodePayment(limits.send);
+            this.nodeLimitWalletId = id;
+          }
         } catch (error) {
           if (run === this._feeEstimateRun) this.connectionNotice = this.$t(lndAttention(error));
         }

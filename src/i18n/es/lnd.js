@@ -92,5 +92,13 @@ export default {
   "Could not copy": "No se pudo copiar",
   "Channels are opened and closed on your node.": "Los canales se abren y cierran en tu nodo.",
   "Local balance": "Saldo local",
-  "Remote balance": "Saldo remoto"
+  "Remote balance": "Saldo remoto",
+  "This phone does not trust your node's certificate": "Este teléfono no confía en el certificado de tu nodo",
+  "Use an https address for your node": "Usa una dirección https para tu nodo",
+  "The address and the port field name different ports": "La dirección y el campo de puerto indican puertos distintos",
+  "Your node sent an answer BuhoGO cannot read": "Tu nodo envió una respuesta que BuhoGO no puede leer",
+  "If you made a key just for BuhoGO, delete it on your node.": "Si creaste una clave solo para BuhoGO, bórrala en tu nodo.",
+  "The fee limit changed. Review the payment again.": "El límite de comisión cambió. Revisa el pago de nuevo.",
+  "The amount does not match the invoice.": "El importe no coincide con la factura.",
+  "Check the payment request.": "Revisa la solicitud de pago."
 };

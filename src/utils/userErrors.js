@@ -22,6 +22,7 @@
  * "Reported by ...".
  */
 
+import { lndProblem } from './lndAttention.js';
 import { isCounterpartyError } from './errorOrigin.js';
 import { formatAmount, formatNumber } from './amountFormatting.js';
 import { nwcErrorText } from './nwcErrors.js';
@@ -427,6 +428,10 @@ export function translateErrorCode(error, t, { walletName = '', useBip177Format 
 
   const code = error && typeof error === 'object' ? error.code : null;
   if (!code || typeof code !== 'string') return null;
+
+  // A node's own refusals (utils/lndAttention): named, never a bare "failed".
+  const nodeLine = lndProblem(code);
+  if (nodeLine) return t(nodeLine);
 
   switch (code) {
     case 'NODE_SEND_LIMIT':
