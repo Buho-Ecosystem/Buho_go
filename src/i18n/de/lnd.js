@@ -73,5 +73,8 @@ export default {
   "Use an https address for your node": "Nutze eine https-Adresse für deinen Node",
   "The address and the port field name different ports": "Adresse und Port-Feld nennen verschiedene Ports",
   "Your node sent an answer BuhoGO cannot read": "Dein Node hat eine Antwort gesendet, die BuhoGO nicht lesen kann",
-  "If you made a key just for BuhoGO, delete it on your node.": "Wenn du einen Schlüssel nur für BuhoGO erstellt hast, lösche ihn auf deinem Node."
+  "If you made a key just for BuhoGO, delete it on your node.": "Wenn du einen Schlüssel nur für BuhoGO erstellt hast, lösche ihn auf deinem Node.",
+  "The fee limit changed. Review the payment again.": "Das Gebührenlimit hat sich geändert. Prüfe die Zahlung noch einmal.",
+  "The amount does not match the invoice.": "Der Betrag passt nicht zur Rechnung.",
+  "Check the payment request.": "Prüfe die Zahlungsanforderung."
 };

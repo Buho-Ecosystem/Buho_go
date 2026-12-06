@@ -813,7 +813,9 @@ export default {
         console.warn('[username] payment failed:', err);
         // A payment whose outcome is unknown may have gone through: paying
         // again, from this wallet or another, could pay twice.
-        this.notice = isUnconfirmedPayment(err)
+        // A node's own refusal (its limit, its key) is named, as everywhere else.
+        const named = isUnconfirmedPayment(err) || (typeof err?.code === 'string' && err.code.startsWith('NODE_'));
+        this.notice = named
           ? buildPaymentError(err, { context: 'payment', walletType: wallet.type, walletName: wallet.name }, this.$t.bind(this)).reason
           : this.$t("Payment didn't go through. Try again or pay from another wallet.");
         this.busy = false;
