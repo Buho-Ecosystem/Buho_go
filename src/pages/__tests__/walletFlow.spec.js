@@ -565,6 +565,14 @@ test('wallet redemption uses shared authorization before starting its existing r
   assert.equal(vm.lnurlWithdrawStatus, 'monitoring');
 });
 
+test('a new scan leaves a submitted voucher receipt on screen until it settles', async () => {
+  const request = { type: 'lnurl_withdraw' };
+  const vm = { ...component().methods, pendingPayment: request, lnurlWithdrawStatus: 'monitoring' };
+  await vm.onPaymentDetected({ type:'lightning_invoice', data:'new payment' });
+  assert.equal(vm.pendingPayment, request);
+  assert.equal(vm.lnurlWithdrawStatus, 'monitoring');
+});
+
 test('a second voucher supersedes invoice creation and requires its own confirmation', async () => {
   const { vm } = payingHarness();
   const firstInvoice = deferred(), secondRequest = deferred();

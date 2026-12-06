@@ -4400,7 +4400,8 @@ export default {
           return reserve == null ? null : { feeSats: reserve };
         });
       }
-      if (this.walletTypeOf(walletId) === 'arkade') {
+      const walletType = this.getWalletById(walletId)?.type;
+      if (walletType === 'arkade') {
         const provider = await this.walletStore.ensureArkadeConnected(walletId);
         const found = await useAllByQuote(balance, async (sats) => {
           const quote = await provider.getBitcoinSendFeeEstimate({ bitcoinAddress: payment.bitcoinAddress, amount: sats });
@@ -4409,7 +4410,7 @@ export default {
         // Less than the address can be sent is nothing to send: the fee takes it.
         return found && found.amountSats < bitcoinDustLimit(payment.bitcoinAddress) ? { amountSats: 0 } : found;
       }
-      if (this.walletTypeOf(walletId) !== 'spark') return null;
+      if (walletType !== 'spark') return null;
       // A Spark wallet and an invoice that names no amount.
       const provider = await this.walletStore.ensureSparkConnected(walletId);
       return useAllByQuote(balance, async (sats) => {
@@ -4922,6 +4923,8 @@ export default {
      * or sent, so the payment on screen is always the one that is paid.
      */
     async onPaymentDetected(paymentData, lookup = null) {
+      // Once the service has the invoice, finish checking the receipt before replacing its sheet.
+      if (this.lnurlWithdrawStatus === 'monitoring' || this.withdrawPinChecking) return;
       const attempt = this._preparationAttempt;
       if (!this.paymentOnly) lookup ??= this._paymentLookup = (this._paymentLookup || 0) + 1;
       const alive = () => this.paymentOnly
