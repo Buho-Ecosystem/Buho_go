@@ -10,9 +10,24 @@ import { lndAccess } from '../utils/lndMacaroon.js';
 import { PAYMENT_FAILED, unconfirmedPayment } from '../utils/paymentOutcome.js';
 
 const failure = (code) => Object.assign(new Error(code), { code });
+
+// Transport failures the native layer only reports when nothing reached the node:
+// the request was refused before connecting, or the node's certificate was.
+const NOT_DISPATCHED = new Set(['NODE_TLS_ERROR', 'NODE_INVALID_ARGUMENT', 'NODE_NATIVE_ONLY']);
+function transportFailure(error, trust) {
+  const code = typeof error?.code === 'string' && error.code.startsWith('NODE_') ? error.code : 'NODE_NETWORK_ERROR';
+  if (!NOT_DISPATCHED.has(code)) return failure(code);
+  // A pinned node that presents another certificate changed it; say so from the first request.
+  const named = code === 'NODE_TLS_ERROR' && trust?.mode === 'pin' ? 'NODE_CERT_CHANGED' : code;
+  return Object.assign(failure(named), { rejectedBeforeDispatch: true });
+}
 export function lndFeeLimit(amount) {
   return Math.max(3, Math.ceil(safeAmount(amount) / 100));
 }
+
+// Failures that change what the wallet can do until the owner acts or the node is back.
+const KEY_OR_CERTIFICATE = new Set(['NODE_TLS_ERROR', 'NODE_CERT_CHANGED', 'NODE_ACCESS_DENIED']);
+const CONNECTION_SIGNALS = new Set([...KEY_OR_CERTIFICATE, 'NODE_TIMEOUT', 'NODE_NETWORK_ERROR', 'NODE_UNREACHABLE']);
 
 // Convert a node error to a fixed code. Node-supplied text can echo the original request.
 function rpcFailure(status, detail) {
@@ -77,7 +92,7 @@ export class LndWalletProvider extends WalletProvider {
   getType() {
     return 'lnd';
   }
-  async rpc(path, { body, streamed = false, unauthenticated = false, timeoutMs = 10000 } = {}) {
+  async rpc(path, { body, streamed = false, unauthenticated = false, timeoutMs = 10000, longRunning = false } = {}) {
     if (!unauthenticated && !this.#key) throw failure('NODE_RECONNECT');
     if (!unauthenticated && this.walletData.expiresAt != null && Date.now() >= this.walletData.expiresAt) {
       this.onConnectionError?.('NODE_KEY_EXPIRED');
@@ -87,19 +102,24 @@ export class LndWalletProvider extends WalletProvider {
     if (!unauthenticated) headers['grpc-metadata-macaroon'] = this.#key;
     if (body !== undefined) headers['content-type'] = 'application/json';
     try {
-      const result = await this.request({
-      url: this.origin + path,
-      trust: this.trust,
-      method: body === undefined ? 'GET' : 'POST',
-      headers,
-      timeoutMs,
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+      let result;
+      try {
+        result = await this.request({
+          url: this.origin + path,
+          trust: this.trust,
+          method: body === undefined ? 'GET' : 'POST',
+          headers,
+          timeoutMs,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+      } catch (error) {
+        throw transportFailure(error, this.trust);
+      }
       return readBody(result, streamed);
     } catch (error) {
-      const code = error.code || error.message;
-      if (['NODE_TLS_ERROR', 'NODE_ACCESS_DENIED', 'NODE_TIMEOUT', 'NODE_NETWORK_ERROR', 'NODE_UNREACHABLE'].includes(code))
-        this.onConnectionError?.(code === 'NODE_TLS_ERROR' && this.trust?.mode === 'pin' ? 'NODE_CERT_CHANGED' : code);
+      // A payment can stay on its way past any timeout: its silence says nothing about reach.
+      const reach = longRunning ? KEY_OR_CERTIFICATE : CONNECTION_SIGNALS;
+      if (reach.has(error.code)) this.onConnectionError?.(error.code);
       throw error;
     }
   }
@@ -193,7 +213,7 @@ export class LndWalletProvider extends WalletProvider {
       throw failure('NODE_ACCESS_DENIED');
     let result;
     try {
-      const record = await this.rpc('/v2/router/send', { body, streamed: true, timeoutMs: 75000 });
+      const record = await this.rpc('/v2/router/send', { body, streamed: true, timeoutMs: 75000, longRunning: true });
       result = await paymentResult(record, hash, expectedMsat);
     } catch (error) {
       if (error.rejectedBeforeDispatch || error.code === 'NODE_RECONNECT') throw error;
