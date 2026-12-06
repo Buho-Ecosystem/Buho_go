@@ -81,6 +81,11 @@ export function unquotedFeeLimitSats(amountSats, walletType) {
   return feeReserveSats(amountSats)
 }
 
+export function lndFeeLimit(amount) {
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('NODE_INVALID_AMOUNT');
+  return Math.max(3, Math.ceil(amount / 100));
+}
+
 /** Who holds a Lightning payment to a fee limit (feeLimitHolder). */
 export const FEE_LIMIT_HOLDER = Object.freeze({ APP: 'app', SERVER: 'server', NONE: 'none' })
 
@@ -101,10 +106,7 @@ export const FEE_LIMIT_HOLDER = Object.freeze({ APP: 'app', SERVER: 'server', NO
  * @param {string} [walletType] the paying wallet kind
  * @returns {'app'|'server'|'none'|null}
  */
-export function lndFeeLimit(amount) {
-  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('NODE_INVALID_AMOUNT');
-  return Math.max(3, Math.ceil(amount / 100));
-}
+
 
 export function feeLimitHolder(walletType) {
   if (walletType === 'spark' || walletType === 'lnd') return FEE_LIMIT_HOLDER.APP

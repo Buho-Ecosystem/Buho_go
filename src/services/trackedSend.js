@@ -80,6 +80,7 @@ export function createTrackedSend({ ledger, lookup }) {
     finally { resolving.delete(key); }
   }
   async function resolveAndPay(send, pay) {
+    if (send.walletType === 'lnd' && ledger.unreadable) ledger.restoreUnreadLedger();
     let record = ledger.find(send);
     if (record && inFlight.has(record.id)) {
       throw Object.assign(new Error('This payment is already being sent'), { code: 'PAYMENT_ALREADY_SENDING', neverSent: true });
@@ -88,6 +89,8 @@ export function createTrackedSend({ ledger, lookup }) {
     // One the wallet turned down has nothing to be asked about: it keeps its key.
     if (record && record.state !== OPEN_SEND_STATE.REFUSED) {
       const seen = await lookup(record);
+      if (record.state === OPEN_SEND_STATE.SETTLED && seen.state !== SEEN.SETTLED)
+        throw unconfirmedPayment('Cannot verify the earlier settlement', {paymentHash:record.paymentHash});
       if (seen.state === SEEN.FAILED || seen.state === SEEN.NEVER_SENT) {
         // The earlier try was not made: this one is a new payment.
         ledger.close(record.id);
@@ -145,10 +148,13 @@ export function createTrackedSend({ ledger, lookup }) {
    */
   async function settle(onSeen = () => {}) {
     for (const record of [...ledger.live]) {
-      if (inFlight.has(record.id) || record.state === OPEN_SEND_STATE.REFUSED) continue;
+      if (inFlight.has(record.id) || resolving.has(record.fingerprint) ||
+          [OPEN_SEND_STATE.REFUSED, OPEN_SEND_STATE.SETTLED].includes(record.state)) continue;
       const seen = await lookup(record);
+      if (inFlight.has(record.id) || resolving.has(record.fingerprint)) continue;
       if (![SEEN.SETTLED, SEEN.FAILED, SEEN.NEVER_SENT].includes(seen.state)) continue;
-      ledger.close(record.id);
+      if (record.walletType === 'lnd' && seen.state === SEEN.SETTLED) ledger.acknowledgeOnRetry(record.id);
+      else ledger.close(record.id);
       try { onSeen(record, seen.state); } catch { /* the outcome stands */ }
     }
   }

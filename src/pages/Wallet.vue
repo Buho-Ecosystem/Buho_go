@@ -6494,7 +6494,7 @@ export default {
       const provider = await beforePaymentLeaves(node
         ? this.walletStore.ensureLndConnected(walletId) : this.walletStore.ensureLNBitsConnected(walletId));
       const pay = (invoice, invoiceAmount) => provider.payInvoice({
-        invoice, ...(node && { amountSats: invoiceAmount, feeLimitSats: unquotedFeeLimitSats(invoiceAmount, 'lnd') }),
+        invoice, ...(node && { amountSats: invoiceAmount, feeLimitSats: unquotedFeeLimitSats(amount, 'lnd') }),
       });
 
       // Lightning invoice payment
@@ -6512,7 +6512,7 @@ export default {
           payerData
         );
         // The invoice about to be paid: what the payment is looked up by later.
-        hand.noteInvoice?.(openSendFactsOf(pr));
+        hand.noteInvoice?.({...openSendFactsOf(pr), ...(node && {invoiceAmountSats:invoiceSats ?? amount})});
         const result = await pay(pr, invoiceSats ?? amount);
         return { ...result, invoiceSats, successAction, verify, payerData: shared };
       }
@@ -6521,7 +6521,7 @@ export default {
       if (payment.lnurl) {
         const { pr, invoiceSats, successAction, verify, payLink, serviceMeta, payerData: shared } = await this.fetchLNURLInvoice(payment.lnurl, amount, payout, comment, payerData);
         // The invoice about to be paid: what the payment is looked up by later.
-        hand.noteInvoice?.(openSendFactsOf(pr));
+        hand.noteInvoice?.({...openSendFactsOf(pr), ...(node && {invoiceAmountSats:invoiceSats ?? amount})});
         const result = await pay(pr, invoiceSats ?? amount);
         return { ...result, invoiceSats, successAction, verify, payLink, serviceMeta, payerData: shared };
       }
