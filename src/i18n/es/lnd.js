@@ -68,5 +68,10 @@ export default {
   "Your node can receive up to {amount}": "Tu nodo puede recibir hasta {amount}",
   "Your node could not find a payment route.": "Tu nodo no ha encontrado una ruta de pago.",
   "The recipient refused the payment details.": "El destinatario ha rechazado los datos de pago.",
-  "The payment was cancelled.": "El pago se ha cancelado."
+  "The payment was cancelled.": "El pago se ha cancelado.",
+  "This phone does not trust your node's certificate": "Este teléfono no confía en el certificado de tu nodo",
+  "Use an https address for your node": "Usa una dirección https para tu nodo",
+  "The address and the port field name different ports": "La dirección y el campo de puerto indican puertos distintos",
+  "Your node sent an answer BuhoGO cannot read": "Tu nodo envió una respuesta que BuhoGO no puede leer",
+  "If you made a key just for BuhoGO, delete it on your node.": "Si creaste una clave solo para BuhoGO, bórrala en tu nodo."
 };

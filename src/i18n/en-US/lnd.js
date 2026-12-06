@@ -68,5 +68,10 @@ export default {
   "Your node can receive up to {amount}": "Your node can receive up to {amount}",
   "Your node could not find a payment route.": "Your node could not find a payment route.",
   "The recipient refused the payment details.": "The recipient refused the payment details.",
-  "The payment was cancelled.": "The payment was cancelled."
+  "The payment was cancelled.": "The payment was cancelled.",
+  "This phone does not trust your node's certificate": "This phone does not trust your node's certificate",
+  "Use an https address for your node": "Use an https address for your node",
+  "The address and the port field name different ports": "The address and the port field name different ports",
+  "Your node sent an answer BuhoGO cannot read": "Your node sent an answer BuhoGO cannot read",
+  "If you made a key just for BuhoGO, delete it on your node.": "If you made a key just for BuhoGO, delete it on your node."
 };

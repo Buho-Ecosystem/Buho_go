@@ -350,3 +350,15 @@ test('a node requires a trackable recipient and invoice hash before dispatch', a
     assert.equal(ledger.find(payment).paymentHash, HASH);
   }
 });
+
+test('a payment the wallet accepted but reports as pending stays written down until it settles', async () => {
+  const storage = new Map();
+  const { ledger, trackedSend } = app(storage, { spark: sparkWallet() });
+  const send = describeSend({ payment: { invoice: 'lnbc1' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000, invoice: { paymentHash: HASH } });
+  const result = await trackedSend(send, async () => ({ status: 'pending', paymentHash: HASH }));
+  assert.equal(result.status, 'pending');
+  const kept = ledger.find(send);
+  assert.equal(kept?.paymentHash, HASH, 'a repeat of it is checked first, never paid blind');
+  await trackedSend(describeSend({ payment: { invoice: 'lnbc2' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000 }), async () => ({ status: 'completed' }));
+  assert.equal(ledger.find(describeSend({ payment: { invoice: 'lnbc2' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000 })), null, 'a settled answer closes its record');
+});

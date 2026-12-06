@@ -107,6 +107,8 @@ test('the node row and the connect screen share the release flag', async () => {
   assert.equal(row.pairing, PAIRING.SHEET);
   const page = await readFile(new URL('../../pages/LndSetupPage.vue', import.meta.url), 'utf8');
   assert.match(page, /entry = connectWallet\('lnd'\)/);
-  assert.match(page, /v-if="entry.beta && isConnect"/);
-  assert.match(page, /v-if="entry.beta" class="iform-hint"/);
+  // Beta marks connecting a node, never the key change of one already in use.
+  assert.match(page, /const showBeta = computed\(\(\) => entry\.beta && isConnect\.value && !replaceId\)/);
+  assert.match(page, /<template v-if="showBeta" #title-extra>/);
+  assert.match(page, /<p v-if="showBeta" class="iform-hint">/);
 });

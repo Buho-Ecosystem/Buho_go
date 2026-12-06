@@ -4,6 +4,11 @@ export function lndAttention(error) {
   switch (code) {
     case 'NODE_CERT_CHANGED':
       return 'Your node looks different';
+    case 'NODE_TLS_ERROR': return "This phone does not trust your node's certificate";
+    case 'NODE_HTTPS_ONLY': return 'Use an https address for your node';
+    case 'NODE_PORT_MISMATCH': return 'The address and the port field name different ports';
+    case 'NODE_RPC_ERROR': case 'NODE_INVALID_RESPONSE': case 'NODE_INVALID_CHANNELS': case 'NODE_INVALID_HISTORY':
+      return 'Your node sent an answer BuhoGO cannot read';
     case 'NODE_ACCESS_DENIED': case 'NODE_RECONNECT': case 'NODE_SECRET_UNREADABLE':
       return 'Connect your key again';
     case 'NODE_KEY_EXPIRED': return 'This key has expired';
