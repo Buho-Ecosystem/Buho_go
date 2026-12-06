@@ -1,4 +1,4 @@
-import { hashHex, safeAmount, uint64 } from './lndCodec.js';
+import { hashHex, safeAmount, uint64, verifiedPreimage } from './lndCodec.js';
 
 export function paymentAmounts(row) {
   const amountMsat = row.value_msat == null ? uint64(row.value_sat) * 1000n : uint64(row.value_msat);
@@ -20,7 +20,7 @@ export function invoiceRow(row) {
     bolt11: row.payment_request,
     description: row.memo || '',
     expiry: safeAmount(row.expiry),
-    preimage: row.state === 'SETTLED' && row.r_preimage ? hashHex(row.r_preimage) : null,
+    preimage: row.state === 'SETTLED' && !row.is_amp ? verifiedPreimage(row.r_preimage, hash) : null,
   };
 }
 
@@ -37,7 +37,7 @@ export function outgoingRow(row) {
     status: row.status === 'SUCCEEDED' ? 'completed' : row.status === 'FAILED' ? 'failed' : 'pending',
     bolt11: row.payment_request,
     description: '',
-    preimage: row.status === 'SUCCEEDED' ? hashHex(row.payment_preimage) : null,
+    preimage: row.status === 'SUCCEEDED' ? verifiedPreimage(row.payment_preimage, hash) : null,
   };
 }
 

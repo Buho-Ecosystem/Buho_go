@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+
 export function hexBytes(raw) {
   if (typeof raw !== 'string' || !/^(?:[\da-f]{2})+$/i.test(raw)) throw new Error('NODE_INVALID_HEX');
   return Uint8Array.from(raw.match(/../g), (octet) => parseInt(octet, 16));
@@ -33,6 +35,15 @@ export function hashHex(value) {
   const bytes = fromBase64(value);
   if (bytes.length !== 32) throw new Error('NODE_INVALID_HASH');
   return bytesHex(bytes);
+}
+
+// A settled payment can carry an optional receipt. Never display a preimage
+// which does not prove the hash printed on the invoice.
+export function verifiedPreimage(raw, expectedHash) {
+  try {
+    const preimage = hashHex(raw);
+    return bytesHex(sha256(hexBytes(preimage))) === expectedHash ? preimage : null;
+  } catch { return null; }
 }
 
 // Keep cursors, nanosecond times and channel ids exact. Convert only figures the UI can represent.

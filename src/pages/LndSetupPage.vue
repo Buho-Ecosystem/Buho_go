@@ -194,7 +194,17 @@ async function next() {
       else {
         const cert = await peekCertificate({host:data.host, port:data.port});
         if (!current()) return;
-        if (!cert.trustedBySystem) { fingerprint.value = cert.sha256; step.value = 'fingerprint'; return; }
+        if (!cert.trustedBySystem) {
+          if (replaceId) {
+            try { await wallet.checkLndReplacement(replaceId, {...data, trust:{mode:'pin',sha256:cert.sha256}}); }
+            catch (e) {
+              if (e.message !== 'NODE_CONFIRM_NEW_PIN') throw e;
+              previousFingerprint.value = e.previousPin || '';
+            }
+          }
+          if (!current()) return;
+          fingerprint.value = cert.sha256; step.value = 'fingerprint'; return;
+        }
         data.trust = replaceId && wallet.wallets.find(w => w.id === replaceId)?.connectionData.trust?.mode === 'pin'
           ? { mode:'pin', sha256:cert.sha256 } : { mode: 'system' };
       }
