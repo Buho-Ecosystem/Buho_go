@@ -73,6 +73,16 @@
           {{ $t('Back up') }}
         </button>
       </section>
+      <section v-if="wallet.type === 'lnd'" class="detail-group" :aria-label="$t('Access')">
+        <div class="detail-group-row"><span class="detail-group-copy">
+          <span class="detail-group-label">{{ $t('Node') }}</span>
+          <span class="detail-group-value">{{ wallet.connectionData.host }} · {{ wallet.connectionData.port }}</span>
+        </span></div>
+        <LndAccess :permissions="wallet.connectionData.permissions || []" />
+        <button type="button" class="detail-group-action" @click="$router.push({path:'/lnd-setup', query:{wallet:wallet.id}})">
+          {{ $t('Use another key') }}
+        </button>
+      </section>
       <!-- NWC: address, spending limit, what the connection may do, whether it answers. -->
       <NWCWalletDetails
         v-if="isNwc"
@@ -202,6 +212,7 @@
 </template>
 
 <script setup>
+import LndAccess from '../lnd/LndAccess.vue';
 import { computed, getCurrentInstance, nextTick, onMounted, ref } from 'vue';
 import { Icon } from '@iconify/vue';
 import WalletLogoTile from './WalletLogoTile.vue';

@@ -56,6 +56,15 @@ export const CONNECT_WALLETS = Object.freeze([
     },
   },
   {
+    id: 'lnd',
+    name: 'LND',
+    logo: '/LND/lnd-logo.png',
+    subtitle: 'Your own node',
+    pairing: PAIRING.SHEET,
+    route: '/lnd-setup',
+    beta: true,
+  },
+  {
     id: 'albyhub',
     name: 'Alby Hub',
     logo: '/Social_Wallet_logos/alby-hub.svg',

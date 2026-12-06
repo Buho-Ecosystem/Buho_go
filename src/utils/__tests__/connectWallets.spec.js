@@ -97,3 +97,16 @@ test('lookups', () => {
   assert.ok(CODE_RELAYS.every((relay) => relay.startsWith('wss://')));
   assert.deepEqual(upcomingWallets().map((wallet) => wallet.id), ['buhohub']);
 });
+
+test('the node row and the connect screen share the release flag', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const row = CONNECT_WALLETS[1];
+  assert.equal(row.id, 'lnd');
+  assert.equal(row.beta, true);
+  assert.equal(row.route, '/lnd-setup');
+  assert.equal(row.pairing, PAIRING.SHEET);
+  const page = await readFile(new URL('../../pages/LndSetupPage.vue', import.meta.url), 'utf8');
+  assert.match(page, /entry = connectWallet\('lnd'\)/);
+  assert.match(page, /v-if="entry.beta && isConnect"/);
+  assert.match(page, /v-if="entry.beta" class="iform-hint"/);
+});

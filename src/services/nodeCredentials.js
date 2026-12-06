@@ -7,7 +7,9 @@ import { bytesHex } from '../utils/lndCodec.js';
 async function slot(walletId, data) {
   const origin = nodeAuthority(data.host, data.port);
   if (!['system', 'pin'].includes(data.trust?.mode)) throw new Error('NODE_RECONNECT');
-  const scope = JSON.stringify([walletId, origin, data.trust.mode]);
+  const fields = [walletId, origin, data.trust.mode];
+  if (data.keyRevision) fields.push(data.keyRevision);
+  const scope = JSON.stringify(fields);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope));
   return 'lnd-' + bytesHex(new Uint8Array(digest));
 }

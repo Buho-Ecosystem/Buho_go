@@ -1,3 +1,4 @@
+import lnd from './lnd.js';
 import lightningAddress from './lightningAddress.js';
 import emoji from './emoji.js';
 import brantaReview from './brantaReview.js';
@@ -72,6 +73,7 @@ export default {
   ...exit,
   ...wallets,
   ...identities,
+  ...lnd,
   ...lnbits,
   ...nwc,
   ...walletRemoval,

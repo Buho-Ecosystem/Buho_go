@@ -88,7 +88,8 @@ export class LndWalletProvider extends WalletProvider {
     const headers = { accept: 'application/json' };
     if (!unauthenticated) headers['grpc-metadata-macaroon'] = this.#key;
     if (body !== undefined) headers['content-type'] = 'application/json';
-    const result = await this.request({
+    try {
+      const result = await this.request({
       url: this.origin + path,
       trust: this.trust,
       method: body === undefined ? 'GET' : 'POST',
@@ -96,7 +97,13 @@ export class LndWalletProvider extends WalletProvider {
       timeoutMs,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    return readBody(result, streamed);
+      return readBody(result, streamed);
+    } catch (error) {
+      const code = error.code || error.message;
+      if (['NODE_TLS_ERROR', 'NODE_ACCESS_DENIED', 'NODE_TIMEOUT', 'NODE_NETWORK_ERROR', 'NODE_UNREACHABLE'].includes(code))
+        this.onConnectionError?.(code);
+      throw error;
+    }
   }
   async connect() {
     this.disconnect();

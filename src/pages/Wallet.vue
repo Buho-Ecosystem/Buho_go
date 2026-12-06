@@ -270,6 +270,7 @@
              card, and never the emergency exit on Home. -->
         <!-- The wallet in view has an emergency exit under way: sending
              from it is off, said before a payment is started. -->
+        <LndAttentionLine v-if="activeWallet?.type === 'lnd' && !walletStore.isKioskRestricted" :wallet="activeWallet" />
         <ExitStatusLine v-if="!walletStore.isKioskRestricted" :wallet-id="walletStore.activeWalletId" />
         <SparkStatusLine
           v-if="walletStore.isActiveWalletSpark && !walletStore.isKioskRestricted"
@@ -789,6 +790,7 @@ import {parseBip21, bip21AmountToSats} from '../utils/bip21.js';
 import InternalTransferModal from '../components/InternalTransferModal.vue';
 import MenuOverlay from '../components/MenuOverlay.vue';
 import ArkadeLogo from '../components/ArkadeLogo.vue';
+import LndAttentionLine from '../components/lnd/LndAttentionLine.vue';
 import WalletBrandMark from '../components/WalletBrandMark.vue';
 import WalletSwitcherSheet from '../components/wallets/WalletSwitcherSheet.vue';
 import PaymentConfirmSheet from '../components/PaymentConfirmSheet.vue';
@@ -863,6 +865,7 @@ export default {
   components: {
     DefaultPaymentWalletDialog,
     WalletBrandMark,
+    LndAttentionLine,
     WalletSwitcherSheet,
     ReceiveModal,
     RequestMoneyFlow,

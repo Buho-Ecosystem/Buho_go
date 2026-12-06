@@ -66,3 +66,40 @@ test('refused authentication rolls the add back and removes its provisional key'
   assert.equal(store.wallets.length, 0);
   assert.ok(!JSON.stringify([...localStorage.map.values()]).includes('bad0'));
 });
+
+test('key replacement authenticates to the same node before committing and preserves the wallet id', async () => {
+  const {store, keys} = nodeStore();
+  const wallet = await store.addLndWallet(node, 'Original');
+  const before = store.getProvider(wallet.id);
+  await assert.rejects(store.replaceLndWalletKey(wallet.id, {...node, host:'another.test'}), /NODE_DIFFERENT_NODE/);
+  const changed = {...node, trust: { mode:'pin', sha256:'ee'.repeat(32) }};
+  await assert.rejects(store.replaceLndWalletKey(wallet.id, changed), /NODE_CONFIRM_NEW_PIN/);
+  await assert.rejects(store.replaceLndWalletKey(wallet.id, {...node, macaroon:'bad0'}), /NODE_ACCESS_DENIED/);
+  assert.equal(keys.size, 1);
+  assert.equal(store.getProvider(wallet.id), before);
+  const updated = {...node, macaroon:'a2'.repeat(64), permissions:['invoices:read','invoices:write']};
+  const replaced = await store.replaceLndWalletKey(wallet.id, updated);
+  assert.equal(replaced.id, wallet.id);
+  assert.equal(replaced.name, 'Original');
+  assert.equal(keys.size, 1);
+  assert.ok(replaced.connectionData.keyRevision);
+  assert.equal(before.isConnected, false);
+  assert.deepEqual(replaced.connectionData.permissions, updated.permissions);
+  await store.disconnectWallet(wallet.id);
+  await store.connectWallet(wallet.id);
+  const disk = JSON.stringify([...localStorage.map.values()]);
+  assert.ok(!disk.includes(updated.macaroon) && !disk.includes(node.trust.sha256));
+  await store.removeWallet(wallet.id);
+  assert.equal(keys.size, 0);
+});
+
+test('a refused durable save restores the old connection and forgets the staged key', async () => {
+  const {store, keys} = nodeStore();
+  const wallet = await store.addLndWallet(node, 'Original');
+  const original = wallet.connectionData;
+  store.persistState = async () => { throw new Error('disk full'); };
+  await assert.rejects(store.replaceLndWalletKey(wallet.id, node), /disk full/);
+  assert.equal(keys.size, 1);
+  assert.equal(wallet.connectionData, original);
+  assert.equal(store.getProvider(wallet.id).isConnected, true);
+});

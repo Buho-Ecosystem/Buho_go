@@ -149,3 +149,19 @@ export function cancelPendingSensitiveClear() {
     active = null;
   }
 }
+
+// Import only on the explicit paste gesture. Keep both the read and wipe on
+// the same pasteboard and avoid exposing its contents through error messages.
+export async function importSensitive(parse) {
+  const native = Capacitor.isNativePlatform();
+  const clipboard = native ? (await import('@capacitor/clipboard')).Clipboard : navigator.clipboard;
+  const text = native ? (await clipboard.read()).value : await clipboard.readText();
+  const parsed = await parse(text);
+  try {
+    if (native) await clipboard.write({ string: '' });
+    else await clipboard.writeText('');
+  } catch {
+    // The operating system may deny a clipboard write after the import.
+  }
+  return parsed;
+}

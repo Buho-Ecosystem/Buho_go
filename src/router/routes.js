@@ -59,6 +59,7 @@ const routes = [
       { path: '/nwc-setup', component: () => import('pages/NWCSetupPage.vue') },
       { path: '/connect-wallet', component: () => import('pages/NWCSetupPage.vue') },
       { path: '/nwc/connected', component: () => import('pages/NWCSetupPage.vue') },
+      { path: '/lnd-setup', component: () => import('pages/LndSetupPage.vue') },
       { path: '/lnbits-setup', component: () => import('pages/LNBitsSetupPage.vue') },
       { path: '/wallet', component: () => import('pages/Wallet.vue') },
       { path: '/requests', name: 'request-goals', component: () => import('pages/RequestGoalsPage.vue') },
