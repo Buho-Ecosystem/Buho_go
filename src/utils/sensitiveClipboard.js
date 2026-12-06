@@ -156,12 +156,20 @@ export async function importSensitive(parse) {
   const native = Capacitor.isNativePlatform();
   const clipboard = native ? (await import('@capacitor/clipboard')).Clipboard : navigator.clipboard;
   const text = native ? (await clipboard.read()).value : await clipboard.readText();
-  const parsed = await parse(text);
+  let imported = false;
   try {
-    if (native) await clipboard.write({ string: '' });
-    else await clipboard.writeText('');
-  } catch {
-    // The operating system may deny a clipboard write after the import.
+    const value = await parse(text);
+    imported = true;
+    return value;
+  } finally {
+    if (imported || /^\s*lndconnect:\/\//i.test(text)) {
+      try {
+        const current = native ? (await clipboard.read()).value : await clipboard.readText();
+        if (current === text) {
+          if (native) await clipboard.write({ string: '' });
+          else await clipboard.writeText('');
+        }
+      } catch { /* The phone may have revoked clipboard access. */ }
+    }
   }
-  return parsed;
 }

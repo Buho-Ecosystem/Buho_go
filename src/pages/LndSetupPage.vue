@@ -32,7 +32,7 @@
             <div class="iform-group">
               <label class="iform-row">{{ $t('Address') }}<input v-model.trim="form.host" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
               <label class="iform-row">{{ $t('Port') }}<input v-model="form.port" inputmode="numeric" maxlength="5"></label>
-              <label class="iform-row">{{ $t('Access key (macaroon)') }}<input v-model="form.macaroon" type="password" autocomplete="new-password" spellcheck="false"></label>
+              <label class="iform-row">{{ $t('Access key (macaroon)') }}<input v-model="form.macaroon" type="password" autocomplete="off" data-1p-ignore data-lpignore="true" spellcheck="false"></label>
               <label class="iform-row">{{ $t('Choose a macaroon file') }}<input type="file" accept=".macaroon,application/octet-stream" @change="keyFile"></label>
               <label class="iform-row">{{ $t('Certificate (optional)') }}<textarea v-model="form.certificate" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
             </div>
@@ -45,6 +45,8 @@
           </div>
         </template>
         <template v-else-if="step === 'fingerprint'">
+          <template v-if="previousFingerprint && previousFingerprint !== fingerprint"><p class="iform-seclabel">{{ $t('Previous certificate fingerprint') }}</p>
+            <code class="node-command">{{ previousFingerprint.match(/../g)?.join(':').toUpperCase() }}</code></template>
           <p class="iform-seclabel">{{ $t('Certificate fingerprint') }}</p>
           <code class="node-command">{{ fingerprint?.match(/../g)?.join(':').toUpperCase() }}</code>
         </template>
@@ -54,7 +56,9 @@
             <div v-if="balance != null" class="iform-line"><span class="iform-line-label">{{ $t('Balance') }}</span>{{ wallet.balanceHidden ? '••••' : formatAmount(balance, wallet.useBip177Format) }}</div>
             <div v-if="network && network !== 'mainnet'" class="iform-line"><span class="iform-line-label">{{ $t('Network') }}</span>{{ network }}</div>
           </div>
+          <LndAccess v-if="oldWallet" :title="$t('Previous access')" :permissions="oldWallet.connectionData.permissions || []" />
           <LndAccess :permissions="parsed?.permissions || []" />
+          <p v-if="oldWallet" class="iform-hint">{{ $t('The old key stays valid until you revoke it on your node.') }}</p>
           <p v-if="step === 'found'" class="iform-hint">{{ $t(accessHint) }}</p>
           <p v-if="parsed?.expiresAt" class="iform-hint">{{ $t('Works until') }} {{ new Date(parsed.expiresAt).toLocaleString($i18n.locale) }}</p>
           <p v-if="parsed?.caveats?.ipBound" class="iform-hint">{{ $t('This key works from its permitted network only.') }}</p>
@@ -71,8 +75,8 @@
 </template>
 
 <script setup>
-import { computed, getCurrentInstance, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { computed, getCurrentInstance, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { Capacitor } from '@capacitor/core';
 import VueQrcode from '@chenfengyuan/vue-qrcode';
 import FormSheetStep from '../components/sheets/FormSheetStep.vue';
@@ -96,6 +100,9 @@ const { proxy } = getCurrentInstance();
 const wallet = useWalletStore(), router = useRouter(), route = useRoute();
 const entry = connectWallet('lnd'), replaceId = typeof route.query.wallet === 'string' ? route.query.wallet : null;
 const step = ref(Capacitor.isNativePlatform() ? 'code' : 'web');
+const previousFingerprint = ref('');
+const oldWallet = computed(() => wallet.wallets.find(w => w.id === replaceId && w.type === 'lnd'));
+onMounted(() => { if (replaceId && !oldWallet.value) router.replace('/settings'); });
 const form = reactive({ host: '', port: '8080', macaroon: '', certificate: '' });
 const parsed = shallowRef(null), fingerprint = ref(''), approvedPin = ref(null), name = ref(''), network = ref(''), balance = ref(null);
 const scanning = ref(false), busy = ref(false), error = ref(''), copied = ref(false);
@@ -125,7 +132,7 @@ const accessHint = computed(() => {
   return 'The key stays in secure storage on this phone.';
 });
 function clear() {
-  generation++; probe?.disconnect(); probe = null; parsed.value = null; fingerprint.value = ''; approvedPin.value = null;
+  generation++; probe?.disconnect(); probe = null; parsed.value = null; fingerprint.value = ''; previousFingerprint.value = ''; approvedPin.value = null;
   balance.value = null; network.value = ''; form.macaroon = ''; form.certificate = ''; error.value = '';
 }
 function manual() { clear(); step.value = 'manual'; }
@@ -134,6 +141,8 @@ function back() {
   if (['code', 'web'].includes(step.value)) { clear(); router.replace(replaceId ? '/settings' : '/connect-wallet'); }
   else { clear(); step.value = 'code'; }
 }
+let committed = false;
+onBeforeRouteLeave(() => !busy.value || committed);
 onBeforeUnmount(clear);
 async function run(task) {
   if (busy.value) return;
@@ -172,26 +181,29 @@ async function next() {
     if (step.value === 'found') {
       if (replaceId) await wallet.replaceLndWalletKey(replaceId, parsed.value, approvedPin.value);
       else await wallet.addLndWallet(parsed.value, name.value);
-      if (current()) { clear(); await router.replace(replaceId ? '/settings' : '/wallet'); }
+      if (current()) { committed = true; clear(); await router.replace(replaceId ? '/settings' : '/wallet'); }
       return;
     }
     const data = step.value === 'manual' ? await readNodeConnection(form) : parsed.value;
     if (!current()) return;
     parsed.value = data;
+    if (data.expiresAt != null && data.expiresAt <= Date.now()) throw new Error('NODE_KEY_EXPIRED');
     if (step.value === 'fingerprint') approvedPin.value = fingerprint.value;
     if (!data.trust) {
       if (step.value === 'fingerprint') data.trust = { mode: 'pin', sha256: fingerprint.value };
       else {
-        const cert = await peekCertificate(data);
+        const cert = await peekCertificate({host:data.host, port:data.port});
         if (!current()) return;
         if (!cert.trustedBySystem) { fingerprint.value = cert.sha256; step.value = 'fingerprint'; return; }
-        data.trust = { mode: 'system' };
+        data.trust = replaceId && wallet.wallets.find(w => w.id === replaceId)?.connectionData.trust?.mode === 'pin'
+          ? { mode:'pin', sha256:cert.sha256 } : { mode: 'system' };
       }
     }
     if (replaceId) {
       try { await wallet.checkLndReplacement(replaceId, data, approvedPin.value); }
       catch (e) {
         if (e.message !== 'NODE_CONFIRM_NEW_PIN') throw e;
+        previousFingerprint.value = e.previousPin || '';
         fingerprint.value = data.trust.sha256; step.value = 'fingerprint'; return;
       }
     }
@@ -204,6 +216,8 @@ async function next() {
     try {
       await probe.connect();
       const info = await probe.getInfo();
+      const knownKey = replaceId && wallet.wallets.find(w => w.id === replaceId)?.connectionData.pubkey;
+      if (knownKey && info.pubkey && knownKey !== info.pubkey) throw new Error('NODE_DIFFERENT_NODE');
       const amount = access.balance ? (await probe.getBalance()).balance : null;
       if (!current()) return;
       network.value = info.network || ''; balance.value = amount;

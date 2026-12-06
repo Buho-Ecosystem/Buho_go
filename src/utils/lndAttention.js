@@ -2,10 +2,13 @@
 export function lndAttention(error) {
   const code = error?.code || error?.message || error;
   switch (code) {
-    case 'NODE_TLS_ERROR': case 'NODE_CERT_CHANGED': case 'NODE_TLS':
+    case 'NODE_CERT_CHANGED':
       return 'Your node looks different';
     case 'NODE_ACCESS_DENIED': case 'NODE_RECONNECT': case 'NODE_SECRET_UNREADABLE':
       return 'Connect your key again';
+    case 'NODE_KEY_EXPIRED': return 'This key has expired';
+    case 'NODE_METHOD_DENIED': return 'This key does not allow that action';
+    case 'NODE_BUSY': return 'Wait for the current payment or key change';
     case 'NODE_NOT_READY': return 'Your node is getting ready';
     case 'NODE_UPDATE_REQUIRED': return 'Update your node to LND 0.20 or later';
     case 'NODE_INSUFFICIENT_ACCESS': return 'This key is not enough';

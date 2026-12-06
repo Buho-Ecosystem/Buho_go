@@ -20,13 +20,10 @@ function rpcFailure(status, detail) {
     return failure('NODE_INVOICE_MISSING');
   if (status === 409 || /already paid|already exists|in transition|already in flight/.test(message))
     return failure('NODE_ALREADY_SENT');
-  if (
-    status === 401 ||
-    status === 403 ||
-    [7, 16].includes(Number(detail?.code)) ||
-    /macaroon|permission denied/.test(message)
-  )
-    return Object.assign(failure('NODE_ACCESS_DENIED'), { rejectedBeforeDispatch: status === 401 || status === 403 });
+  if (status === 403 || Number(detail?.code) === 7 || /permission denied/.test(message))
+    return Object.assign(failure('NODE_METHOD_DENIED'), { rejectedBeforeDispatch: status === 403 });
+  if (status === 401 || Number(detail?.code) === 16 || /macaroon/.test(message))
+    return Object.assign(failure('NODE_ACCESS_DENIED'), { rejectedBeforeDispatch: status === 401 });
   return failure('NODE_RPC_ERROR');
 }
 
@@ -81,8 +78,10 @@ export class LndWalletProvider extends WalletProvider {
   }
   async rpc(path, { body, streamed = false, unauthenticated = false, timeoutMs = 10000 } = {}) {
     if (!unauthenticated && !this.#key) throw failure('NODE_RECONNECT');
-    if (!unauthenticated && this.walletData.expiresAt != null && Date.now() >= this.walletData.expiresAt)
-      throw failure('NODE_ACCESS_DENIED');
+    if (!unauthenticated && this.walletData.expiresAt != null && Date.now() >= this.walletData.expiresAt) {
+      this.onConnectionError?.('NODE_KEY_EXPIRED');
+      throw failure('NODE_KEY_EXPIRED');
+    }
     const headers = { accept: 'application/json' };
     if (!unauthenticated) headers['grpc-metadata-macaroon'] = this.#key;
     if (body !== undefined) headers['content-type'] = 'application/json';
@@ -99,7 +98,7 @@ export class LndWalletProvider extends WalletProvider {
     } catch (error) {
       const code = error.code || error.message;
       if (['NODE_TLS_ERROR', 'NODE_ACCESS_DENIED', 'NODE_TIMEOUT', 'NODE_NETWORK_ERROR', 'NODE_UNREACHABLE'].includes(code))
-        this.onConnectionError?.(code);
+        this.onConnectionError?.(code === 'NODE_TLS_ERROR' && this.trust?.mode === 'pin' ? 'NODE_CERT_CHANGED' : code);
       throw error;
     }
   }

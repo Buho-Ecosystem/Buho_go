@@ -16,7 +16,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useWalletStore } from '../../stores/wallet.js';
 import { lndAttention } from '../../utils/lndAttention.js';
@@ -25,13 +25,19 @@ import FormSheetStep from '../sheets/FormSheetStep.vue';
 
 const props = defineProps({wallet: {type: Object, required: true}});
 const store = useWalletStore(), router = useRouter(), open = ref(false), busy = ref(false);
-const message = computed(() => {
+const code = computed(() => {
+  if (!props.wallet.connectionData.trust) return 'NODE_RECONNECT';
   const state = store.connectionStates[props.wallet.id];
-  if (!props.wallet.connectionData.trust) return lndAttention('NODE_RECONNECT');
-  return !state?.connected && state?.error ? lndAttention(state.error) : '';
+  return !state?.connected && state?.error ? state.error : null;
 });
-const rekey = computed(() => ['Connect your key again', 'Your node looks different'].includes(message.value));
-watch(() => props.wallet.id, () => { open.value = false; });
+const message = computed(() => code.value ? lndAttention(code.value) : '');
+const rekey = computed(() => ['NODE_ACCESS_DENIED','NODE_KEY_EXPIRED','NODE_RECONNECT',
+  'NODE_SECRET_UNREADABLE','NODE_CERT_CHANGED','NODE_DIFFERENT_NODE'].includes(code.value));
+watch([open, () => props.wallet.id], ([shown, id], [, oldId]) => {
+  if (oldId !== id) { store.showLndAttention(oldId, false); open.value = false; }
+  store.showLndAttention(id, shown && oldId === id);
+}, {flush:'sync'});
+onBeforeUnmount(() => store.showLndAttention(props.wallet.id, false));
 watch(message, value => { if (!value) open.value = false; });
 async function retry() {
   if (rekey.value) { open.value = false; await router.push({path:'/lnd-setup',query:{wallet:props.wallet.id}}); return; }

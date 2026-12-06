@@ -84,6 +84,8 @@ const seedConnects = new Map();
 const nwcConnects = new Map();
 const lndConnects = new Map();
 const lndKeyChanges = new Set();
+const lndSends = new Map();
+const lndAttentionSheets = new Set();
 // walletId -> bumped on disconnect, rebuild and removal. Work started under
 // an older epoch must not publish providers, balances or info afterwards.
 const walletEpochs = new Map();
@@ -3386,11 +3388,16 @@ export const useWalletStore = defineStore('wallet', {
       }
     },
 
+    showLndAttention(walletId, open) {
+      if (open) lndAttentionSheets.add(walletId);
+      else lndAttentionSheets.delete(walletId);
+    },
+
     async ensureLndConnected(walletId) {
       const wallet = this.wallets.find(w => w.id === walletId);
       if (wallet?.type !== WALLET_TYPES.LND || !wallet.connectionData?.trust || removingWallets.has(walletId) || lndKeyChanges.has(walletId)) throw new Error('NODE_RECONNECT');
       const live = this.providers[walletId];
-      if (live?.isConnected) return live;
+      if (live?.isConnected && (!this.connectionStates[walletId]?.error || lndSends.has(walletId))) return live;
       const epoch = epochOf(walletId);
       const pending = lndConnects.get(walletId);
       if (pending?.epoch === epoch && pending.wallet === wallet) return pending.promise;
@@ -3399,15 +3406,24 @@ export const useWalletStore = defineStore('wallet', {
       const entry = { epoch, wallet };
       entry.promise = (async () => {
         try {
+          await this._forgetRetiredNodeKey(walletId, wallet.connectionData).catch(() => {});
+          if (!current()) throw new Error('NODE_RECONNECT');
           await provider.connect();
           if (!current()) throw new Error('NODE_RECONNECT');
+          const info = await provider.getInfo();
+          if (!current()) throw new Error('NODE_RECONNECT');
+          if (info.pubkey && wallet.connectionData.pubkey && wallet.connectionData.pubkey !== info.pubkey)
+            throw new Error('NODE_DIFFERENT_NODE');
+          if (info.pubkey && !wallet.connectionData.pubkey) {
+            wallet.connectionData.pubkey = info.pubkey;
+            if (!addingWallets.has(walletId)) await this.persistState({requireDurable:true});
+          }
+          if (!current()) throw new Error('NODE_RECONNECT');
+          if (live && live !== provider) live.disconnect();
           this.providers[walletId] = provider;
           this.watchLndConnection(walletId, provider);
           this.connectionStates[walletId] = { connected:true, lastConnected:Date.now(), error:null };
-          const info = await provider.getInfo();
-          if (!current()) throw new Error('NODE_RECONNECT');
           this.walletInfos[walletId] = info;
-          if (info.pubkey) wallet.connectionData.pubkey = info.pubkey;
           this._noteConnection(walletId);
           if (capabilitiesOf(wallet).balance) await this.refreshBalance(walletId, {provider,source:'connect'});
           if (!current()) throw new Error('NODE_RECONNECT');
@@ -3416,8 +3432,10 @@ export const useWalletStore = defineStore('wallet', {
           provider.disconnect();
           if (current()) {
             if (this.providers[walletId] === provider) delete this.providers[walletId];
-            this.connectionStates[walletId] = { connected:false, error:error.code || error.message };
-            this._noteConnection(walletId,error);
+            const cause = error.code || error.message;
+            const code = /^NODE_[A-Z_]{1,35}$/.test(cause) ? cause : 'NODE_NETWORK_ERROR';
+            this.connectionStates[walletId] = { connected:false, error:code };
+            this._noteConnection(walletId,new Error(code));
           }
           throw error;
         } finally {
@@ -3431,7 +3449,9 @@ export const useWalletStore = defineStore('wallet', {
     watchLndConnection(walletId, provider) {
       provider.onConnectionError = (code) => {
         if (this.providers[walletId] !== provider) return;
-        provider.disconnect();
+        const terminal = ['NODE_CERT_CHANGED', 'NODE_ACCESS_DENIED', 'NODE_KEY_EXPIRED'].includes(code);
+        if (terminal) provider.disconnect();
+        else if (lndSends.has(walletId)) return;
         this.connectionStates[walletId] = { connected: false, error: code };
         this._noteConnection(walletId, new Error(code));
       };
@@ -3443,23 +3463,33 @@ export const useWalletStore = defineStore('wallet', {
       const old = current.connectionData;
       if (nodeAuthority(old.host, old.port) !== nodeAuthority(connection.host, connection.port))
         throw new Error('NODE_DIFFERENT_NODE');
-      if (!old.trust) return; // A restored record has no device-bound credentials.
       let previous;
-      try { previous = await nodeCredentials(walletId, old); }
+      try { if (old.trust) previous = await nodeCredentials(walletId, old); }
       catch (error) { if (error.message !== 'NODE_RECONNECT') throw error; }
-      if (!previous || previous.trust.mode === 'system') return;
-      if (connection.trust.mode !== 'pin') throw new Error('NODE_DIFFERENT_NODE');
-      if (previous.trust.sha256 !== connection.trust.sha256 && confirmedPin !== connection.trust.sha256)
-        throw new Error('NODE_CONFIRM_NEW_PIN');
+      if (connection.trust.mode === 'pin') {
+        if (previous?.trust.sha256 !== connection.trust.sha256 && confirmedPin !== connection.trust.sha256)
+          throw Object.assign(new Error('NODE_CONFIRM_NEW_PIN'), {previousPin: previous?.trust.sha256 || null});
+      } else if (previous?.trust.mode === 'pin') throw new Error('NODE_CONFIRM_NEW_PIN');
+    },
+
+    async _forgetRetiredNodeKey(walletId, data) {
+      const retired = data.retiredKey;
+      if (!retired) return;
+      if (retired.keyRevision === data.keyRevision && retired.mode === data.trust?.mode)
+        throw new Error('NODE_INVALID_TRUST');
+      await forgetNodeCredentials(walletId, {
+        host:data.host, port:data.port, trust:{mode:retired.mode}, keyRevision:retired.keyRevision,
+      });
+      if (data.retiredKey === retired) delete data.retiredKey;
     },
 
     async replaceLndWalletKey(walletId, connection, confirmedPin = null) {
       this._assertSavable();
-      if (lndKeyChanges.has(walletId) || removingWallets.has(walletId)) throw new Error('NODE_RECONNECT');
+      if (this.isKioskRestricted || lndSends.has(walletId) || lndKeyChanges.has(walletId) || removingWallets.has(walletId)) throw new Error('NODE_BUSY');
       const wallet = this.wallets.find(w => w.id === walletId);
       const old = wallet?.connectionData;
       await this.checkLndReplacement(walletId, connection, confirmedPin);
-      if (wallet?.connectionData !== old || !this.wallets.includes(wallet) || lndKeyChanges.has(walletId) || removingWallets.has(walletId))
+      if (wallet?.connectionData !== old || !this.wallets.includes(wallet) || lndSends.has(walletId) || lndKeyChanges.has(walletId) || removingWallets.has(walletId))
         throw new Error('NODE_RECONNECT');
       lndKeyChanges.add(walletId);
       this._bumpWalletEpoch(walletId);
@@ -3471,6 +3501,13 @@ export const useWalletStore = defineStore('wallet', {
       const replacement = markRaw(createWalletProvider({ ...wallet, connectionData: data }));
       let saved = false;
       try {
+        await this._forgetRetiredNodeKey(walletId, old);
+        // The current public record names the other slot so a crash on either
+        // side of the commit can be cleaned up on reconnect or removal.
+        old.retiredKey = {mode: trust.mode, keyRevision: data.keyRevision};
+        await this.persistState({ requireDurable: true });
+        if (!valid()) throw new Error('NODE_RECONNECT');
+        if (old.trust) data.retiredKey = {mode:old.trust.mode, keyRevision:old.keyRevision};
         await saveNodeCredentials(walletId, data, macaroon, trust);
         await replacement.connect();
         const info = await replacement.getInfo();
@@ -3478,8 +3515,7 @@ export const useWalletStore = defineStore('wallet', {
         if (info.pubkey) data.pubkey = info.pubkey;
         if (!valid()) throw new Error('NODE_RECONNECT');
         // Commit the new public record only after its separate secure slot works.
-        wallet.connectionData = data;
-        await this.persistState({ requireDurable: true });
+        await this.persistState({ requireDurable: true, replaceNode: {wallet, old, data} });
         saved = true;
         this.providers[walletId]?.disconnect();
         if (valid()) {
@@ -3488,16 +3524,23 @@ export const useWalletStore = defineStore('wallet', {
           this.walletInfos[walletId] = info;
           this.connectionStates[walletId] = { connected: true, lastConnected: Date.now(), error: null };
           delete this.connectionEnded[walletId];
-        } else replacement.disconnect();
-      } finally {
-        if (!saved) {
+          this.forgetBalance(walletId);
+          delete this.balanceDetails[walletId];
+          clearCachedTransactions(walletId);
+        } else {
           replacement.disconnect();
-          if (this.wallets.includes(wallet)) wallet.connectionData = old;
+          delete this.providers[walletId];
+          this.connectionStates[walletId] = { connected:false, error:'NODE_RECONNECT' };
         }
-        try { await forgetNodeCredentials(walletId, saved ? old : data); }
-        finally { lndKeyChanges.delete(walletId); }
+      } finally {
+        if (!saved) replacement.disconnect();
+        const active = saved ? data : old;
+        // Keeping the marker lets the next reconnect retry a locked secure store.
+        try { await this._forgetRetiredNodeKey(walletId, active); } catch { /* Retry on reconnect. */ }
+        lndKeyChanges.delete(walletId);
       }
       this._noteWalletsChanged();
+      if (valid() && capabilitiesOf(wallet).balance) await this.refreshBalance(walletId, {provider:replacement, source:'connect'});
       return wallet;
     },
 
@@ -3677,7 +3720,10 @@ export const useWalletStore = defineStore('wallet', {
     async _dropWalletEntry(wallet) {
       const walletId = wallet.id;
       this._bumpWalletEpoch(walletId);
-      if (wallet.type === WALLET_TYPES.LND) await forgetNodeCredentials(walletId,wallet.connectionData);
+      if (wallet.type === WALLET_TYPES.LND) {
+        await this._forgetRetiredNodeKey(walletId, wallet.connectionData);
+        await forgetNodeCredentials(walletId,wallet.connectionData);
+      }
       this.forgetConfirmedReceives(walletId);
       // Its live payment channel closes before the connection does.
       walletWatch?.()?.forget(walletId);
@@ -4022,7 +4068,14 @@ export const useWalletStore = defineStore('wallet', {
      */
     trackedSend(send, pay) {
       if (!send?.walletId || !send.target) return pay({ key: null, noteInvoice() {} });
-      return this._trackedSends().trackedSend(send, pay);
+      if (send.walletType !== 'lnd') return this._trackedSends().trackedSend(send, pay);
+      const id = send.walletId;
+      if (lndKeyChanges.has(id) || lndAttentionSheets.has(id)) throw new Error('NODE_BUSY');
+      lndSends.set(id, (lndSends.get(id) || 0) + 1);
+      return this._trackedSends().trackedSend(send, pay).finally(() => {
+        const count = lndSends.get(id) - 1;
+        if (count) lndSends.set(id, count); else lndSends.delete(id);
+      });
     },
 
     /**
@@ -5076,7 +5129,7 @@ export const useWalletStore = defineStore('wallet', {
      * names it in `admit` (_saveAddedWallets). A refused or failed save is
      * logged, and thrown with `requireDurable`.
      */
-    async persistState({ requireDurable = false, admit = [] } = {}) {
+    async persistState({ requireDurable = false, admit = [], replaceNode = null } = {}) {
       try {
         // Every connection string is sealed first (asynchronous, once per
         // string), so that from here the state is read and written in one
@@ -5092,7 +5145,10 @@ export const useWalletStore = defineStore('wallet', {
         }
         this._assertSavable();
         const listed = this.wallets.filter((w) => !addingWallets.has(w.id) || admit.includes(w.id));
-        const wallets = [...listed, ...this._unusableWallets].map((w) => nwcAtRest.toSaved(w));
+        if (replaceNode && (!listed.includes(replaceNode.wallet) || replaceNode.wallet.connectionData !== replaceNode.old))
+          throw new Error('NODE_RECONNECT');
+        const wallets = [...listed, ...this._unusableWallets].map(w => nwcAtRest.toSaved(
+          replaceNode && w === replaceNode.wallet ? {...w, connectionData:replaceNode.data, metadata:{...w.metadata, cachedBalance:null, balanceUpdatedAt:null}} : w));
 
         // Save new format
         const stateToSave = {
@@ -5124,6 +5180,10 @@ export const useWalletStore = defineStore('wallet', {
           sparkDiscovery: this.sparkDiscovery,
         };
         localStorage.setItem(STORAGE_KEYS.WALLET_STORE, JSON.stringify(stateToSave));
+        if (replaceNode) {
+          replaceNode.wallet.connectionData = replaceNode.data;
+          replaceNode.wallet.metadata = {...replaceNode.wallet.metadata, cachedBalance:null, balanceUpdatedAt:null};
+        }
         this._savedWalletIds = wallets.map((w) => w.id);
         for (const id of admit) addingWallets.delete(id);
 
@@ -5152,7 +5212,7 @@ export const useWalletStore = defineStore('wallet', {
         }
       } catch (error) {
         console.error('Failed to persist wallet state:', error);
-        if (requireDurable) throw error;
+        if (requireDurable && !(replaceNode && replaceNode.wallet.connectionData === replaceNode.data)) throw error;
       }
     },
 

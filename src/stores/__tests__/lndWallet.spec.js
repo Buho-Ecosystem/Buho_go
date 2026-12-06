@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHarness } from './sparkWalletHarness.js';
-import { nodeAuthority, nodeBackupRecord } from '../../utils/lndConnect.js';
+import { nodeAuthority } from '../../utils/lndConnect.js';
 import { WALLET_TYPES, inferWalletType } from '../../utils/walletKinds.js';
 
-export function nodeStore() {
+export function nodeStore({pubkey = () => '02' + 'de'.repeat(32)} = {}) {
   const keys = new Map(), connects = [];
   const slot = (id, data) => [id, data.keyRevision || 'original'].join(':');
   const creds = {
@@ -24,12 +24,12 @@ export function nodeStore() {
       connects.push(w.id); this.isConnected = true;
     },
     disconnect() { this.isConnected = false; },
-    async getInfo() { return { alias: 'Local test', pubkey: '02' + 'de'.repeat(32) }; },
+    async getInfo() { return { alias: 'Local test', pubkey: pubkey() }; },
     async getBalance() { return {balance: 100, pending: 0}; },
   });
   const result = createHarness({validate: true, deps: {
     vue: { markRaw: v => v, toRaw: v => v },
-    '../utils/lndConnect.js': {nodeAuthority,nodeBackupRecord},
+    '../utils/lndConnect.js': {nodeAuthority},
     '../providers/WalletFactory': {WALLET_TYPES, inferWalletType, createWalletProvider: make},
     '../services/nodeCredentials.js': creds,
   }});
@@ -78,7 +78,9 @@ test('key replacement authenticates to the same node before committing and prese
   assert.equal(keys.size, 1);
   assert.equal(store.getProvider(wallet.id), before);
   const updated = {...node, macaroon:'a2'.repeat(64), permissions:['invoices:read','invoices:write']};
+  assert.equal(store.balances[wallet.id], 100);
   const replaced = await store.replaceLndWalletKey(wallet.id, updated);
+  assert.equal(store.balances[wallet.id], undefined);
   assert.equal(replaced.id, wallet.id);
   assert.equal(replaced.name, 'Original');
   assert.equal(keys.size, 1);
@@ -102,6 +104,48 @@ test('a refused durable save restores the old connection and forgets the staged 
   assert.equal(keys.size, 1);
   assert.equal(wallet.connectionData, original);
   assert.equal(store.getProvider(wallet.id).isConnected, true);
+});
+
+test('a different node cannot replace the saved identity during reconnect', async () => {
+  let key = '02' + 'de'.repeat(32);
+  const {store} = nodeStore({pubkey: () => key});
+  const wallet = await store.addLndWallet(node, 'Original');
+  const original = wallet.connectionData.pubkey;
+  await store.disconnectWallet(wallet.id);
+  key = '03' + 'ed'.repeat(32);
+  await assert.rejects(store.ensureLndConnected(wallet.id), /NODE_DIFFERENT_NODE/);
+  assert.equal(wallet.connectionData.pubkey, original);
+  assert.equal(store.connectionStates[wallet.id].connected, false);
+  assert.notEqual(store.walletInfos[wallet.id]?.pubkey, key);
+});
+
+test('missing device credentials require fingerprint confirmation before reenrollment', async () => {
+  const {store, keys} = nodeStore();
+  const wallet = await store.addLndWallet(node, 'Original');
+  keys.clear();
+  await assert.rejects(store.replaceLndWalletKey(wallet.id, node), /NODE_CONFIRM_NEW_PIN/);
+  await store.replaceLndWalletKey(wallet.id, node, node.trust.sha256);
+  assert.equal(keys.size, 1);
+});
+
+test('a wallet connection sheet prevents a new outgoing payment', async () => {
+  const {store} = nodeStore();
+  const wallet = await store.addLndWallet(node, 'Original');
+  store.showLndAttention(wallet.id, true);
+  try {
+    assert.throws(() => store.trackedSend({walletId:wallet.id, walletType:'lnd', target:'invoice'},
+      () => assert.fail('payment must stay on the phone')), /NODE_BUSY/);
+  } finally { store.showLndAttention(wallet.id, false); }
+});
+
+test('a transient connection error preserves the provider and a refused key closes it', async () => {
+  const {store} = nodeStore();
+  const wallet = await store.addLndWallet(node, 'Original');
+  const provider = store.getProvider(wallet.id);
+  provider.onConnectionError('NODE_TIMEOUT');
+  assert.equal(provider.isConnected, true);
+  provider.onConnectionError('NODE_ACCESS_DENIED');
+  assert.equal(provider.isConnected, false);
 });
 
 test('restoring node metadata discards credential fields and requires explicit enrollment', async () => {
