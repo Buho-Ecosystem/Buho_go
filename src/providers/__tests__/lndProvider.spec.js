@@ -173,3 +173,12 @@ test('pay and recover only on verified hash, amount and proof; an ambiguous resp
   assert.equal((await provider.outgoingPayment(paymentHash)).status, 'never_sent');
   await assert.rejects(provider.outgoingPayment(paymentHash), /NODE_RPC_ERROR/);
 });
+
+test('history omits an unverifiable or multi-part AMP preimage and preserves the payment row', async () => {
+  const {invoiceRow, outgoingRow} = await import('../../utils/lndHistory.js');
+  const hash = 'ad'.repeat(32), preimage = 'be'.repeat(32);
+  const invoice = {r_hash:hash, state:'SETTLED', amt_paid_sat:'79', creation_date:'1', settle_date:'2', expiry:'60', r_preimage:preimage};
+  assert.equal(invoiceRow(invoice).preimage,null);
+  assert.equal(invoiceRow({...invoice,is_amp:true}).preimage,null);
+  assert.equal(outgoingRow({payment_hash:hash,status:'SUCCEEDED',value_sat:'79',fee_sat:'0',creation_time_ns:'1',payment_preimage:preimage}).preimage,null);
+});
