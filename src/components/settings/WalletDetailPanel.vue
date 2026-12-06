@@ -73,7 +73,7 @@
           {{ $t('Back up') }}
         </button>
       </section>
-      <section v-if="wallet.type === 'lnd' && canReadNodeChannels(wallet.connectionData)" class="detail-group">
+      <section v-if="wallet.type === 'lnd' && wallet.connectionData?.trust && canReadNodeChannels(wallet.connectionData)" class="detail-group">
         <button type="button" class="detail-group-action" @click="$router.push({name:'lnd-channels', params:{walletId:wallet.id}})">
           {{ $t('Channels') }} <Icon icon="tabler:chevron-right" width="16" />
         </button>

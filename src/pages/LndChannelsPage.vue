@@ -71,7 +71,7 @@ import FormSheetStep from '../components/sheets/FormSheetStep.vue';
 
 const store = useWalletStore(), route = useRoute();
 const wallet = computed(() => store.wallets.find(w => w.id === route.params.walletId));
-const allowed = computed(() => !store.isKioskRestricted && wallet.value?.type === 'lnd' && canReadNodeChannels(wallet.value.connectionData));
+const allowed = computed(() => !store.isKioskRestricted && wallet.value?.type === 'lnd' && !!wallet.value.connectionData?.trust && canReadNodeChannels(wallet.value.connectionData));
 const list = shallowRef(null), selected = shallowRef(null), busy = ref(false), error = ref(''), copyStatus = ref('');
 const summaryFields = [['send','Can send now'], ['receive','Can receive now'], ['offline','Offline'], ['held','Held back']];
 const amount = value => store.balanceHidden ? '••••' : formatAmount(value, store.useBip177Format);
