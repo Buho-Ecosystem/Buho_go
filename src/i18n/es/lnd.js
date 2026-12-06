@@ -62,5 +62,10 @@ export default {
   "Wait for the current payment or key change": "Espera a que termine el pago o el cambio de clave",
   "Previous certificate fingerprint": "Huella del certificado anterior",
   "Previous access": "Acceso anterior",
-  "The old key stays valid until you revoke it on your node.": "La clave anterior sigue siendo válida hasta que la revoques en tu nodo."
+  "This phone does not trust your node's certificate": "Este teléfono no confía en el certificado de tu nodo",
+  "Use an https address for your node": "Usa una dirección https para tu nodo",
+  "The address and the port field name different ports": "La dirección y el campo de puerto indican puertos distintos",
+  "Your node sent an answer BuhoGO cannot read": "Tu nodo envió una respuesta que BuhoGO no puede leer",
+  "The old key stays valid until you revoke it on your node.": "La clave anterior sigue siendo válida hasta que la revoques en tu nodo.",
+  "If you made a key just for BuhoGO, delete it on your node.": "Si creaste una clave solo para BuhoGO, bórrala en tu nodo."
 };

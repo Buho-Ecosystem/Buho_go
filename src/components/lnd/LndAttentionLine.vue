@@ -32,7 +32,7 @@ const code = computed(() => {
 });
 const message = computed(() => code.value ? lndAttention(code.value) : '');
 const rekey = computed(() => ['NODE_ACCESS_DENIED','NODE_KEY_EXPIRED','NODE_RECONNECT',
-  'NODE_SECRET_UNREADABLE','NODE_CERT_CHANGED','NODE_DIFFERENT_NODE'].includes(code.value));
+  'NODE_SECRET_UNREADABLE','NODE_CERT_CHANGED','NODE_TLS_ERROR','NODE_DIFFERENT_NODE'].includes(code.value));
 watch([open, () => props.wallet.id], ([shown, id], [, oldId]) => {
   if (oldId !== id) { store.showLndAttention(oldId, false); open.value = false; }
   store.showLndAttention(id, shown && oldId === id);

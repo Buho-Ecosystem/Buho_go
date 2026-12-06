@@ -62,5 +62,10 @@ export default {
   "Wait for the current payment or key change": "Wait for the current payment or key change",
   "Previous certificate fingerprint": "Previous certificate fingerprint",
   "Previous access": "Previous access",
-  "The old key stays valid until you revoke it on your node.": "The old key stays valid until you revoke it on your node."
+  "This phone does not trust your node's certificate": "This phone does not trust your node's certificate",
+  "Use an https address for your node": "Use an https address for your node",
+  "The address and the port field name different ports": "The address and the port field name different ports",
+  "Your node sent an answer BuhoGO cannot read": "Your node sent an answer BuhoGO cannot read",
+  "The old key stays valid until you revoke it on your node.": "The old key stays valid until you revoke it on your node.",
+  "If you made a key just for BuhoGO, delete it on your node.": "If you made a key just for BuhoGO, delete it on your node."
 };
