@@ -1,0 +1,58 @@
+name: buhogo-lnd-regtest
+
+x-lnd: &lnd
+  depends_on:
+    bitcoin:
+      condition: service_healthy
+  command:
+    - --bitcoin.regtest
+    - --bitcoin.node=bitcoind
+    - --bitcoind.rpchost=bitcoin:18443
+    - --bitcoind.rpcuser=regtest
+    - --bitcoind.rpcpass=regtest-local
+    - --bitcoind.zmqpubrawblock=tcp://bitcoin:28332
+    - --bitcoind.zmqpubrawtx=tcp://bitcoin:28333
+    - --noseedbackup
+    - --restlisten=0.0.0.0:8080
+    - --listen=0.0.0.0:9735
+    - --tlsextraip=10.0.2.2
+    - --bitcoin.defaultchanconfs=1
+
+services:
+  bitcoin:
+    image: bitcoin/bitcoin:29.2@sha256:6ddb933a3329d201ced420645ee9a8b44bc1ddbf1a5cfd9cc2053f1b8515227c
+    command:
+      - -regtest
+      - -server
+      - -rpcbind=0.0.0.0
+      - -rpcallowip=0.0.0.0/0
+      - -rpcuser=regtest
+      - -rpcpassword=regtest-local
+      - -zmqpubrawblock=tcp://0.0.0.0:28332
+      - -zmqpubrawtx=tcp://0.0.0.0:28333
+      - -fallbackfee=0.0002
+    healthcheck:
+      test: ["CMD", "bitcoin-cli", "-regtest", "-rpcuser=regtest", "-rpcpassword=regtest-local", "getblockcount"]
+      interval: 2s
+      timeout: 5s
+      retries: 45
+    volumes:
+      - chain:/home/bitcoin/.bitcoin
+  lnd20:
+    <<: *lnd
+    image: lightninglabs/lnd:v0.20.8-beta@sha256:d23faa661edebdcb0c633ce6bc33a7abdcdb82283bc53620463bf2b00a30c8cb
+    ports:
+      - "127.0.0.1:18180:8080"
+    volumes:
+      - node20:/root/.lnd
+  lnd21:
+    <<: *lnd
+    image: lightninglabs/lnd:v0.21.8-beta@sha256:f17b2944b1b76396cccbe58feac469b6cefb5f407557ac77f0880f136fb935f9
+    ports:
+      - "127.0.0.1:18181:8080"
+    volumes:
+      - node21:/root/.lnd
+volumes:
+  chain:
+  node20:
+  node21:

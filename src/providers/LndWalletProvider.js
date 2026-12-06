@@ -1,0 +1,283 @@
+import { Invoice } from '@getalby/lightning-tools';
+import { WalletProvider } from './WalletProvider.js';
+import { nodeRequest } from '../services/nodeHttp.js';
+import { nodeCredentials } from '../services/nodeCredentials.js';
+import { nodeAuthority } from '../utils/lndConnect.js';
+import { bytesHex, hashHex, hexBytes, safeAmount, toBase64, uint64 } from '../utils/lndCodec.js';
+import { invoiceSats } from '../utils/lightningInvoice.js';
+import { nodeHistory, invoiceRow, outgoingRow } from '../utils/lndHistory.js';
+import { lndAccess } from '../utils/lndMacaroon.js';
+import { PAYMENT_FAILED, unconfirmedPayment } from '../utils/paymentOutcome.js';
+
+const failure = (code) => Object.assign(new Error(code), { code });
+export function lndFeeLimit(amount) {
+  return Math.max(3, Math.ceil(safeAmount(amount) / 100));
+}
+
+// Convert a node error to a fixed code. Node-supplied text can echo the original request.
+function rpcFailure(status, detail) {
+  const message = String(detail?.message ?? detail?.error ?? '').toLowerCase();
+  if (status === 404 && /payment (?:isn't|is not) initiated/.test(message)) return failure('NODE_NEVER_SENT');
+  if (status === 404 && /unable to locate invoice|invoice not found/.test(message))
+    return failure('NODE_INVOICE_MISSING');
+  if (status === 409 || /already paid|already exists|in transition|already in flight/.test(message))
+    return failure('NODE_ALREADY_SENT');
+  if (
+    status === 401 ||
+    status === 403 ||
+    [7, 16].includes(Number(detail?.code)) ||
+    /macaroon|permission denied/.test(message)
+  )
+    return failure('NODE_ACCESS_DENIED');
+  return failure('NODE_RPC_ERROR');
+}
+
+function readBody(response, streamed) {
+  let records;
+  try {
+    records = streamed
+      ? response.body
+          .trim()
+          .split(/\r?\n/)
+          .map((line) => JSON.parse(line))
+      : [JSON.parse(response.body)];
+  } catch {
+    throw rpcFailure(response.status, null);
+  }
+  if (response.status < 200 || response.status >= 300)
+    throw rpcFailure(response.status, records[0]?.error?.message ? records[0].error : records[0]);
+  for (const record of records) {
+    if (!record || typeof record !== 'object') throw failure('NODE_INVALID_RESPONSE');
+    if (record.error) throw rpcFailure(response.status, record.error);
+  }
+  const last = records[records.length - 1];
+  return streamed ? last.result : last;
+}
+
+async function paymentResult(payment, expectedHash) {
+  if (!payment || hashHex(payment.payment_hash) !== expectedHash) throw failure('NODE_INVALID_RESPONSE');
+  if (payment.status === 'FAILED') return { status: 'failed', reason: payment.failure_reason };
+  if (payment.status !== 'SUCCEEDED') return { status: 'pending' };
+  const preimage = hashHex(payment.payment_preimage);
+  const proof = bytesHex(new Uint8Array(await crypto.subtle.digest('SHA-256', hexBytes(preimage))));
+  if (proof !== expectedHash) throw failure('NODE_INVALID_RESPONSE');
+  return { status: 'completed', paymentHash: expectedHash, preimage, fee: safeAmount(payment.fee_sat) };
+}
+
+export class LndWalletProvider extends WalletProvider {
+  #key = null;
+  #generation = 0;
+  #nextPage = null;
+  constructor(walletId, data, { request = nodeRequest, credentials = nodeCredentials } = {}) {
+    super(walletId, data);
+    this.request = request;
+    this.credentials = credentials;
+    this.origin = nodeAuthority(data.host, data.port);
+    this.trust = null;
+    this.access = lndAccess(data.permissions);
+  }
+  getType() {
+    return 'lnd';
+  }
+  async rpc(path, { body, streamed = false, unauthenticated = false, timeoutMs = 10000 } = {}) {
+    if (!unauthenticated && !this.#key) throw failure('NODE_RECONNECT');
+    if (!unauthenticated && this.walletData.expiresAt != null && Date.now() >= this.walletData.expiresAt)
+      throw failure('NODE_ACCESS_DENIED');
+    const headers = { accept: 'application/json' };
+    if (!unauthenticated) headers['grpc-metadata-macaroon'] = this.#key;
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const result = await this.request({
+      url: this.origin + path,
+      trust: this.trust,
+      method: body === undefined ? 'GET' : 'POST',
+      headers,
+      timeoutMs,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return readBody(result, streamed);
+  }
+  async connect() {
+    this.disconnect();
+    const generation = this.#generation;
+    try {
+      const credentials = await this.credentials(this.walletId, this.walletData);
+      if (generation !== this.#generation || !credentials?.macaroon) throw failure('NODE_RECONNECT');
+      this.trust = Object.freeze({ ...credentials.trust });
+      const state = await this.rpc('/v1/state', { unauthenticated: true });
+      if (state.state !== 'SERVER_ACTIVE') throw failure('NODE_NOT_READY');
+      if (generation !== this.#generation) throw failure('NODE_RECONNECT');
+      this.#key = credentials.macaroon;
+      if (this.walletData.permissions.includes('info:read')) {
+        const info = await this.rpc('/v1/getinfo');
+        if (!info.synced_to_chain) throw failure('NODE_NOT_READY');
+        if (!/^0\.(?:2[0-9]|[3-9]\d)\.|^[1-9]\d*\./.test(info.version || ''))
+          throw failure('NODE_UPDATE_REQUIRED');
+        this.info = {
+          alias: info.alias,
+          pubkey: info.identity_pubkey,
+          network: info.chains?.[0]?.network,
+          version: info.version,
+          lightningAddress: null,
+        };
+      } else if (this.access.balance) await this.rpc('/v1/balance/channels');
+      else if (this.access.lookup) await this.rpc('/v1/invoices?num_max_invoices=1');
+      else throw failure('NODE_INSUFFICIENT_ACCESS');
+      if (generation !== this.#generation) throw failure('NODE_RECONNECT');
+      this.isConnected = true;
+    } catch (error) {
+      if (generation === this.#generation) this.disconnect();
+      throw error;
+    }
+  }
+  disconnect() {
+    this.#generation++;
+    this.isConnected = false;
+    this.#nextPage = null;
+    this.#key = null;
+    this.info = null;
+  }
+  async getInfo() {
+    return this.info || { alias: this.walletData.name || '', lightningAddress: null };
+  }
+  async getBalance() {
+    const balance = await this.rpc('/v1/balance/channels');
+    return {
+      balance: safeAmount(balance.local_balance?.sat),
+      pending: safeAmount(balance.pending_open_local_balance?.sat ?? '0'),
+    };
+  }
+  async createInvoice({ amount, description = '', expiry = 3600 }) {
+    if (!this.access.receive) throw failure('NODE_INSUFFICIENT_ACCESS');
+    const value = safeAmount(amount);
+    if (!value || !Number.isSafeInteger(expiry) || expiry < 1) throw failure('NODE_INVALID_INVOICE');
+    const row = await this.rpc('/v1/invoices', {
+      body: { value: String(value), memo: description, expiry: String(expiry) },
+    });
+    const decoded = new Invoice({ pr: row.payment_request });
+    const hash = hashHex(row.r_hash);
+    if (hashHex(decoded.paymentHash) !== hash || decoded.satoshi !== value)
+      throw failure('NODE_INVALID_INVOICE');
+    return {
+      paymentRequest: row.payment_request,
+      paymentHash: hash,
+      expiresAt: decoded.timestamp + (decoded.expiry ?? expiry),
+    };
+  }
+  async payInvoice({ invoice, amountSats, feeLimitSats }) {
+    if (!this.isConnected || !this.access.send) throw failure('NODE_INSUFFICIENT_ACCESS');
+    const decoded = new Invoice({ pr: invoice });
+    const hash = hashHex(decoded.paymentHash);
+    const fixed = invoiceSats(decoded);
+    const amount = fixed || safeAmount(amountSats);
+    if (!amount || (fixed && amountSats != null && fixed !== safeAmount(amountSats)))
+      throw failure('NODE_INVALID_AMOUNT');
+    const fee = lndFeeLimit(amount);
+    if (feeLimitSats != null && safeAmount(feeLimitSats) < fee) throw failure('NODE_FEE_LIMIT_CHANGED');
+    const body = {
+      payment_request: invoice,
+      fee_limit_sat: String(fee),
+      timeout_seconds: 60,
+      no_inflight_updates: true,
+    };
+    if (!fixed) body.amt = String(amount);
+    let result;
+    try {
+      const record = await this.rpc('/v2/router/send', { body, streamed: true, timeoutMs: 75000 });
+      result = await paymentResult(record, hash);
+    } catch (error) {
+      if (error.code !== 'NODE_ALREADY_SENT')
+        throw unconfirmedPayment('Payment not confirmed', { paymentHash: hash });
+      try {
+        result = await this.outgoingPayment(hash);
+      } catch {
+        throw unconfirmedPayment('Payment not confirmed', { paymentHash: hash });
+      }
+    }
+    if (result.status === 'failed')
+      throw Object.assign(failure(PAYMENT_FAILED), { paymentHash: hash, reason: result.reason });
+    if (result.status !== 'completed')
+      throw unconfirmedPayment('Payment not confirmed', { paymentHash: hash });
+    return result;
+  }
+  async outgoingPayment(paymentHash) {
+    const hash = hashHex(paymentHash);
+    try {
+      const row = await this.rpc(this.trackPath(hash), { streamed: true });
+      return await paymentResult(row, hash);
+    } catch (error) {
+      if (error.code === 'NODE_NEVER_SENT') return { status: 'never_sent' };
+      throw error;
+    }
+  }
+  async lookupInvoice(paymentHash, { strict = false } = {}) {
+    const hash = hashHex(paymentHash);
+    try {
+      const row = await this.rpc('/v1/invoice/' + hash);
+      if (hashHex(row.r_hash) !== hash) throw failure('NODE_INVALID_RESPONSE');
+      return {
+        paid: row.state === 'SETTLED',
+        paymentHash: hash,
+        amount: safeAmount(row.amt_paid_sat),
+        preimage: row.state === 'SETTLED' ? hashHex(row.r_preimage) : null,
+        settledAt: safeAmount(row.settle_date),
+      };
+    } catch (error) {
+      if (strict && error.code !== 'NODE_INVOICE_MISSING') throw error;
+      return { paid: false };
+    }
+  }
+
+  async getTransactions({ limit = 50, offset = 0 } = {}) {
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 10000 ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0
+    )
+      throw failure('NODE_INVALID_PAGE');
+    const page = offset && this.#nextPage?.offset === offset ? this.#nextPage : null;
+    this.#nextPage = null;
+    const generation = this.#generation;
+    const stream = page?.stream || nodeHistory((path) => this.rpc(path), this.access, Math.min(limit, 100));
+    if (!page) {
+      for (let skipped = 0; skipped < offset; skipped++) if ((await stream.next()).done) return [];
+    }
+    const rows = [];
+    while (rows.length < limit) {
+      const entry = await stream.next();
+      if (entry.done) break;
+      rows.push(entry.value);
+    }
+    if (generation !== this.#generation) throw failure('NODE_RECONNECT');
+    if (rows.length === limit) this.#nextPage = { offset: offset + limit, stream };
+    return rows;
+  }
+  async listPayments(options) {
+    return this.getTransactions(options);
+  }
+  async getPayment(paymentHash) {
+    const hash = hashHex(paymentHash);
+    if (this.access.lookup) {
+      try {
+        return invoiceRow(await this.rpc('/v1/invoice/' + hash));
+      } catch (error) {
+        if (error.code !== 'NODE_INVOICE_MISSING') throw error;
+      }
+    }
+    if (!this.access.history) return null;
+    try {
+      const row = await this.rpc(this.trackPath(hash), { streamed: true });
+      if (hashHex(row.payment_hash) !== hash) throw failure('NODE_INVALID_RESPONSE');
+      return outgoingRow(row);
+    } catch (error) {
+      if (error.code === 'NODE_NEVER_SENT') return null;
+      throw error;
+    }
+  }
+  trackPath(hash) {
+    // The REST gateway accepts the URL-safe alphabet and requires the padding.
+    const encoded = toBase64(hexBytes(hash)).replace(/\+/g, '-').replace(/\//g, '_');
+    return '/v2/router/track/' + encodeURIComponent(encoded) + '?no_inflight_updates=true';
+  }
+}

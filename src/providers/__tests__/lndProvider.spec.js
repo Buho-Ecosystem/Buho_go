@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { LndWalletProvider, lndFeeLimit } from '../LndWalletProvider.js';
+import {
+  bytesHex,
+  fromBase64,
+  hashHex,
+  hexBytes,
+  safeAmount,
+  toBase64,
+  uint64,
+} from '../../utils/lndCodec.js';
+import { nodeHistory } from '../../utils/lndHistory.js';
+import { nodeAuthority } from '../../utils/lndConnect.js';
+import { lndAccess, readMacaroon } from '../../utils/lndMacaroon.js';
+
+test('payment hashes round trip through hex, standard base64 and the URL-safe alphabet', () => {
+  const hash = 'fbfe'.repeat(16);
+  for (const url of [true, false]) {
+    const encoded = toBase64(hexBytes(hash), url);
+    assert.equal(hashHex(encoded), hash);
+    assert.equal(bytesHex(fromBase64(encoded)), hash);
+  }
+  for (const invalid of ['ab', '%%%', '/===']) assert.throws(() => hashHex(invalid));
+});
+test('64-bit wire integers retain precision and unrepresentable wallet figures are rejected', () => {
+  assert.equal(uint64('18446744073709551615'), 18446744073709551615n);
+  for (const v of ['18446744073709551616', '-1', '1.1', 2 ** 53]) assert.throws(() => uint64(v));
+  assert.throws(() => safeAmount('9007199254740993'));
+});
+test('fee policy holds the three-unit minimum and rounds the percentage up', () => {
+  assert.deepEqual([1, 100, 300, 301, 1001].map(lndFeeLimit), [3, 3, 3, 4, 11]);
+});
+test('a pasted endpoint is a host and numeric port and accepts local networks and IPv6', () => {
+  assert.equal(nodeAuthority('::1', 8080), 'https://[::1]:8080');
+  assert.equal(nodeAuthority('node.home', 443), 'https://node.home');
+  for (const host of ['foo.onion', 'user@host', 'https://node', 'node:444/abc'])
+    assert.throws(() => nodeAuthority(host, 8080));
+});
+test('permissions distinguish reading balances, reading receipts and receiving', () => {
+  assert.equal(lndAccess(['info:read']).see, false);
+  assert.equal(lndAccess(['invoices:read']).receive, false);
+  assert.equal(lndAccess(['invoices:read', 'invoices:write']).receive, true);
+  assert.equal(lndAccess(['offchain:write']).send, true);
+  assert.equal(lndAccess(['offchain:write']).manage, false);
+  assert.equal(lndAccess(['peers:write']).manage, true);
+  for (const value of ['00', '!!!!', '020500', 'ee'.repeat(70)])
+    assert.throws(() => readMacaroon(value), /NODE_INVALID_MACAROON/);
+});
+test('a disconnected provider sends no credentials during certificate or node readiness checks', async () => {
+  const calls = [];
+  const trust = { mode: 'pin', sha256: 'aa'.repeat(32) };
+  const p = new LndWalletProvider(
+    'a',
+    { host: 'localhost', port: 8080, permissions: ['info:read'], trust },
+    {
+      credentials: async () => ({ trust, macaroon: '0102' }),
+      request: async (opt) => {
+        calls.push(opt);
+        return { status: 200, body: '{"state":"LOCKED"}' };
+      },
+    },
+  );
+  await assert.rejects(p.connect(), /NODE_NOT_READY/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].headers['grpc-metadata-macaroon'], undefined);
+  assert.equal(p.isConnected, false);
+});
+test('an unreadable invoice stays unknown to strict callers', async () => {
+  const p = new LndWalletProvider('a', {
+    host: 'localhost',
+    port: 8080,
+    permissions: [],
+    trust: { mode: 'system' },
+  });
+  await assert.rejects(p.lookupInvoice('11'.repeat(32), { strict: true }), /NODE_RECONNECT/);
+});
+test('history consumes each source with its own cursor across interleaved pages', async () => {
+  const fake = (n, inc) =>
+    inc
+      ? {
+          add_index: String(n),
+          r_hash: n.toString(16).padStart(64, '0'),
+          state: 'OPEN',
+          value: '5',
+          expiry: '600',
+          creation_date: String(2 * n),
+        }
+      : {
+          payment_index: String(n),
+          payment_hash: n.toString(16).padStart(64, '0'),
+          status: 'IN_FLIGHT',
+          value_sat: '7',
+          fee_sat: '0',
+          creation_time_ns: String(BigInt(2 * n - 1) * 1000000000n),
+        };
+  const paths = [];
+  async function rpc(path) {
+    paths.push(path);
+    const url = new URL(path, 'https://node');
+    const inc = url.pathname.endsWith('invoices');
+    const cursor = Number(url.searchParams.get('index_offset')) || 6;
+    const indexes = [1, 2, 3, 4, 5].filter((x) => x < cursor).slice(-2);
+    return { [inc ? 'invoices' : 'payments']: indexes.map((n) => fake(n, inc)) };
+  }
+  const rows = [];
+  for await (const r of nodeHistory(rpc, { history: true, lookup: true }, 2)) rows.push(r);
+  assert.deepEqual(
+    rows.map((r) => r.timestamp),
+    [10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
+  );
+  assert.equal(new Set(rows.map((r) => r.id)).size, 10);
+  assert.equal(paths.filter((p) => p.includes('index_offset=2')).length, 2);
+});
