@@ -153,7 +153,7 @@ test('messages sheet: contacts first, then an unknown section, with previews and
   const html = await renderSheet(loadSheet(state()))
   assert.match(html, /<h2[^>]*>Messages<\/h2>/)
   assert.match(html, /Anna/)
-  assert.match(html, /Requested [^<]*5[.,]?000[^<]* sats/)
+  assert.match(html, /Requested [^<]*5[.,]?000[^<]*\ssats/)
   assert.match(html, /thread-row__badge[^>]*>2</)
   assert.match(html, /<h3[^>]*>Not in your contacts<\/h3>/)
   assert.ok(html.indexOf('Anna') < html.indexOf('Not in your contacts'))

@@ -214,11 +214,11 @@
               <div class="amount-input-wrap">
                 <input
                   ref="amountInput"
-                  v-model="amountDisplay"
+                  :value="amountFieldValue"
                   type="text"
                   inputmode="decimal"
                   class="amount-input"
-                  :placeholder="currency === 'sats' ? '0' : (0).toFixed(fiatDigits)"
+                  :placeholder="amountPlaceholder"
                   @input="onAmountInput"
                   @blur="formatAmount"
                 />
@@ -668,22 +668,25 @@
 <script setup>
 import { assertPaymentInput } from '../utils/lud23.js';
 import { ref, computed, watch, nextTick, getCurrentInstance } from 'vue'
-import { normalizePaymentAmountInput } from '../utils/paymentAmountInput.js'
-import { formatPaymentAmount, fiatDecimals } from '../utils/amountFormatting.js'
+import { normalizePaymentAmountInput, formatPaymentAmountDraft } from '../utils/paymentAmountInput.js'
+import { approximately, formatNumber, formatPaymentAmount, fiatDecimals } from '../utils/amountFormatting.js'
 import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, feeReserveSats, paymentFeeText, paymentTotalText } from '../utils/payingWallets.js'
 import { canWalletPay } from '../utils/walletCapabilities'
 import { useQuasar } from 'quasar'
 import { useWalletStore } from '../stores/wallet'
 import { fiatRatesService } from '../utils/fiatRates.js'
+import { keptAmount, switchAmountUnit } from '../utils/amountSwitch.js'
 import { useAddressBookStore } from '../stores/addressBook'
 import { useTransactionMetadataStore } from '../stores/transactionMetadata'
 import LightningPaymentService from '../utils/lightning.js'
-import { fetchPayRequest, lightningAddressUrl, linkAmountSats, requestPayInvoice } from '../utils/lnurlPay.js'
+import { fetchAddressPayRequest, fetchPayRequest, lightningAddressUrl, linkAmountSats, requestPayInvoice } from '../utils/lnurlPay.js'
 import { lnurlToUrl } from '../utils/addressUtils'
 import { resolveSuccessAction, formatSuccessActionUrl } from '../utils/successAction.js'
 import { openInAppBrowser } from '../utils/inAppBrowser.js'
 import { buildPaymentError, formatInsufficientBalanceBreakdown } from '../utils/userErrors'
 import { isUnconfirmedPayment } from '../utils/paymentOutcome.js'
+import { describeSend } from '../utils/openSends.js'
+import { openSendFactsOf } from '../utils/nwcWallet.js'
 import ContactAvatar from './AddressBook/ContactAvatar.vue'
 import SuccessCheckmark from './SuccessCheckmark.vue'
 import { haptics } from '../utils/haptics.js'
@@ -721,6 +724,8 @@ const searchQuery = ref('')
 const selectedContacts = ref([])
 const amountDisplay = ref('')
 const currency = ref('sats')
+// What was typed before the unit was switched (utils/amountSwitch.js).
+const amountKept = ref(null)
 const paymentResults = ref([])
 const isExecuting = ref(false)
 const isCancelled = ref(false)
@@ -807,8 +812,28 @@ const hasSparkOnlySelected = computed(() => {
 // ─────────────────────────────────────────────────────────────
 // Computed - Amount
 // ─────────────────────────────────────────────────────────────
+/** What was typed before the unit was switched, while the field still shows its conversion. */
+const typedBeforeSwitch = computed(() => keptAmount(amountKept.value, { value: amountDisplay.value, unit: currency.value }))
+/** An amount below fiat's last digit converts to "0.00": the field says "less than" instead. */
+const showsTinyAmount = computed(() => !!typedBeforeSwitch.value && currency.value === 'fiat' && !(Number(amountDisplay.value) > 0))
+const amountPlaceholder = computed(() => formatNumber(0, { digits: currency.value === 'sats' ? 0 : fiatDigits.value }))
+/**
+ * The field in the phone's number format: a draft that reads one way only
+ * ("2.50") is written with the phone's decimal mark, as the send field does.
+ * Anything else stays exactly as typed.
+ */
+const amountFieldValue = computed(() => {
+  if (showsTinyAmount.value) return `<\u00a0${formatPaymentAmountDraft((10 ** -fiatDigits.value).toFixed(fiatDigits.value))}`
+  const typed = amountDisplay.value
+  const read = normalizePaymentAmountInput(typed, { locales: [proxy.$i18n?.locale, undefined], precision: currency.value === 'sats' ? 0 : fiatDigits.value })
+  return !read.error && read.value === typed ? formatPaymentAmountDraft(typed) : typed
+})
+
 const amountPerRecipient = computed(() => {
   if (reviewedAmount.value !== null) return reviewedAmount.value
+  // A conversion into fiat is rounded: the amount is still what was typed
+  // before the switch.
+  if (typedBeforeSwitch.value && currency.value === 'fiat') return typedBeforeSwitch.value.sats
   const typed = typedAmountText()
   if (typed === null) return 0
   if (currency.value === 'sats') {
@@ -918,6 +943,11 @@ const batchCost = computed(() => {
   const rows = selectedContacts.value.map(rowCost)
   const subtotal = totalAmount.value
   const none = { state: '', feeText: '', feeNote: '', totalText: '', blocked: '', warning: '', ready: false }
+  // The batch is paid from the wallet in view. One whose emergency exit is
+  // under way sends nothing until that is done (utils/sendingHold).
+  if (walletStore.exitingWalletIds.includes(walletStore.activeWalletId)) {
+    return { ...none, blocked: t('{wallet} cannot send while its emergency exit runs.', { wallet: walletStore.activeWallet?.name || t('Wallet') }) }
+  }
   if (rows.some(row => row.kind === 'loading')) {
     return { ...none, state: 'loading', feeNote: t('Calculating the fee…') }
   }
@@ -1045,17 +1075,16 @@ watch(step, (newStep) => {
 watch(exchangeRate, (rate) => {
   if (rate || currency.value !== 'fiat' || reviewedAmount.value !== null) return
   fiatAsked.value = true
+  // An amount typed in Bitcoin and only shown in fiat is still known.
+  const typed = typedBeforeSwitch.value
   currency.value = 'sats'
-  amountDisplay.value = ''
+  amountDisplay.value = typed ? String(typed.sats) : ''
+  amountKept.value = null
 }, { flush: 'sync' })
 
 // ─────────────────────────────────────────────────────────────
 // Methods - Helpers
 // ─────────────────────────────────────────────────────────────
-function getInitial(name) {
-  return name ? name.charAt(0).toUpperCase() : '?'
-}
-
 function truncateAddress(addr) {
   if (!addr) return ''
   if (addr.length <= 20) return addr
@@ -1070,7 +1099,7 @@ function amountText(sats) {
 /** The amount's value in fiat, marked as a conversion; nothing without a current rate. */
 function getFiatValue(sats) {
   const value = sats > 0 ? fiatRatesService.formatSatsAsFiat(sats, fiatCurrency.value, rateClock.value) : ''
-  return value ? `≈\u00a0${value}` : ''
+  return approximately(value)
 }
 
 function getContactAmount(contact) {
@@ -1195,8 +1224,14 @@ function typedAmount() {
 
 function onAmountInput(e) {
   rateClock.value = Date.now()
+  // "< 0.01" is not a draft to edit: the first key starts a new amount.
+  const text = showsTinyAmount.value ? (e.inputType === 'insertText' ? e.data || '' : '') : e.target.value
+  // An edit makes the figure on screen the amount.
+  amountKept.value = null
   // Digits and the separators an amount is written with; the reading happens in typedAmount.
-  amountDisplay.value = e.target.value.replace(/[^0-9.,\u00a0\u202f ]/g, '')
+  amountDisplay.value = text.replace(/[^0-9.,\u00a0\u202f ]/g, '')
+  // The field shows the draft, not what the filter dropped.
+  if (e.target.value !== amountDisplay.value) e.target.value = amountDisplay.value
 }
 
 function formatAmount() {
@@ -1220,17 +1255,17 @@ function toggleCurrency() {
     fiatRatesService.getRates().catch(() => {}).then(() => { rateClock.value = Date.now() })
     return
   }
-  const currentSats = amountPerRecipient.value
-  currency.value = currency.value === 'sats' ? 'fiat' : 'sats'
-
-  if (currentSats > 0 && exchangeRate.value) {
-    if (currency.value === 'sats') {
-      amountDisplay.value = currentSats.toString()
-    } else {
-      const fiat = (currentSats / 100000000) * exchangeRate.value
-      amountDisplay.value = fiat.toFixed(fiatDigits.value)
-    }
-  }
+  // The amount is kept: written in the new unit, and restored exactly as
+  // typed when switching back without an edit.
+  const next = currency.value === 'sats' ? 'fiat' : 'sats'
+  const switched = switchAmountUnit(
+    { value: amountDisplay.value, unit: currency.value, sats: amountPerRecipient.value, kept: amountKept.value },
+    next,
+    (sats) => (next === 'sats' ? String(sats) : ((sats / 100000000) * exchangeRate.value).toFixed(fiatDigits.value)),
+  )
+  currency.value = switched.unit
+  amountDisplay.value = switched.value
+  amountKept.value = switched.kept
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1346,11 +1381,10 @@ async function fetchLightningAddressInvoice(address, amountSats) {
   // LUD-11 (`disposable`) is ignored here on purpose: a batch fans out to
   // addresses that are already durable, and there is no per-payment surface
   // to offer a repeat from. The single-send path in Wallet.vue reads it.
-  const url = lightningAddressUrl(address)
-  if (!url) {
+  if (!lightningAddressUrl(address)) {
     throw new Error('Invalid Lightning address')
   }
-  const payRequest = await fetchPayRequest(url)
+  const { payRequest } = await fetchAddressPayRequest(address)
   const { pr, successAction } = await requestPayInvoice(payRequest, { amountSats })
   return { pr, successAction }
 }
@@ -1388,14 +1422,21 @@ function getActiveWalletType() {
   return walletStore.activeWalletType || null
 }
 
+/** The field of a payment that names a batch row's recipient, by its address type (utils/openSends.sendTargetOf). */
+const BATCH_TARGET_FIELD = Object.freeze({ spark: 'sparkAddress', arkade: 'arkadeAddress', lightning: 'lightningAddress', bitcoin: 'bitcoinAddress', lnurl: 'lnurl' })
+
 /**
  * Payments from the active NWC wallet, over its one relay connection: every
  * row of a batch shares it instead of opening its own (#395).
  */
-async function nwcPaymentService() {
+async function nwcPaymentService(hand = {}) {
   const walletId = walletStore.activeWalletId
   const nwc = await walletStore.nwcConnection(walletId)
-  return new LightningPaymentService(nwc, walletStore.nwcPayOptions(walletId))
+  return new LightningPaymentService(nwc, {
+    ...walletStore.nwcPayOptions(walletId),
+    // The invoice about to be paid: what the payment is looked up by later.
+    onInvoice: (invoice) => hand.noteInvoice?.(openSendFactsOf(invoice)),
+  })
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1498,120 +1539,137 @@ async function startBatch() {
       const address = result.contact.address || result.contact.lightningAddress
       const addressType = result.contact.addressType || 'lightning'
 
-      // Handle Spark address type (only works with Spark wallet)
-      if (addressType === 'spark') {
-        if (walletType !== WALLET_TYPES.SPARK) {
-          result.status = 'skipped'
-          result.error = t('Requires Spark')
-        } else {
-          await provider.transferToSparkAddress(address, result.amount)
-          result.status = 'success'
-        }
-      }
-      // Handle Arkade address type (only works with Arkade wallet)
-      else if (addressType === 'arkade') {
-        if (walletType !== WALLET_TYPES.ARKADE) {
-          result.status = 'skipped'
-          result.error = t('Requires Arkade')
-        } else {
-          await provider.transferToArkadeAddress({ arkadeAddress: address, amount: result.amount })
-          result.status = 'success'
-        }
-      }
-      // Handle Lightning address type
-      else if (addressType === 'lightning') {
-        if (walletType === WALLET_TYPES.SPARK) {
-          // Spark has native payLightningAddress, which parses the
-          // successAction at its own callback boundary.
-          payment = await provider.payLightningAddress(address, result.amount)
-          action = payment?.successAction || null
-          result.status = 'success'
-        } else if (walletType === WALLET_TYPES.LNBITS) {
-          // LNbits: fetch invoice then pay. Route through ensureLNBitsConnected
-          // per-iteration so a mid-batch credential failure self-heals (or
-          // surfaces cleanly) rather than every remaining payment throwing
-          // "wallet is not connected".
-          const lnbitsProvider = await walletStore.ensureLNBitsConnected()
-          const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
-          action = successAction
-          payment = await lnbitsProvider.payInvoice({ invoice })
-          result.status = 'success'
-        } else if (walletType === WALLET_TYPES.ARKADE) {
-          // Arkade pays the LN address via a Boltz submarine swap.
-          const arkadeProvider = await walletStore.ensureArkadeConnected()
-          const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
-          action = successAction
-          payment = await arkadeProvider.payInvoice({ invoice })
-          result.status = 'success'
-        } else if (walletType === WALLET_TYPES.NWC) {
-          // NWC: pay over the wallet's connection. Its payLightningAddress
-          // parses the successAction at its own callback boundary.
-          const lightningService = await nwcPaymentService()
-          const paymentData = await lightningService.processPaymentInput(address)
-          payment = await lightningService.sendPayment(paymentData, result.amount)
-          action = payment?.successAction || null
-          result.status = 'success'
-        } else {
-          throw new Error('Unsupported wallet type')
-        }
-      }
-      // Handle Bitcoin address type (only works with Spark wallet)
-      else if (addressType === 'bitcoin') {
-        if (walletType !== WALLET_TYPES.SPARK) {
-          result.status = 'skipped'
-          result.error = t('Requires Spark')
-        } else {
-          // An on-chain send from Spark is a withdrawal request, submitted
-          // at medium speed (batch rows have no fee picker) with the quote
-          // the review showed: the wallet refuses a fee above it, so what
-          // was confirmed is the most that is paid. The fee rides on top so
-          // the recipient gets the row's amount, and "success" means the
-          // request was accepted - the broadcast follows on the service's
-          // schedule, same as the single-send flow.
-          const quote = result.feeQuote
-          if (!quote?.feeQuoteId) {
-            throw new Error('No withdrawal fee quote available right now. Please try again.')
+      // Written down before the wallet is asked, and handed over through the
+      // one tracked send: a row tried again never pays twice, also after the
+      // app was in the background or closed mid-batch (services/trackedSend).
+      const openSend = describeSend({
+        payment: { [BATCH_TARGET_FIELD[addressType]]: address },
+        walletId: walletStore.activeWalletId, walletType, amountSats: result.amount, context: 'batch',
+      })
+      const earlier = await walletStore.trackedSend(openSend, async (hand) => {
+        // Handle Spark address type (only works with Spark wallet)
+        if (addressType === 'spark') {
+          if (walletType !== WALLET_TYPES.SPARK) {
+            result.status = 'skipped'
+            result.error = t('Requires Spark')
+          } else {
+            await provider.transferToSparkAddress(address, result.amount, { idempotencyKey: hand.key })
+            result.status = 'success'
           }
-          payment = await provider.withdrawToL1({
-            amountSats: result.amount,
-            destinationAddress: address,
-            speed: 'medium',
-            feeQuoteId: quote.feeQuoteId,
-            feeAmountSats: quote.totalFee,
-            deductFeeFromWithdrawalAmount: false
-          })
+        }
+        // Handle Arkade address type (only works with Arkade wallet)
+        else if (addressType === 'arkade') {
+          if (walletType !== WALLET_TYPES.ARKADE) {
+            result.status = 'skipped'
+            result.error = t('Requires Arkade')
+          } else {
+            await provider.transferToArkadeAddress({ arkadeAddress: address, amount: result.amount })
+            result.status = 'success'
+          }
+        }
+        // Handle Lightning address type
+        else if (addressType === 'lightning') {
+          if (walletType === WALLET_TYPES.SPARK) {
+            // Spark has native payLightningAddress, which parses the
+            // successAction at its own callback boundary.
+            payment = await provider.payLightningAddress(address, result.amount, '', null, { idempotencyKey: hand.key })
+            action = payment?.successAction || null
+            result.status = 'success'
+          } else if (walletType === WALLET_TYPES.LNBITS) {
+            // LNbits: fetch invoice then pay. Route through ensureLNBitsConnected
+            // per-iteration so a mid-batch credential failure self-heals (or
+            // surfaces cleanly) rather than every remaining payment throwing
+            // "wallet is not connected".
+            const lnbitsProvider = await walletStore.ensureLNBitsConnected()
+            const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
+            action = successAction
+            hand.noteInvoice(openSendFactsOf(invoice))
+            payment = await lnbitsProvider.payInvoice({ invoice })
+            result.status = 'success'
+          } else if (walletType === WALLET_TYPES.ARKADE) {
+            // Arkade pays the LN address via a Boltz submarine swap.
+            const arkadeProvider = await walletStore.ensureArkadeConnected()
+            const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
+            action = successAction
+            payment = await arkadeProvider.payInvoice({ invoice })
+            result.status = 'success'
+          } else if (walletType === WALLET_TYPES.NWC) {
+            // NWC: pay over the wallet's connection. Its payLightningAddress
+            // parses the successAction at its own callback boundary.
+            const lightningService = await nwcPaymentService(hand)
+            const paymentData = await lightningService.processPaymentInput(address)
+            payment = await lightningService.sendPayment(paymentData, result.amount)
+            action = payment?.successAction || null
+            result.status = 'success'
+          } else {
+            throw new Error('Unsupported wallet type')
+          }
+        }
+        // Handle Bitcoin address type (only works with Spark wallet)
+        else if (addressType === 'bitcoin') {
+          if (walletType !== WALLET_TYPES.SPARK) {
+            result.status = 'skipped'
+            result.error = t('Requires Spark')
+          } else {
+            // An on-chain send from Spark is a withdrawal request, submitted
+            // at medium speed (batch rows have no fee picker) with the quote
+            // the review showed: the wallet refuses a fee above it, so what
+            // was confirmed is the most that is paid. The fee rides on top so
+            // the recipient gets the row's amount, and "success" means the
+            // request was accepted - the broadcast follows on the service's
+            // schedule, same as the single-send flow.
+            const quote = result.feeQuote
+            if (!quote?.feeQuoteId) {
+              throw new Error('No withdrawal fee quote available right now. Please try again.')
+            }
+            payment = await provider.withdrawToL1({
+              amountSats: result.amount,
+              destinationAddress: address,
+              speed: 'medium',
+              feeQuoteId: quote.feeQuoteId,
+              feeAmountSats: quote.totalFee,
+              deductFeeFromWithdrawalAmount: false,
+              idempotencyKey: hand.key
+            })
+            result.status = 'success'
+          }
+        }
+        // Handle LNURL static pay link. Resolve it to a BOLT11 invoice first —
+        // this honors fixed-amount links (overriding the batch amount) and the
+        // resulting invoice has the amount baked in, so every wallet type can
+        // settle it the same way: pay the invoice.
+        else if (addressType === 'lnurl') {
+          const { pr: invoice, amountSats, successAction } = await fetchLnurlInvoice(address, result.amount)
+          // Record the amount actually sent: a fixed-amount link may take less
+          // than the row (never more), and the summary says what went out.
+          result.amount = amountSats
+          action = successAction
+
+          if (walletType === WALLET_TYPES.NWC) {
+            const lightningService = await nwcPaymentService(hand)
+            payment = await lightningService.payInvoice(invoice)
+          } else if (walletType === WALLET_TYPES.LNBITS) {
+            const lnbitsProvider = await walletStore.ensureLNBitsConnected()
+            hand.noteInvoice(openSendFactsOf(invoice))
+            payment = await lnbitsProvider.payInvoice({ invoice })
+          } else {
+            payment = await provider.payInvoice(walletType === WALLET_TYPES.SPARK ? { invoice, idempotencyKey: hand.key } : { invoice })
+          }
           result.status = 'success'
-        }
-      }
-      // Handle LNURL static pay link. Resolve it to a BOLT11 invoice first —
-      // this honors fixed-amount links (overriding the batch amount) and the
-      // resulting invoice has the amount baked in, so every wallet type can
-      // settle it the same way: pay the invoice.
-      else if (addressType === 'lnurl') {
-        const { pr: invoice, amountSats, successAction } = await fetchLnurlInvoice(address, result.amount)
-        // Record the amount actually sent: a fixed-amount link may take less
-        // than the row (never more), and the summary says what went out.
-        result.amount = amountSats
-        action = successAction
-
-        if (walletType === WALLET_TYPES.NWC) {
-          const lightningService = await nwcPaymentService()
-          payment = await lightningService.payInvoice(invoice)
-        } else if (walletType === WALLET_TYPES.LNBITS) {
-          const lnbitsProvider = await walletStore.ensureLNBitsConnected()
-          payment = await lnbitsProvider.payInvoice({ invoice })
         } else {
-          payment = await provider.payInvoice({ invoice })
+          result.status = 'skipped'
+          result.error = t('Unknown type')
         }
+      })
+      // An earlier try of this row turned out to be made: nothing was sent now.
+      if (earlier) {
+        payment = earlier
         result.status = 'success'
-      } else {
-        result.status = 'skipped'
-        result.error = t('Unknown type')
       }
 
-      // Update last used on success
+      // Quick pay: a contact paid in the batch was paid.
       if (result.status === 'success') {
-        await addressBookStore.updateLastUsed(result.contact.id)
+        await addressBookStore.recordPayment(result.contact.id).catch(() => {})
 
         // LUD-09: resolve the recipient's message now that the payment has
         // settled (an `aes` secret needs the preimage). Never throws — a

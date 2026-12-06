@@ -6,7 +6,7 @@
  * Alby's per-currency endpoint. Which currency uses which is declared once
  * in fiatCurrencies.js.
  */
-import { FIAT_SYMBOLS, MEMPOOL_RATE_CURRENCIES, ALBY_RATE_CURRENCIES, freshRate, fiatToSats } from './fiatCurrencies.js'
+import { MEMPOOL_RATE_CURRENCIES, ALBY_RATE_CURRENCIES, freshRate, fiatToSats } from './fiatCurrencies.js'
 import { formatFiatAmount } from './amountFormatting.js'
 import { MEMPOOL_DEFAULT_URL, MEMPOOL_FALLBACK_URL, RETIRED_MEMPOOL_URLS } from './mempoolServer.js'
 
@@ -377,23 +377,13 @@ export class FiatRatesService {
   }
 
   /**
-   * A fiat value with its symbol, written by the one formatter every screen
-   * uses (amountFormatting): the device's number format and the currency's
-   * own decimals, grouped so a large amount stays readable.
-   */
-  formatFiatAmount(amount, currency) {
-    const code = String(currency || 'USD').toUpperCase();
-    return formatFiatAmount(Number(amount || 0), code, { symbol: FIAT_SYMBOLS[code] });
-  }
-
-  /**
    * What `sats` are worth in `currency` now, written out ("€1.87"), or ''
    * without a current rate (freshRate): a value at an old rate is not a
    * value of today. The caller marks it as a conversion ("≈").
    */
   formatSatsAsFiat(sats, currency, now = Date.now()) {
     const rate = this.freshRate(currency, now);
-    return rate ? this.formatFiatAmount(sats * rate / 100000000, currency) : '';
+    return rate ? formatFiatAmount(sats * rate / 100000000, currency) : '';
   }
 
   /**

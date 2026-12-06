@@ -59,6 +59,12 @@ const DB_NAMES_KEY = 'buhoGO_breez_dbs';
 let sdkModulePromise = null;
 let wasmInitPromise = null;
 let loggingArmed = false;
+/** Where the SDK's own log lines go: the support log, set once at boot (boot/support-log.js). */
+let sdkLogSink = null;
+/** @param {((entry: { level: string, line: string }) => void)|null} sink receives every line; it cleans what it keeps */
+export function setSdkLogSink(sink) {
+  sdkLogSink = typeof sink === 'function' ? sink : null;
+}
 
 /** walletId -> { sdk, listenerId, subscribers:Set<fn>, storageDir } */
 const instances = new Map();
@@ -128,13 +134,22 @@ export async function ensureWasmInit() {
     });
   }
   await wasmInitPromise;
-  // SDK log lines carry invoices, hashes, and addresses - dev builds only.
-  if (!loggingArmed && import.meta.env?.DEV) {
+  // The SDK's own log, up to and including debug, as its production guide
+  // asks. Its lines carry invoices, hashes and addresses: the console gets
+  // them in dev builds only, and the support log cleans every line it keeps.
+  if (!loggingArmed && (sdkLogSink || import.meta.env?.DEV)) {
     loggingArmed = true;
     try {
       await mod.initLogging(
-        { log: (entry) => console.debug(`[breez:${entry.level}] ${entry.line}`) },
-        'info'
+        {
+          log: (entry) => {
+            if (import.meta.env?.DEV) console.debug(`[breez:${entry.level}] ${entry.line}`);
+            try {
+              sdkLogSink?.(entry);
+            } catch { /* a log line must never break the SDK */ }
+          },
+        },
+        'debug'
       );
     } catch (e) {
       // Repeat initLogging calls (or an unsupported env) throw; ignore.

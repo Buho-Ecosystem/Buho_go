@@ -24,8 +24,13 @@ import * as payingWallets from '../../utils/payingWallets.js';
 import * as connectionEnded from '../../utils/connectionEnded.js';
 import * as walletCapabilities from '../../utils/walletCapabilities.js';
 import * as kioskPin from '../../utils/kioskPin.js';
+import * as kioskDiscount from '../../utils/kioskDiscount.js';
 import * as nwcReceive from '../../services/nwcReceive.js';
 import * as nwcAtRest from '../../utils/nwcAtRest.js';
+import * as trackedSendService from '../../services/trackedSend.js';
+import * as openSendLookup from '../../services/openSendLookup.js';
+import { loadOpenSends } from './openSendsHarness.js';
+import * as amountFormatting from '../../utils/amountFormatting.js';
 
 export const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 export const OTHER_PHRASE = 'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong';
@@ -134,7 +139,12 @@ export function createHarness({ evidence = {}, connect = null, storage = {}, exi
     return result || { balanceSats: 0, paymentCount: 0, hasUnclaimedDeposit: false, lightningAddress: null, synced: true };
   };
 
-  const exitStore = { exits, exitFor: (id) => exits[id] || null };
+  const openSends = loadOpenSends();
+  const exitStore = {
+    exits,
+    exitFor: (id) => exits[id] || null,
+    get activeWalletIds() { return Object.values(exits).filter((exit) => exit.stage !== 'done').map((exit) => exit.walletId); },
+  };
   const deps = {
     pinia: { defineStore: (_, options) => options },
     '../providers/WalletFactory': { WALLET_TYPES: { SPARK: 'spark', NWC: 'nwc', LNBITS: 'lnbits', ARKADE: 'arkade' }, createWalletProvider, inferWalletType: (w) => w.type || 'nwc' },
@@ -157,6 +167,7 @@ export function createHarness({ evidence = {}, connect = null, storage = {}, exi
     '../utils/nwcAtRest.js': nwcAtRest,
     '../utils/walletCapabilities.js': walletCapabilities,
     '../utils/kioskPin.js': kioskPin,
+    '../utils/kioskDiscount.js': kioskDiscount,
     '../services/nwcReceive.js': nwcReceive,
     '../utils/lightningAddressNames.js': lightningAddressNames,
     '../utils/walletLightningAddress.js': walletLightningAddress,
@@ -183,6 +194,10 @@ export function createHarness({ evidence = {}, connect = null, storage = {}, exi
     './paymentPreferences.js': { usePaymentPreferencesStore: () => ({ forgetMissing: (ids) => { calls.defaultWalletChecks.push(ids); } }) },
     './exitKit': { useExitKitStore: () => ({ remove: (id) => calls.kitsRemoved.push(id) }) },
     './emergencyExit': { useEmergencyExitStore: () => exitStore },
+    // The real ledger and tracked send behind every payment the store makes (services/trackedSend).
+    './openSends': { useOpenSendsStore: () => openSends },
+    '../services/trackedSend.js': trackedSendService,
+    '../services/openSendLookup.js': openSendLookup,
     '../services/exitKit.js': {
       exitKitService: () => ({ onSparkConnected() {}, onSparkDisconnected() {}, preserveBeforeRemoval: async (id) => { calls.preserved.push(id); } }),
       clearExitData: async () => {},
@@ -190,7 +205,7 @@ export function createHarness({ evidence = {}, connect = null, storage = {}, exi
     '../boot/i18n': { i18n: { global: { t: (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? name) } } },
     '../utils/claimedDeposits.js': { createClaimedDepositRegistry: () => ({ has: () => false, add() {} }) },
     '../utils/txCache.js': { clearCachedTransactions: () => {} },
-    '../utils/fiatRates.js': { fiatRatesService: { formatFiatAmount: (amount, currency) => `${currency} ${amount.toFixed(2)}` } },
+    '../utils/amountFormatting.js': amountFormatting,
     './cloudBackup.js': { useCloudBackupStore: () => ({ noteWalletsChanged: () => { calls.backupNotes += 1; } }) },
     ...extraDeps,
   };

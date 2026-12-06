@@ -9,7 +9,7 @@ import { useProfileInvoice } from '../../composables/useProfileInvoice.js';
 import { invoiceAppIntent, invoiceIsUsable, profileAmountSats } from '../../utils/publicProfilePayment.js';
 import { isAndroidBrowser } from '../../utils/publicCard.js';
 import { fiatRatesService } from '../../utils/fiatRates.js';
-import { FIAT_SYMBOLS } from '../../utils/fiatCurrencies.js';
+import { approximately, formatFiatAmount, fiatAffixes, formatNumber } from '../../utils/amountFormatting.js';
 import { getQrOptionsWithSize } from '../../utils/qrConfig.js';
 
 const props = defineProps({ address: { type: String, required: true }, name: { type: String, required: true } });
@@ -45,14 +45,18 @@ function visitorCurrency() {
 }
 const fiatCode = visitorCurrency();
 const rate = computed(() => rates.value[fiatCode] || 0);
-const symbol = FIAT_SYMBOLS[fiatCode] || fiatCode;
+// The currency's sign, on the side the visitor's region writes it.
+const sign = fiatAffixes(fiatCode);
+const unitBefore = computed(() => (fiat.value ? sign.before.trim() : ''));
+const unitAfter = computed(() => (fiat.value ? sign.after.trim() : t('sats')));
+const zeroAmount = formatNumber(0, { digits: 2 });
 const amountSats = computed(() => profileAmountSats(displayAmount.value, { fiat: fiat.value, rate: rate.value }));
 const amountWidth = computed(() => `${Math.max(displayAmount.value.length, fiat.value ? 4 : 1) + 0.3}ch`);
 const conversion = computed(() => {
   if (!amountSats.value || !rate.value) return '';
   return fiat.value
-    ? `≈ ${amountSats.value.toLocaleString()} ${t('sats')}`
-    : `≈ ${symbol}${(amountSats.value / 100000000 * rate.value).toFixed(2)}`;
+    ? `≈ ${formatNumber(amountSats.value)} ${t('sats')}`
+    : approximately(formatFiatAmount(amountSats.value / 100000000 * rate.value, fiatCode));
 });
 const usable = computed(() => invoiceIsUsable(invoice.value, now.value));
 const paymentUri = computed(() => usable.value ? `lightning:${invoice.value.invoice}` : '');
@@ -72,7 +76,7 @@ const errorText = computed(() => {
     expired: 'The invoice has expired. Create a new one.',
   };
   return t(messages[error.value.code] || "Couldn't create an invoice. Please try again.", {
-    n: error.value.values?.n?.toLocaleString(),
+    n: error.value.values?.n == null ? undefined : formatNumber(error.value.values.n),
   });
 });
 
@@ -186,15 +190,16 @@ onBeforeUnmount(() => {
       <div class="payment-amount-area">
         <label class="payment-label" for="profile-payment-amount">{{ t('Amount to send') }}</label>
         <div class="payment-amount-wrap">
+          <span v-if="unitBefore" class="payment-unit">{{ unitBefore }}</span>
           <input
             id="profile-payment-amount" ref="amountInput" v-model="displayAmount"
             class="payment-amount" :class="{ 'payment-amount-long': displayAmount.length > 6 }"
             :style="{ width: amountWidth }" type="text" :inputmode="fiat ? 'decimal' : 'numeric'"
-            :placeholder="fiat ? '0.00' : '0'" maxlength="12" autocomplete="off"
+            :placeholder="fiat ? zeroAmount : '0'" maxlength="12" autocomplete="off"
             :aria-label="t('Amount in {currency}', { currency: fiat ? fiatCode : t('sats') })"
             :aria-invalid="['amount', 'minimum', 'maximum'].includes(error?.code)" aria-describedby="profile-payment-error"
           />
-          <span class="payment-unit">{{ fiat ? symbol : t('sats') }}</span>
+          <span v-if="unitAfter" class="payment-unit">{{ unitAfter }}</span>
         </div>
         <button v-if="rate" type="button" class="payment-currency" :aria-label="t('Switch to {currency}', { currency: fiat ? 'SATS' : fiatCode })" @click="fiat = !fiat; displayAmount = ''">
           {{ fiat ? fiatCode : 'SATS' }} <Icon icon="tabler:arrows-exchange" width="14" />
@@ -221,7 +226,7 @@ onBeforeUnmount(() => {
       </button>
       <div class="payment-invoice">
         <p class="payment-label">{{ t('Invoice for {name}', { name }) }}</p>
-        <h2 ref="invoiceHeading" class="payment-total" tabindex="-1">{{ invoice.amountSats.toLocaleString() }} <span>{{ t('sats') }}</span></h2>
+        <h2 ref="invoiceHeading" class="payment-total" tabindex="-1">{{ formatNumber(invoice.amountSats) }} <span>{{ t('sats') }}</span></h2>
         <p class="payment-address">{{ invoice.address }}</p>
         <div v-if="usable" class="payment-qr">
           <vue-qrcode :value="paymentUri.toUpperCase()" :options="qrOptions" role="img" :aria-label="t('Lightning invoice QR code')" />

@@ -20,12 +20,13 @@ await appRates.inflight
 Object.assign(console, { warn, error })
 after(() => { globalThis.fetch = realFetch })
 const fiatRatesService = new FiatRatesService()
+const amountFormatting = await import('../../utils/amountFormatting.js')
 
 function methods(file) {
   const source = readFileSync(new URL(file, import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1]
   const { code } = transformSync(source, { format: 'cjs', supported: { 'dynamic-import': false } })
   const module = { exports: {} }
-  new Function('require', 'module', 'exports', code)((name) => (name.endsWith('utils/fiatRates.js') ? { fiatRatesService } : {}), module, module.exports)
+  new Function('require', 'module', 'exports', code)((name) => (name.endsWith('utils/fiatRates.js') ? { fiatRatesService } : name.endsWith('utils/amountFormatting.js') ? amountFormatting : {}), module, module.exports)
   return module.exports.default.methods
 }
 const history = methods('../TransactionHistory.vue')

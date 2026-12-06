@@ -2,24 +2,46 @@
   <section class="kiosk-products">
     <div v-if="products.length && categories.length" class="kiosk-products__categories" role="group" :aria-label="$t('Product categories')">
       <button type="button" :class="{ 'is-selected': !category }" :aria-pressed="!category" @click="$emit('update:category', '')">{{ $t('All') }}</button>
-      <button v-for="name in categories" :key="name" type="button" :class="{ 'is-selected': category === name }" :aria-pressed="category === name" @click="$emit('update:category', name)">{{ name }}</button>
+      <button v-for="name in categories" :key="name" type="button" :class="{ 'is-selected': category === name }" :aria-pressed="category === name" @click="$emit('update:category', name)"><Icon v-if="categoryStyles[name]?.icon" :icon="`tabler:${categoryStyles[name].icon}`" width="18" height="18" />{{ name }}</button>
     </div>
-    <q-virtual-scroll v-if="filtered.length" ref="list" class="kiosk-products__list" role="region" :aria-label="$t('Products')" :items="filtered" :virtual-scroll-item-size="68" :virtual-scroll-slice-size="20" @scroll.passive="$emit('scroll', $event.target.scrollTop)">
+    <!-- The till: square tiles, three across, in their category's colour. Staff find a product by colour and place before they read it. -->
+    <div v-if="!manage && filtered.length" ref="tiles" class="kiosk-products__list kiosk-products__tiles" role="region" :aria-label="$t('Products')" tabindex="0" @scroll.passive="$emit('scroll', $event.target.scrollTop)">
+      <button
+        v-for="product in filtered"
+        :key="product.id"
+        type="button"
+        class="kiosk-products__tile"
+        :class="{ 'is-in-basket': quantity(product.id) > 0 }"
+        :style="look(product).color ? { '--tile': look(product).color } : null"
+        :disabled="disabled"
+        :aria-label="productLabel(product)"
+        @click="$emit('add', product)"
+      >
+        <Icon class="kiosk-products__tile-icon" :icon="`tabler:${look(product).icon}`" width="26" height="26" />
+        <span v-if="quantity(product.id)" class="kiosk-products__tile-count" aria-hidden="true">{{ quantity(product.id) > 99 ? '99+' : quantity(product.id) }}</span>
+        <strong>{{ product.name }}</strong>
+        <span class="kiosk-products__tile-price"><s v-if="shown(product)">{{ shown(product).full }}</s>{{ shown(product)?.price || formatPrice(product) }}</span>
+      </button>
+    </div>
+    <!-- The catalog: a list, where the owner reads and edits. -->
+    <q-virtual-scroll v-else-if="filtered.length" ref="list" class="kiosk-products__list" role="region" :aria-label="$t('Products')" :items="filtered" :virtual-scroll-item-size="68" :virtual-scroll-slice-size="20" @scroll.passive="$emit('scroll', $event.target.scrollTop)">
       <template #default="{ item: product }">
         <button
           :key="product.id"
           type="button"
           class="kiosk-products__product"
-          :class="{ 'is-in-basket': !manage && quantity(product.id) > 0 }"
-          :disabled="disabled"
+                    :disabled="disabled"
           :aria-label="productLabel(product)"
           @click="$emit(manage ? 'edit' : 'add', product)"
         >
-          <span class="kiosk-products__symbol" aria-hidden="true"><Icon icon="tabler:package" width="25" height="25" /></span>
-          <span class="kiosk-products__name"><strong>{{ product.name }}</strong><small v-if="manage && product.category">{{ product.category }}</small></span>
-          <span class="kiosk-products__price">{{ formatPrice(product) }}</span>
-          <Icon v-if="manage" class="kiosk-products__chevron" icon="tabler:chevron-right" width="17" height="17" />
-          <span v-else class="kiosk-products__quantity" aria-hidden="true"><template v-if="quantity(product.id)">{{ quantity(product.id) > 99 ? '99+' : quantity(product.id) }}</template><Icon v-else icon="tabler:plus" width="15" height="15" /></span>
+          <span class="kiosk-products__symbol" aria-hidden="true"><Icon :icon="`tabler:${look(product).icon}`" width="25" height="25" /></span>
+          <span class="kiosk-products__name">
+            <strong>{{ product.name }}<span v-if="shown(product)" class="kiosk-products__chip">-{{ shown(product).rate }}</span></strong>
+            <small v-if="manage && product.category">{{ product.category }}</small>
+            <small v-if="manage && discountOf(product)?.when">{{ discountOf(product).when }}</small>
+          </span>
+          <span class="kiosk-products__price"><s v-if="shown(product)">{{ shown(product).full }}</s>{{ shown(product)?.price || formatPrice(product) }}</span>
+          <Icon class="kiosk-products__chevron" icon="tabler:chevron-right" width="17" height="17" />
         </button>
       </template>
     </q-virtual-scroll>
@@ -43,6 +65,7 @@
 <script>
 import { Icon } from '@iconify/vue';
 import { kioskCountLabel } from '../../utils/kioskMerchant.js';
+import { kioskLook } from '../../utils/kioskIcons.js';
 
 const normalize = (value) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
 
@@ -54,10 +77,14 @@ export default {
     /** [{ id, name, category, priceMinor, currency }] in the merchant's stable order. */
     products: { type: Array, default: () => [] },
     categories: { type: Array, default: () => [] },
+    /** How a category looks, by its name: `{ icon?, color? }`. */
+    categoryStyles: { type: Object, default: () => ({}) },
     quantities: { type: Object, default: () => ({}) },
     search: { type: String, default: '' },
     category: { type: String, default: '' },
     formatPrice: { type: Function, required: true },
+    /** A product's discount as utils/kioskDiscountLabel writes it, or null. */
+    discountOf: { type: Function, default: () => null },
     manage: { type: Boolean, default: false },
     disabled: { type: Boolean, default: false },
     scrollTop: { type: Number, default: 0 },
@@ -82,18 +109,22 @@ export default {
     category() { this.scrollTo(0); },
     scrollTop(value) { this.scrollTo(value); },
     basketCount(value, old) {
-      if (value !== old && !this.manage) this.announcement = kioskCountLabel((key, values) => this.$t(key, values), value, '1 item in basket', '{n} items in basket', this.$i18n.locale);
+      if (value !== old && !this.manage) this.announcement = kioskCountLabel((key, values) => this.$t(key, values), value, '1 item in basket', '{n} items in basket');
     },
   },
   mounted() { this.scrollTo(this.scrollTop); },
   methods: {
     quantity(id) { return Math.max(0, Number(this.quantities[id]) || 0); },
+    /** The product's icon and its category's colour. */
+    look(product) { return kioskLook(product, this.categoryStyles); },
+    /** The discount to show on a row: the catalog shows every one, the till only one that is running. */
+    shown(product) { const label = this.discountOf(product); return label && (this.manage || label.running) ? label : null; },
     productLabel(product) {
       if (this.manage) return this.$t('Edit {name}', { name: product.name });
-      const label = this.$t('Add {name}, {price}', { name: product.name, price: this.formatPrice(product) });
+      const label = this.$t('Add {name}, {price}', { name: product.name, price: this.shown(product)?.price || this.formatPrice(product) });
       return this.quantity(product.id) ? `${label}. ${this.$t('{n} in basket', { n: this.quantity(product.id) })}` : label;
     },
-    listElement() { return this.$refs.list?.$el || this.$refs.emptyList; },
+    listElement() { return this.$refs.tiles || this.$refs.list?.$el || this.$refs.emptyList; },
     scrollTo(value) { const list = this.listElement(); if (list) list.scrollTop = Math.max(0, value || 0); },
     focusList() { this.listElement()?.focus({ preventScroll: true }); },
     getScrollPosition() { return this.listElement()?.scrollTop || 0; },
@@ -116,9 +147,23 @@ export default {
 .kiosk-products__name strong { display: block; color: var(--text-primary); font: 650 14px/1.4 'Manrope', sans-serif; overflow-wrap: anywhere; }
 .kiosk-products__name small { display: block; margin-top: 3px; color: var(--text-secondary); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .kiosk-products__price { color: var(--text-primary); font: 650 13px/1.4 'Manrope', sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.kiosk-products__quantity { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--bg-input); color: var(--text-secondary); font: 750 11px/1 'Manrope', sans-serif; }
-.is-in-basket .kiosk-products__quantity { background: rgba(5,149,115,.1); color: var(--brand-accent-text); }
-.is-in-basket .kiosk-products__symbol { color: var(--brand-accent-text); }
+.kiosk-products__chip { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--text-primary); color: var(--bg-card); font: 700 11px/1.5 'Manrope', sans-serif; font-variant-numeric: tabular-nums; vertical-align: 1px; white-space: nowrap; }
+.kiosk-products__price s { display: block; color: var(--text-muted); font-weight: 600; font-size: 12px; text-align: right; }
+.kiosk-products__categories button { display: inline-flex; align-items: center; gap: 6px; }
+.kiosk-products__tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 8px; padding-top: 4px; }
+.kiosk-products__tile { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 2px; min-width: 0; aspect-ratio: 1 / 1; padding: 10px; border: 0; border-radius: 14px; background: var(--tile, var(--bg-input)); color: var(--text-primary); text-align: left; cursor: pointer; }
+/* A coloured tile carries ink in both themes: the colours are light. */
+.kiosk-products__tile[style] { color: #1a1a1c; }
+.kiosk-products__tile:disabled { opacity: .5; cursor: default; }
+.kiosk-products__tile:active:not(:disabled) { transform: scale(.97); }
+.kiosk-products__tile-icon { position: absolute; top: 10px; left: 10px; }
+.kiosk-products__tile strong { max-width: 100%; font: 700 13px/1.25 'Manrope', sans-serif; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.kiosk-products__tile-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; font: 650 12px/1.4 'Manrope', sans-serif; font-variant-numeric: tabular-nums; }
+.kiosk-products__tile-price s { display: inline; opacity: .6; font-weight: 600; font-size: 11px; color: inherit; }
+.kiosk-products__tile.is-in-basket { outline: 2.5px solid currentColor; outline-offset: -2.5px; }
+.kiosk-products__tile-count { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: #1a1a1c; color: #fff; font: 750 12px 'Manrope', sans-serif; }
+/* A tile without a colour follows the theme, and so does its count. */
+.kiosk-products__tile:not([style]) .kiosk-products__tile-count { background: var(--text-primary); color: var(--bg-card); }
 .kiosk-products__chevron { color: var(--text-secondary); }
 .kiosk-products__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 32px 14px 20px; color: var(--text-secondary); text-align: center; }
 .kiosk-products__empty h2 { margin: 0; color: var(--text-primary); font: 750 17px/1.3 'Manrope', sans-serif; }

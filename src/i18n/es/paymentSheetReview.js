@@ -10,6 +10,9 @@ export default {
   "Fees": "Comisiones",
   "Minimum is {amount}": "El mínimo es {amount}",
   "Maximum is {amount}": "El máximo es {amount}",
+  "Between {min} and {max}": "Entre {min} y {max}",
+  "At least {amount}": "Al menos {amount}",
+  "At most {amount}": "Como máximo {amount}",
   "Change currency": "Cambiar moneda",
   "No current exchange rate. Enter the amount in Bitcoin.": "No hay un tipo de cambio actual. Introduce el importe en Bitcoin.",
   "{amount} + fees": "{amount} + comisiones",
@@ -20,4 +23,5 @@ export default {
   "{amount} today": "{amount} hoy",
   "Your balance does not cover the fee.": "Tu saldo no alcanza para la comisión.",
   "The amount for your whole balance could not be confirmed. Try again, or enter an amount.": "No se pudo confirmar el importe de todo tu saldo. Inténtalo de nuevo o introduce un importe.",
+  "There is nothing in {wallet} to send.": "No hay nada que enviar en {wallet}.",
 };

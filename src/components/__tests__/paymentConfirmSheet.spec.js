@@ -20,7 +20,9 @@ import * as Vue from 'vue'
 import * as ServerRenderer from 'vue/server-renderer'
 import * as amountFormatting from '../../utils/amountFormatting.js'
 import * as paymentAmountInput from '../../utils/paymentAmountInput.js'
+import * as amountSwitch from '../../utils/amountSwitch.js'
 import * as payingWallets from '../../utils/payingWallets.js'
+import * as firstCharacter from '../../utils/firstCharacter.js'
 import { safeBrantaUrl, brantaAvatar } from '../../utils/branta.js'
 import '../../__tests__/memoryStorage.js'
 
@@ -69,7 +71,9 @@ const baseDeps = {
   '../providers/WalletFactory': { WALLET_TYPE_LABELS: { spark: 'Spark', nwc: 'NWC', lnbits: 'LNbits', arkade: 'Arkade' } },
   '../utils/amountFormatting.js': amountFormatting,
   '../utils/paymentAmountInput.js': paymentAmountInput,
+  '../utils/amountSwitch.js': amountSwitch,
   '../utils/payingWallets.js': payingWallets,
+  '../utils/firstCharacter.js': firstCharacter,
 }
 
 function run(code, extra = {}, deps = {}) {
@@ -197,11 +201,6 @@ test('"Choose another wallet" needs another wallet that can pay; a limit is said
   assert.equal(another([{ id: 'a', usable: false }, { id: 'b', usable: false }]), false)
   assert.equal(another([{ id: 'a', usable: false }, { id: 'b', usable: true, connectionFailed: true }]), false)
   assert.equal(another([{ id: 'a', usable: false }, { id: 'b', usable: true }]), true)
-  const reason = (amountInSats, useBip177Format = true) => ConfirmSheet.computed.amountInvalidReason.call({ amountInputError: false, displayAmount: String(amountInSats), amountMode: 'range', isLocalDenomination: false, amountInSats, minSats: 1000, maxSats: 50000, currentCurrency: 'sats', useBip177Format, $t: t })
-  assert.equal(reason(999), `Minimum is ₿\u00a0${n(1000)}`)
-  assert.equal(reason(50001), `Maximum is ₿\u00a0${n(50000)}`)
-  assert.equal(reason(999, false), `Minimum is ${n(1000)}\u00a0sats`)
-  assert.equal(reason(2000), '')
 })
 
 test('typed in the recipient\'s currency, the limit and the total cover what the service may add', () => {
@@ -716,10 +715,73 @@ test('the paid screen can be closed with a button, and closing reports once', as
   assert.match(readFileSync(new URL('../PaymentConfirmation.vue', import.meta.url), 'utf8'), /class="done-btn"[\s\S]{0,80}@click\.stop="closeNow"/)
 })
 
-test('limits speak the denomination of the amount, the fee and the total', () => {
-  const limits = useBip177Format => ConfirmSheet.computed.limitsHelperText.call({ amountMode: 'range', minSats: 1, maxSats: 100000, denominationMode: 'sats', useBip177Format, $t: t })
-  assert.equal(limits(true), `Limits ₿\u00a01 – ₿\u00a0${n(100000)}`)
-  assert.equal(limits(false), `Limits 1 – ${n(100000)} sats`)
+test('the limits line names the range before the first digit, waits below the minimum and refuses above the maximum', async () => {
+  Object.assign(ratesService, { rates: { EUR: 80000 }, rateTimes: { EUR: Date.now() }, lastUpdate: new Date(), ratesAvailable: true })
+  const sheet = (amount, wallet = { id: 'biz', balanceSats: 2_000_000 }) => {
+    const vm = {
+      ...ConfirmSheet.methods, ...ConfirmSheet.data.call({ payment: null }), $t: t, $emit() {}, $: { uid: 1 },
+      $refs: {}, $nextTick: (next) => next?.(), show: true, payment: { amount }, verb: 'send', walletCanPay: true, commitGate: true,
+      payingWallets: [wallet], sendingWalletId: wallet.id,
+    }
+    for (const [name, compute] of Object.entries(ConfirmSheet.computed)) {
+      if (typeof compute === 'function' && !(name in vm)) Object.defineProperty(vm, name, { get: compute.bind(vm) })
+    }
+    vm.resetForFreshOpen()
+    return vm
+  }
+  const typed = (vm, value) => { vm.onAmountChange({ target: { value } }); return [vm.limitsLine, vm.amountLimitState, vm.amountRefused, vm.isAmountAcceptable] }
+  const range = { mode: 'range', minSats: 1000, maxSats: 500000 }
+  const between = `Between ₿\u00a0${n(1000)} and ₿\u00a0${n(500000)}`
+  walletState.preferredFiatCurrency = 'EUR'
+  try {
+    const vm = sheet(range)
+    assert.deepEqual([vm.limitsLine, vm.amountLimitState, vm.amountRefused], [between, '', false], 'before the first digit')
+    assert.deepEqual(typed(vm, '25'), [between, 'below', false, false], 'below the minimum: the same line, not an error, and the button waits')
+    assert.equal(vm.amountInvalidReason, '', 'no second line')
+    assert.deepEqual(typed(vm, '25000'), [between, '', false, true], 'in range')
+    assert.deepEqual(typed(vm, '600000'), [`At most ₿\u00a0${n(500000)}`, 'above', true, false], 'above the maximum: said at once')
+    assert.equal(vm.amountDescribedBy, vm.amountLimitsId, 'and read out with the field')
+
+    // A wallet that cannot reach the maximum is not promised it. One whose balance is not known is.
+    assert.equal(sheet(range, { id: 'biz', balanceSats: 40_000 }).limitsLine, `At least ₿\u00a0${n(1000)}`)
+    assert.equal(sheet(range, { id: 'lnb', balanceSats: null }).limitsLine, between)
+    // Money coming in is not limited by a balance of ours.
+    assert.equal(Object.assign(sheet(range, { id: 'biz', balanceSats: 0 }), { verb: 'redeem' }).limitsLine, between)
+
+    // The line speaks the unit being typed: the minimum rounds up to a cent, the maximum down.
+    await vm.loadFiatRates()
+    typed(vm, '')
+    vm.toggleCurrency()
+    const eur = (value) => amountFormatting.formatFiatAmount(value, 'EUR')
+    assert.equal(vm.limitsLine, `Between ${eur(0.8)} and ${eur(400)}`)
+    walletState.useBip177Format = false
+    assert.equal(sheet(range).limitsLine, `Between ${n(1000)}\u00a0sats and ${n(500000)}\u00a0sats`)
+    walletState.useBip177Format = true
+
+    // A fixed amount has no line; a free one only when it passes the maximum the parent set.
+    assert.equal(sheet({ mode: 'fixed', fixedSats: 2400 }).limitsLine, '')
+    const free = sheet({ mode: 'free', maxSats: 500000 })
+    assert.equal(free.limitsLine, '')
+    assert.deepEqual(typed(free, '600000'), [`At most ₿\u00a0${n(500000)}`, 'above', true, false])
+
+    // A Bitcoin address has a least amount it can be sent: named like a recipient's minimum, the button waits below it.
+    const onchain = sheet({ mode: 'free', minSats: 294 })
+    assert.equal(onchain.limitsLine, `At least ₿\u00a0${n(294)}`)
+    assert.deepEqual(typed(onchain, '100'), [`At least ₿\u00a0${n(294)}`, 'below', false, false])
+    assert.deepEqual(typed(onchain, '294').slice(1), ['', false, true])
+
+    // A recipient paid in their own currency: their limits, in their currency.
+    const local = sheet({ mode: 'range', minSats: 1, maxSats: 100000 })
+    local.payment.payoutCurrency = { code: 'KES', multiplier: 1000, decimals: 0, minSendable: 10, maxSendable: 70000 }
+    local.currentCurrency = 'KES'
+    const kes = (value) => amountFormatting.withFiatSign(n(value), 'KES')
+    assert.equal(local.limitsLine, `Between ${kes(10)} and ${kes(70000)}`)
+    assert.deepEqual(typed(local, '5').slice(1), ['below', false, false])
+    assert.deepEqual(typed(local, '80000').slice(0, 2), [`At most ${kes(70000)}`, 'above'])
+  } finally {
+    delete walletState.preferredFiatCurrency
+    walletState.useBip177Format = true
+  }
 })
 
 test('while a payment to an address is made ready its note row is held; a request has none', async () => {
@@ -917,7 +979,7 @@ test('legacy sats and BIP177 stay consistent and small converted fees never pret
     assert.equal(ConfirmSheet.computed.totalRowValueText.call(vm), useBip177Format ? `₿\u00a0${n(2407)}` : `${n(2407)}\u00a0sats`)
   }
   const fiat = { currentCurrency: 'usd', fiatCurrencyCode: 'USD', fiatRate: 85000, payment: { feeEstimate: { sats: 1 } } }
-  assert.equal(ConfirmSheet.computed.feeRowValueText.call(fiat), `≈\u00a0<\u00a0${(0.01).toLocaleString()}\u00a0USD`)
+  assert.equal(ConfirmSheet.computed.feeRowValueText.call(fiat), `<\u00a0${amountFormatting.withFiatSign((0.01).toLocaleString(), 'USD')}`)
   // The anchor of a fixed amount shown in fiat is a conversion too, and says so.
   const anchor = { currentCurrency: 'usd', fiatCurrencyCode: 'USD', fiatRate: 100000, fixedSats: 2400 }
   assert.equal(ConfirmSheet.computed.fixedAmountDisplay.call(anchor), `≈\u00a0${(2.4).toLocaleString(undefined, { minimumFractionDigits: 2 })}`)
@@ -1177,5 +1239,61 @@ test('an amount typed in fiat is turned into Bitcoin only at a rate fetched with
   } finally {
     delete walletState.preferredFiatCurrency
     delete walletState.denominationCurrency
+  }
+})
+
+test('switching the unit keeps the amount: converted, restored as typed on the way back, and cleared only without a rate', async () => {
+  Object.assign(ratesService, { rates: { EUR: 80000 }, rateTimes: { EUR: Date.now() }, lastUpdate: new Date(), ratesAvailable: true })
+  const vm = {
+    ...ConfirmSheet.methods, ...ConfirmSheet.data.call({ payment: null }), $t: t, $emit() {},
+    $refs: {}, $nextTick: (next) => next?.(), show: true, payment: { amount: { mode: 'free' } }, verb: 'send', walletCanPay: true, commitGate: true, payingWallets: [],
+  }
+  for (const [name, compute] of Object.entries(ConfirmSheet.computed)) {
+    if (typeof compute === 'function' && !(name in vm)) Object.defineProperty(vm, name, { get: compute.bind(vm) })
+  }
+  const state = () => [vm.displayAmount, vm.currentCurrency, vm.amountInSats]
+  walletState.preferredFiatCurrency = 'EUR'
+  try {
+    vm.resetForFreshOpen()
+    await vm.loadFiatRates()
+
+    // Typed in Bitcoin: the currency figure is rounded, the amount is not.
+    vm.onAmountChange({ target: { value: '6251' } })
+    vm.toggleCurrency()
+    assert.deepEqual(state(), ['5.00', 'eur', 6251])
+    assert.equal(vm.fiatEquivalent, `≈\u00a0₿\u00a0${n(6251)}`)
+    vm.toggleCurrency()
+    assert.deepEqual(state(), ['6251', 'sats', 6251], 'back without an edit: exactly what was typed')
+
+    // Typed in the currency: there and back again.
+    vm.toggleCurrency()
+    vm.onAmountChange({ target: { value: '5.00' } })
+    assert.deepEqual(state(), ['5.00', 'eur', 6250], 'an edit makes the figure on screen the amount')
+    vm.toggleCurrency()
+    assert.deepEqual(state(), ['6250', 'sats', 6250])
+    vm.toggleCurrency()
+    assert.deepEqual(state(), ['5.00', 'eur', 6250])
+
+    // Below the currency's last digit: "less than", never zero, and still payable.
+    vm.toggleCurrency()
+    vm.onAmountChange({ target: { value: '3' } })
+    vm.toggleCurrency()
+    assert.equal(vm.amountFieldValue, `<\u00a0${(0.01).toLocaleString()}`)
+    assert.equal(vm.amountInSats, 3)
+    // The first key starts a new amount.
+    const key = { inputType: 'insertText', data: '7', target: { value: '< 0.017' } }
+    vm.onAmountChange(key)
+    assert.deepEqual([key.target.value, vm.displayAmount], ['7', '7'])
+
+    // The rate goes while a Bitcoin amount is shown in the currency: it stays, in Bitcoin.
+    vm.toggleCurrency()
+    vm.onAmountChange({ target: { value: '6251' } })
+    vm.toggleCurrency()
+    ratesService.rateTimes = { EUR: Date.now() - 3 * 60 * 60 * 1000 }
+    vm.rateClock = Date.now()
+    ConfirmSheet.watch.fiatUnavailable.call(vm, vm.fiatUnavailable)
+    assert.deepEqual(state(), ['6251', 'sats', 6251])
+  } finally {
+    delete walletState.preferredFiatCurrency
   }
 })

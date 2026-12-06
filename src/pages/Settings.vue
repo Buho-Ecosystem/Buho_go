@@ -52,7 +52,9 @@
           </template>
           <template #caption>
             {{ walletRowKind(wallet) }}
-            <span v-if="wallet.id === activeWalletId" class="wallet-row-state wallet-row-state--active"> · {{ $t('Active') }}</span>
+            <!-- Sending from it is off until its exit is done: said before anything else about it. -->
+            <span v-if="walletStore.exitingWalletIds.includes(wallet.id)" class="wallet-row-state wallet-row-state--off"> · {{ $t('Emergency exit running') }}</span>
+            <span v-else-if="wallet.id === activeWalletId" class="wallet-row-state wallet-row-state--active"> · {{ $t('Active') }}</span>
             <!-- What it received since the user last looked at it (stores/unseenReceipts). -->
             <span v-else-if="unseenReceipts.forWallet(wallet.id)" class="wallet-row-state wallet-row-state--unseen"> · <span class="sr-only">{{ $t('Received since you last looked') }}</span> <HiddenAmount>+ {{ formatBalance(unseenReceipts.forWallet(wallet.id).sats) }}</HiddenAmount></span>
             <span v-else-if="walletStore.connectionEnded[wallet.id]" class="wallet-row-state wallet-row-state--off"> · {{ $t('Connection ended') }}</span>
@@ -332,6 +334,8 @@
 
       <NotificationsSheet v-model="showNotificationsSheet" />
 
+      <SupportLogSheet v-model="showSupportLog" />
+
       <DisplaySheet
         v-model="showDisplaySheet"
         :dark="$q.dark.isActive"
@@ -387,6 +391,13 @@
               @click="openExchangeRates"
             />
             <template #footer>{{ $t('Where BuhoGO gets Bitcoin prices.') }}</template>
+          </SettingsSection>
+
+          <!-- The log a person can hand to support. In Advanced, so reaching
+               it is already deliberate. -->
+          <SettingsSection>
+            <SettingsRow icon="tabler:lifebuoy" :label="$t('Log for support')" data-audit="settings-support-log" @click="showSupportLog = true" />
+            <template #footer>{{ $t('When something goes wrong, you can send us what happened.') }}</template>
           </SettingsSection>
 
           <!-- The existing device preference, with a short description.
@@ -1001,6 +1012,7 @@ import MoveLightningAddressSheet from '../components/wallets/MoveLightningAddres
 import { removalCopy, removalBlockerLabel, sparkRemovalCopy, disconnectAllCopy, walletKind, WALLET_KIND } from '../utils/walletRemoval.js'
 import GetAppDialog from '../components/GetAppDialog.vue'
 import TaxReportSheet from '../components/settings/TaxReportSheet.vue'
+import SupportLogSheet from '../components/settings/SupportLogSheet.vue'
 import SettingsSection from '../components/settings/SettingsSection.vue'
 import SettingsRow from '../components/settings/SettingsRow.vue'
 import SettingsAttentionStrip from '../components/settings/SettingsAttentionStrip.vue'
@@ -1061,6 +1073,7 @@ export default {
     MoveLightningAddressSheet,
     GetAppDialog,
     TaxReportSheet,
+    SupportLogSheet,
     SettingsSection,
     SettingsRow,
     SettingsAttentionStrip,
@@ -1162,6 +1175,7 @@ export default {
       showGetAppDialog: false,
       getAppDialogMessage: '',
       showTaxReportSheet: false,
+      showSupportLog: false,
 
       // Enable-flow explanation dialog state
       showBiometricEnableDialog: false,

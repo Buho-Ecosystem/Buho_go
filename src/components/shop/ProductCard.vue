@@ -22,7 +22,7 @@
         </div>
         <div class="pc-usage" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-6'">
           <span>{{ usageLabel }}</span>
-          <span class="pc-usage-pct">{{ Math.round(percent) }}%</span>
+          <span class="pc-usage-pct">{{ formatPercent(Math.round(percent)) }}</span>
         </div>
       </template>
     </button>
@@ -52,6 +52,7 @@
 
 <script>
 import { Icon } from '@iconify/vue';
+import { formatNumber, formatPercent } from '../../utils/amountFormatting.js';
 import { ORDER_KIND } from '../../services/nadanada/orders.js';
 
 /**
@@ -146,19 +147,14 @@ export default {
   },
 
   methods: {
+    formatPercent,
     /** Bytes to MB/GB, decimal like every carrier quotes an allowance. */
     formatData(bytes) {
       if (!Number.isFinite(bytes)) return '';
       const useGb = bytes >= 1e9;
       const value = useGb ? bytes / 1e9 : bytes / 1e6;
       const digits = value < 10 && !Number.isInteger(value) ? 1 : 0;
-      let text;
-      try {
-        text = new Intl.NumberFormat(this.$i18n?.locale || undefined, {
-          maximumFractionDigits: digits,
-        }).format(value);
-      } catch { text = value.toFixed(digits); }
-      return `${text} ${useGb ? 'GB' : 'MB'}`;
+      return `${formatNumber(value, { maxDigits: digits })} ${useGb ? 'GB' : 'MB'}`;
     },
 
     shortDate(iso) {

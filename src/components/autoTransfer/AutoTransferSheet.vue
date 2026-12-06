@@ -139,10 +139,10 @@
           v-if="view === 'threshold' || keepSome"
           v-model="keypad.value"
           v-model:fiat="keypad.fiat"
+          v-model:kept="keypadKept"
           class="at-keypad"
           :fiat-code="keypad.currency.toLowerCase()"
           :fiat-rate="rateFor(keypad.currency)"
-          :locale="$i18n.locale"
           :bip177="walletStore.useBip177Format !== false"
         >
           <div v-if="view === 'threshold' && !keypad.fiat && suggestions.length" class="at-chips">
@@ -240,6 +240,7 @@
 
 <script>
 import { Icon } from '@iconify/vue';
+import { formatNumber } from '../../utils/amountFormatting.js';
 import AmountKeypad from '../AmountKeypad.vue';
 import QrScanSheet from '../QrScanSheet.vue';
 import WalletBrandMark from '../WalletBrandMark.vue';
@@ -248,7 +249,7 @@ import { useWalletStore } from '../../stores/wallet';
 import { useAutoWithdrawStore } from '../../stores/autoWithdraw';
 import { useAddressBookStore } from '../../stores/addressBook';
 import { keypadSats } from '../../utils/amountKeypad.js';
-import { fetchPayRequest, lightningAddressUrl, payRequestLimits } from '../../utils/lnurlPay.js';
+import { fetchAddressPayRequest, lightningAddressUrl, payRequestLimits } from '../../utils/lnurlPay.js';
 import { readPayerRequest } from '../../utils/lud18.js';
 import { readClipboardCrossPlatform } from '../../utils/shopClipboard.js';
 import {
@@ -285,6 +286,10 @@ export default {
       view: 'rule',
       draft: emptyDraft(),
       keypad: { value: '', fiat: false, currency: 'USD' },
+      // Only so switching the unit back restores what was typed. A rule in a
+      // currency means that currency's figure, so the amount itself is always
+      // what the keypad shows.
+      keypadKept: null,
       keepSome: false,
       candidate: null,
       candidateState: null, // 'checking' | 'unknown' | 'problem' | 'silent' | 'details'
@@ -498,7 +503,7 @@ export default {
       return balance?.known === false ? '' : formatSats(balance?.balance ?? 0, this.ctx);
     },
     compact(sats) {
-      return new Intl.NumberFormat(this.$i18n.locale, { notation: 'compact' }).format(sats);
+      return formatNumber(sats, { compact: true });
     },
     destinationText(destination) {
       return destinationLabel(destination, this.ctx);
@@ -618,12 +623,11 @@ export default {
      * much it takes at a time, which the rule is then held against.
      */
     async lightningAddressProblem(address) {
-      const url = lightningAddressUrl(address);
-      if (!url) return 'silent';
+      if (!lightningAddressUrl(address)) return 'silent';
       try {
         // The check a transfer makes, so an address accepted here is one the
         // rule can pay. A person is waiting: give up sooner than a payment would.
-        const payRequest = await fetchPayRequest(url, { timeoutMs: 8000 });
+        const { payRequest } = await fetchAddressPayRequest(address, { timeoutMs: 8000 });
         const asks = readPayerRequest(payRequest?.payerData);
         if (asks.identifierRequired || asks.unmetRequired.length) return 'details';
         this.addressLimits = { address, ...payRequestLimits(payRequest) };

@@ -7,6 +7,7 @@
  * (fiat per bitcoin); without a rate there is only sats.
  */
 import { fiatToSats as exactFiatToSats } from './fiatCurrencies.js';
+import { keptAmount, switchAmountUnit } from './amountSwitch.js';
 
 /** Longest raw input, so the amount stays readable on one line. */
 export const KEYPAD_MAX_LENGTH = 12;
@@ -24,8 +25,16 @@ export function satsToFiat(sats, rate) {
   return (sats / SATS_PER_BTC) * rate;
 }
 
-/** The sats a raw keypad value stands for. */
-export function keypadSats(value, { fiat, rate }) {
+const unitOf = (fiat) => (fiat ? 'fiat' : 'sats');
+
+/**
+ * The sats a raw keypad value stands for. A value the keypad converted on a
+ * unit switch stands for the amount typed before it (`kept`, see
+ * utils/amountSwitch.js), not for its rounded conversion.
+ */
+export function keypadSats(value, { fiat, rate, kept = null }) {
+  const typed = keptAmount(kept, { value, unit: unitOf(fiat) });
+  if (typed) return typed.sats;
   return fiat ? fiatToSats(value, rate) : parseInt(value, 10) || 0;
 }
 
@@ -51,30 +60,29 @@ export function applyKeypadKey(value, key, { fiat }) {
 }
 
 /**
- * Switch the unit typed in, converting the value so the amount stays the
- * same (sats round down, fiat keeps two decimals). Null without a rate.
+ * Switch the unit typed in. The amount stays the same: the value is converted
+ * (sats round down, fiat keeps two decimals), and switching back without an
+ * edit restores exactly what was typed (`kept`: pass back what the last
+ * switch returned). Null when a conversion is needed and there is no rate.
+ *
+ * @returns {{ value: string, fiat: boolean, sats: number, kept: object|null }|null}
  */
-export function swapKeypadUnit(value, { fiat, rate, exactSats = null }) {
+export function swapKeypadUnit(value, { fiat, rate, exactSats = null, kept = null }) {
+  const unit = unitOf(fiat);
+  const next = unitOf(!fiat);
+  const typed = keptAmount(kept, { value, unit });
   const usableRate = Number.isFinite(Number(rate)) && Number(rate) > 0;
-  // Leaving an empty fiat field for sats needs no exchange rate. A nonzero
-  // value never becomes zero simply because its price is unavailable.
-  if (!usableRate) {
+  // Going back to what was typed needs no rate, and neither does leaving an
+  // empty fiat field for sats. A nonzero value never becomes zero simply
+  // because its price is unavailable.
+  if (!usableRate && typed?.unit !== next) {
     return fiat && !(Number(value) > 0) && !(exactSats > 0)
-      ? { value: '', fiat: false, sats: 0 }
+      ? { value: '', fiat: false, sats: 0, kept: null }
       : null;
   }
-  const sats = exactSats ?? keypadSats(value, { fiat, rate });
+  const sats = typed?.sats ?? exactSats ?? keypadSats(value, { fiat, rate });
   if (!Number.isSafeInteger(sats) || sats < 0) return null;
-  if (fiat) return { value: sats > 0 ? String(sats) : '', fiat: false };
-  const amount = satsToFiat(sats, rate);
-  return { value: amount > 0 ? amount.toFixed(2) : '', fiat: true };
-}
-
-/** "1234567.5" becomes "1,234,567.5": groups the whole part, keeps the typed decimals. */
-export function groupFiatInput(value, locale = 'en-US') {
-  if (!value) return '0';
-  const [whole, decimals] = String(value).split('.');
-  const grouped = Number(whole || 0).toLocaleString(locale);
-  const separator = new Intl.NumberFormat(locale).formatToParts(1.1).find(part => part.type === 'decimal')?.value || '.';
-  return decimals !== undefined ? `${grouped}${separator}${decimals}` : grouped;
+  const written = (amount) => (next === 'sats' ? String(amount) : satsToFiat(amount, rate).toFixed(2));
+  const switched = switchAmountUnit({ value, unit, sats, kept: typed }, next, written);
+  return { value: switched.value, fiat: !fiat, sats, kept: switched.kept };
 }

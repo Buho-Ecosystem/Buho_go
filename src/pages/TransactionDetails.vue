@@ -355,7 +355,7 @@
               {{ saleBreakdown.roundUp && saleBreakdown.tipPercent == null ? $t('Round up') : $t('Tip') }}
             </div>
             <div class="tx-row-value">
-              {{ formatAmount(saleBreakdown.tipSats, walletStore.useBip177Format) }}<template v-if="saleBreakdown.tipPercent != null"> ({{ saleBreakdown.tipPercent }}%)</template>
+              {{ formatAmount(saleBreakdown.tipSats, walletStore.useBip177Format) }}<template v-if="saleBreakdown.tipPercent != null"> ({{ formatPercent(saleBreakdown.tipPercent) }})</template>
             </div>
           </div>
 
@@ -727,8 +727,7 @@
 
 <script>
 import { fiatRatesService } from '../utils/fiatRates.js';
-import { fiatSymbol } from '../utils/fiatCurrencies.js';
-import { formatAmount, formatAmountWithPrefix, plainSpaces } from '../utils/amountFormatting.js';
+import { approximately, formatAmount, formatAmountWithPrefix, formatFiatAmount, plainSpaces, formatNumber, formatPercent } from '../utils/amountFormatting.js';
 import { useWalletStore } from '../stores/wallet';
 import { useAddressBookStore } from '../stores/addressBook';
 import { useTransactionMetadataStore } from '../stores/transactionMetadata';
@@ -756,10 +755,12 @@ import { listNwcTransactions } from '../services/nwcReceive.js';
 import { EARN_BRAND, earnRewardKind } from '../services/earnBrand';
 import RequestMoneyFlow from '../components/chat/RequestMoneyFlow.vue';
 import RecipientPaymentsSheet from '../components/RecipientPaymentsSheet.vue';
+import { paymentTimeMs } from '../services/recipientPayments.js';
 import BrantaVerificationDetails from '../components/BrantaVerificationDetails.vue';
 import { useChatRuntime } from '../composables/useChatRuntime.js';
 import { useMessagesStore } from '../stores/messages.js';
 import { useAutoWithdrawStore } from '../stores/autoWithdraw';
+import { contactSaveError } from '../utils/contactErrors.js';
 
 // "Type" row text per metadata source (i18n message keys, resolved through
 // $t at render time). Lookup map on purpose: later passes stamp more sources
@@ -1082,7 +1083,7 @@ export default {
     filteredContacts() {
       if (!this.addressBookStore) return [];
       const entries = [...this.addressBookStore.entries].sort((a, b) => {
-        return (b.lastUsedAt || 0) - (a.lastUsedAt || 0);
+        return (b.lastPaidAt || 0) - (a.lastPaidAt || 0);
       });
       const query = this.contactSearch.toLowerCase();
       if (!query) return entries;
@@ -1256,6 +1257,7 @@ export default {
   },
 
   methods: {
+    formatPercent,
     openRepayment() {
       if (!this.canRequestRepayment) return;
       if (this.linkedRepayment) {
@@ -1309,8 +1311,13 @@ export default {
         this.showContactPicker = false;
         this.contactSearch = '';
 
-        // Update lastUsedAt in address book
-        await this.addressBookStore.updateEntry(contact.id, { lastUsedAt: Date.now() });
+        // A settled send assigned to them is a payment to them, made when
+        // it was made: an older one never moves a newer "Last paid" back.
+        // Something received from them is not paying them.
+        if (this.transaction.type === 'outgoing' && this.isSettled) {
+          const paidAt = paymentTimeMs(this.transaction);
+          if (paidAt) await this.addressBookStore.recordPayment(contact.id, paidAt).catch(() => {});
+        }
 
         this.$q.notify({
           type: 'positive',
@@ -1653,8 +1660,10 @@ export default {
         });
         this.$q.notify({ type: 'positive', message: this.$t('Contact added') });
       } catch (error) {
-        // Most common: already saved — surface the store's message as-is.
-        this.$q.notify({ type: 'info', message: error?.message || this.$t("Couldn't save contact") });
+        // Most common: already saved. The words come from the error's code,
+        // never from the store's English message.
+        const { type, message, caption } = contactSaveError(error, this.$t.bind(this));
+        this.$q.notify({ type, message, caption: caption || undefined });
       } finally {
         this.savingZapper = false;
       }
@@ -1765,7 +1774,7 @@ export default {
 
     /** Currency-symbol formatting shared by the fiat rows. */
     formatFiatValue(amount, currency) {
-      return fiatRatesService.formatFiatAmount(Number(amount), currency || 'USD');
+      return formatFiatAmount(Number(amount), currency || 'USD');
     },
 
     /**
@@ -1775,10 +1784,8 @@ export default {
     getSettlementRateDisplay() {
       const snap = this.transaction?.fiatAtSettlement;
       if (!snap || !Number.isFinite(Number(snap.rate))) return null;
-      // The device's number format, as every fiat figure.
-      const formatted = Number(snap.rate).toLocaleString(undefined, { maximumFractionDigits: 0 });
-      const symbol = snap.currency ? fiatSymbol(snap.currency) : '';
-      return `${symbol}${formatted}`;
+      // Written as every fiat figure, in whole units.
+      return snap.currency ? formatFiatAmount(Number(snap.rate), snap.currency, { digits: 0 }) : formatNumber(Number(snap.rate));
     },
 
     /**
@@ -1826,7 +1833,7 @@ export default {
       // For an outgoing payment with a fee, both reflect what the
       // recipient received (not the gross deducted).
       const value = fiatRatesService.formatSatsAsFiat(this.displayAmountSats, this.walletState?.preferredFiatCurrency || 'USD');
-      return value ? `≈\u00a0${this.$t('{amount} today', { amount: value })}` : '';
+      return value ? approximately(this.$t('{amount} today', { amount: value })) : '';
     },
 
     formatDateTime(timestamp) {

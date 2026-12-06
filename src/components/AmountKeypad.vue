@@ -24,8 +24,9 @@
         :aria-label="`${kioskNumber} ${fiat ? fiatLabel : bitcoinUnit}. ${$t('Enter the amount in {unit}', { unit: otherUnit })}`"
         @click="swap"
       >
-        <span class="amount-keypad__currency">{{ kioskPrefix }}</span>
+        <span v-if="kioskSign.before" class="amount-keypad__currency">{{ kioskSign.before }}</span>
         <span class="amount-keypad__number" aria-live="polite" aria-atomic="true" :style="{ '--amount-size': kioskFontSize }">{{ kioskNumber }}</span>
+        <span v-if="kioskSign.after" class="amount-keypad__currency">{{ kioskSign.after }}</span>
         <span v-if="!fiat && !bip177" class="amount-keypad__suffix">sats</span>
       </button>
       <div
@@ -48,6 +49,8 @@
         <span>{{ secondary }}</span>
         <Icon v-if="fiatRate" icon="tabler:arrows-up-down" width="16" height="16" class="amount-keypad__swap" />
       </button>
+      <!-- What belongs to the amount itself sits directly under it (the till's discount). -->
+      <slot name="under-amount" />
     </div>
 
     <slot />
@@ -74,10 +77,9 @@
 <script setup>
 import { computed } from 'vue';
 import { Icon } from '@iconify/vue';
-import { applyKeypadKey, groupFiatInput, keypadSats, satsToFiat, swapKeypadUnit } from '../utils/amountKeypad.js';
-import { fiatSymbol as fiatSymbolFor } from '../utils/fiatCurrencies.js';
-import { fiatRatesService } from '../utils/fiatRates.js';
-import { formatPaymentAmount } from '../utils/amountFormatting.js';
+import { applyKeypadKey, keypadSats, satsToFiat, swapKeypadUnit } from '../utils/amountKeypad.js';
+import { fiatAffixes, formatFiatAmount, formatNumber, formatPaymentAmount, withFiatSign } from '../utils/amountFormatting.js';
+import { formatPaymentAmountDraft, typedDecimalMark } from '../utils/paymentAmountInput.js';
 
 const props = defineProps({
   /** The raw typed value, in the unit `fiat` names. */
@@ -90,35 +92,43 @@ const props = defineProps({
   fiatRate: { type: Number, default: 0 },
   disabled: { type: Boolean, default: false },
   scrollContent: { type: Boolean, default: false },
-  locale: { type: String, default: '' },
   /** Optional canonical amount: display rounding must not change an assigned share. */
   exactSats: { type: Number, default: null },
   /** The register shares input rules while retaining its established layout. */
   presentation: { type: String, default: 'default' },
   bip177: { type: Boolean, default: false },
+  /**
+   * What was typed before the unit was switched (v-model:kept), so switching
+   * back restores it exactly. The parent passes the same object to keypadSats.
+   */
+  kept: { type: Object, default: null },
 });
-const emit = defineEmits(['update:modelValue', 'update:fiat', 'edit', 'swap-unit', 'swap-unavailable']);
+const emit = defineEmits(['update:modelValue', 'update:fiat', 'update:kept', 'edit', 'swap-unit', 'swap-unavailable']);
 
-const sats = computed(() => props.exactSats ?? keypadSats(props.modelValue, { fiat: props.fiat, rate: props.fiatRate }));
+const sats = computed(() => props.exactSats ?? keypadSats(props.modelValue, { fiat: props.fiat, rate: props.fiatRate, kept: props.kept }));
+// An amount below the currency's last digit: its conversion reads "0.00", so
+// the field says "less than" instead, and the first key starts a new amount.
+const tinyFiat = computed(() => props.fiat && sats.value > 0 && !(Number(props.modelValue) > 0));
 const keys = computed(() => ['1', '2', '3', '4', '5', '6', '7', '8', '9', props.fiat ? '.' : '000', '0', 'del']);
 const fiatLabel = computed(() => props.fiatCode.toUpperCase());
 // The Bitcoin side follows the app's format: "₿ 2,500" or "2,500 sats".
 const bitcoinUnit = computed(() => (props.bip177 ? 'Bitcoin' : 'sats'));
 const otherUnit = computed(() => (props.fiat ? bitcoinUnit.value : fiatLabel.value));
-const numberLocale = computed(() => props.locale || 'en-US');
-const decimalSeparator = computed(() => new Intl.NumberFormat(numberLocale.value).formatToParts(1.1).find(part => part.type === 'decimal')?.value || '.');
+// Every figure here is written as the phone writes numbers, the typed one too.
+const decimalSeparator = typedDecimalMark();
+/** The typed fiat value ("1234.5") as the phone writes it ("1.234,5"): grouped, with the decimals as typed. */
+const typedFiat = (draft) => formatPaymentAmountDraft(draft || '0', { grouped: true });
+const typedSats = computed(() => formatNumber(props.exactSats ?? (Number(props.modelValue) || 0)));
 
 const primary = computed(() => (props.fiat
-  ? `${fiatSymbolFor(props.fiatCode)}${groupFiatInput(props.modelValue, numberLocale.value)}`
-  : `${props.bip177 ? '₿\u00a0' : ''}${props.exactSats !== null ? sats.value.toLocaleString(numberLocale.value) : props.modelValue ? Number(props.modelValue).toLocaleString(numberLocale.value) : '0'}`));
+  ? `${tinyFiat.value ? '<\u00a0' : ''}${withFiatSign(typedFiat(tinyFiat.value ? '0.01' : props.modelValue), props.fiatCode)}`
+  : `${props.bip177 ? '₿\u00a0' : ''}${typedSats.value}`));
 
 const secondary = computed(() => {
-  if (props.fiat) return formatPaymentAmount(sats.value, { bip177: props.bip177 }, { locale: numberLocale.value });
+  if (props.fiat) return formatPaymentAmount(sats.value, { bip177: props.bip177 });
   // No rate is "unknown", never a zero value.
   if (!props.fiatRate) return '--';
-  const amount = satsToFiat(sats.value, props.fiatRate);
-  return props.locale ? new Intl.NumberFormat(props.locale, { style: 'currency', currency: fiatLabel.value }).format(amount)
-    : fiatRatesService.formatFiatAmount(amount, props.fiatCode);
+  return formatFiatAmount(satsToFiat(sats.value, props.fiatRate), props.fiatCode);
 });
 
 /**
@@ -129,13 +139,18 @@ const primaryFontSize = computed(() => {
   const chars = primary.value.length + (props.fiat || props.bip177 ? 0 : 3);
   return chars <= 11 ? '44px' : `${Math.max(22, Math.floor((44 * 11) / chars))}px`;
 });
-const kioskPrefix = computed(() => props.fiat ? fiatSymbolFor(props.fiatCode).trim() : props.bip177 ? '₿' : '');
+// The currency's sign stands where the phone's region puts it: before the figure or after it.
+const kioskSign = computed(() => {
+  if (!props.fiat) return { before: props.bip177 ? '₿' : '', after: '' };
+  const { before, after } = fiatAffixes(props.fiatCode);
+  return { before: before.trim(), after: after.trim() };
+});
 const kioskNumber = computed(() => {
   if (props.fiat) {
-    if (props.exactSats > 0 && satsToFiat(props.exactSats, props.fiatRate) < 0.01) return `<${groupFiatInput('0.01', numberLocale.value)}`;
-    return groupFiatInput(props.modelValue, numberLocale.value);
+    if (props.exactSats > 0 && satsToFiat(props.exactSats, props.fiatRate) < 0.01) return `<${typedFiat('0.01')}`;
+    return typedFiat(props.modelValue);
   }
-  return (props.exactSats ?? (Number(props.modelValue) || 0)).toLocaleString(numberLocale.value);
+  return typedSats.value;
 });
 const kioskFontSize = computed(() => {
   const chars = kioskNumber.value.length + (props.fiat || props.bip177 ? 1 : 3);
@@ -144,17 +159,20 @@ const kioskFontSize = computed(() => {
 
 function tap(key) {
   if (props.disabled) return;
-  const next = applyKeypadKey(props.modelValue, key, { fiat: props.fiat });
+  const next = applyKeypadKey(tinyFiat.value ? '' : props.modelValue, key, { fiat: props.fiat });
   if (next === props.modelValue) return;
   emit('edit');
+  // An edit makes the figure on screen the amount.
+  if (props.kept) emit('update:kept', null);
   emit('update:modelValue', next);
 }
 
 function swap() {
   if (props.disabled) return;
-  const swapped = swapKeypadUnit(props.modelValue, { fiat: props.fiat, rate: props.fiatRate, exactSats: props.exactSats });
+  const swapped = swapKeypadUnit(props.modelValue, { fiat: props.fiat, rate: props.fiatRate, exactSats: props.exactSats, kept: props.kept });
   if (!swapped) { emit('swap-unavailable'); return; }
-  emit('swap-unit', { ...swapped, sats: sats.value });
+  emit('swap-unit', swapped);
+  emit('update:kept', swapped.kept);
   emit('update:modelValue', swapped.value);
   emit('update:fiat', swapped.fiat);
 }

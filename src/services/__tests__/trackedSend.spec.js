@@ -1,0 +1,282 @@
+/**
+ * A retried payment never goes out twice (#552): the real ledger
+ * (stores/openSends), the real flow (services/trackedSend) and the real
+ * lookups (services/openSendLookup), with stand-ins only for the wallets.
+ *
+ * The Spark stand-in behaves as the pinned SDK was measured to on regtest:
+ * a payment's id is its key, the same key returns the first payment whatever
+ * the request says, and a key it never saw pays.
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { loadOpenSends, trackedSendsFor } from '../../stores/__tests__/openSendsHarness.js';
+import { createTrackedSend, SEEN } from '../trackedSend.js';
+import { createOpenSendLookup } from '../openSendLookup.js';
+import { OPEN_SEND_WINDOW_MS, describeSend, newSendId, sendFingerprint, sendTargetOf } from '../../utils/openSends.js';
+import { unconfirmedPayment, isUnconfirmedPayment, PAYMENT_FAILED } from '../../utils/paymentOutcome.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const HASH = 'a'.repeat(64);
+
+/** The Spark SDK as measured: one payment per key. */
+function sparkWallet() {
+  const payments = new Map();
+  return {
+    payments,
+    // `drop` stands for the answer never arriving after the payment left.
+    async send(key, amount, { drop = false, fail = false } = {}) {
+      if (!payments.has(key)) payments.set(key, { id: key, amount, status: fail ? 'failed' : 'completed' });
+      if (drop) throw unconfirmedPayment('no answer');
+      const payment = payments.get(key);
+      if (payment.status === 'failed') throw Object.assign(new Error('failed'), { code: PAYMENT_FAILED });
+      return payment;
+    },
+    async sendStatusByKey(key) { return payments.get(key)?.status || null; },
+  };
+}
+
+const toAnn = (over = {}) => describeSend({ payment: { lightningAddress: 'Ann@Example.com' }, walletId: 'w1', walletType: 'spark', amountSats: 1000, ...over });
+/** A running app: a ledger over `storage`, and the tracked send wired to the real lookups. */
+function app(storage, wallets) {
+  const ledger = loadOpenSends(storage);
+  const walletStore = {
+    ensureSparkConnected: async () => wallets.spark,
+    ensureLNBitsConnected: async () => wallets.lnbits,
+    nwcConnection: async () => wallets.nwc,
+  };
+  return { ledger, ...createTrackedSend({ ledger, lookup: createOpenSendLookup(walletStore, { waitMs: 200 }) }) };
+}
+
+test('the payment is written down before the wallet is asked, under a key the wallet accepts', async () => {
+  const storage = new Map();
+  const { ledger, trackedSend } = app(storage, { spark: sparkWallet() });
+  let seenInside = null;
+  await trackedSend(toAnn(), async ({ key }) => {
+    seenInside = { key, saved: JSON.parse(storage.get('buhoGO_open_sends_v1')).sends.map((s) => s.id), open: ledger.find(toAnn())?.id };
+    return { id: key };
+  });
+  assert.match(seenInside.key, UUID);
+  assert.deepEqual(seenInside.saved, [seenInside.key], 'saved before the wallet was asked');
+  assert.equal(seenInside.open, seenInside.key);
+  assert.equal(ledger.live.length, 0, 'the wallet answered: the record goes');
+  // What is saved recognises the payment and nothing more.
+  const record = loadOpenSends(new Map()).begin(toAnn());
+  assert.deepEqual(Object.keys(record).sort(), ['amountSats', 'context', 'createdAt', 'expiresAt', 'fingerprint', 'id', 'payoutKey', 'paymentHash', 'state', 'target', 'walletId', 'walletType'].sort());
+});
+
+test('Spark: a retry after the app was closed mid-send reuses the key, and the wallet returns the first payment', async () => {
+  const storage = new Map();
+  const spark = sparkWallet();
+  const first = app(storage, { spark });
+  let firstKey;
+  await assert.rejects(first.trackedSend(toAnn(), ({ key }) => { firstKey = key; return spark.send(key, 1000, { drop: true }); }), isUnconfirmedPayment);
+  assert.equal(spark.payments.size, 1, 'the payment left');
+
+  // A new launch: nothing in memory, only what was saved.
+  const relaunched = app(storage, { spark });
+  let secondKey;
+  const result = await relaunched.trackedSend(toAnn(), ({ key }) => { secondKey = key; return spark.send(key, 1000); });
+  assert.equal(secondKey, firstKey);
+  assert.equal(result.id, firstKey, 'the first payment, not a second one');
+  assert.equal(spark.payments.size, 1, 'paid once');
+  assert.equal(relaunched.ledger.live.length, 0);
+});
+
+test('Spark: the same happens with no relaunch, when the answer simply never came', async () => {
+  const spark = sparkWallet();
+  const { trackedSend } = app(new Map(), { spark });
+  const keys = [];
+  await assert.rejects(trackedSend(toAnn(), ({ key }) => { keys.push(key); return spark.send(key, 1000, { drop: true }); }));
+  await trackedSend(toAnn(), ({ key }) => { keys.push(key); return spark.send(key, 1000); });
+  assert.equal(keys[0], keys[1]);
+  assert.equal(spark.payments.size, 1);
+});
+
+test('a key is only ever reused for exactly the same payment', async () => {
+  const spark = sparkWallet();
+  const { trackedSend } = app(new Map(), { spark });
+  const keyOf = async (send, options) => { let used; await trackedSend(send, ({ key }) => { used = key; return spark.send(key, send.amountSats, options); }).catch(() => {}); return used; };
+  const open = await keyOf(toAnn(), { drop: true });
+  // The wallet would return the old payment for the old key: another amount, recipient, payout or wallet is another payment.
+  assert.notEqual(await keyOf(toAnn({ amountSats: 2000 })), open);
+  assert.notEqual(await keyOf(toAnn({ payment: { lightningAddress: 'bob@example.com' } })), open);
+  assert.notEqual(await keyOf(toAnn({ payout: { code: 'KES', amount: 5000 } })), open);
+  assert.notEqual(await keyOf(toAnn({ walletId: 'w2' })), open);
+  // Written another way, it is still the same recipient.
+  assert.equal(await keyOf(toAnn({ payment: { lightningAddress: ' ann@example.com ' } })), open);
+});
+
+test('a payment the wallet answered is closed: paying the same again on purpose is a new payment', async () => {
+  const spark = sparkWallet();
+  const { trackedSend } = app(new Map(), { spark });
+  const a = await trackedSend(toAnn(), ({ key }) => spark.send(key, 1000));
+  const b = await trackedSend(toAnn(), ({ key }) => spark.send(key, 1000));
+  assert.notEqual(a.id, b.id);
+  assert.equal(spark.payments.size, 2);
+});
+
+test('a refusal keeps the key on a wallet that knows keys, and closes the record on one that knows none', async () => {
+  const spark = sparkWallet();
+  const { ledger, trackedSend } = app(new Map(), { spark });
+  const keys = [];
+  await assert.rejects(trackedSend(toAnn(), async ({ key }) => { keys.push(key); throw new Error('Fee quote expired'); }));
+  assert.deepEqual(ledger.live.map((record) => record.state), ['refused']);
+  assert.equal(ledger.hasOpen('w1', 'send'), false, 'nothing that may have been made');
+  // The same payment again: its one key, without asking the wallet about a payment that never was.
+  await trackedSend(toAnn(), ({ key }) => { keys.push(key); return spark.send(key, 1000); });
+  assert.equal(keys[0], keys[1]);
+  assert.equal(ledger.live.length, 0);
+
+  const lnbits = toAnn({ walletType: 'lnbits' });
+  await assert.rejects(trackedSend(lnbits, async () => { throw new Error('Insufficient balance.'); }));
+  assert.equal(ledger.find(lnbits), null, 'turned down by its server: the next try simply pays');
+});
+
+test('only the wallet\'s own word makes an earlier try failed, and then the next try is a new payment', async () => {
+  const spark = sparkWallet();
+  const { ledger, trackedSend } = app(new Map(), { spark });
+  // The first try reached the wallet and failed there; its answer never came.
+  let firstKey;
+  await assert.rejects(trackedSend(toAnn(), async ({ key }) => { firstKey = key; await spark.send(key, 1000, { fail: true }).catch(() => {}); throw unconfirmedPayment('no answer'); }));
+  // The wallet says failed: the old key would only return that failure, so this try pays under a new one.
+  const result = await trackedSend(toAnn(), ({ key }) => spark.send(key, 1000));
+  assert.notEqual(result.id, firstKey);
+  assert.equal(result.status, 'completed');
+  // A failure the wallet answers with at once closes the record the same way.
+  await assert.rejects(trackedSend(toAnn({ amountSats: 5 }), ({ key }) => spark.send(key, 5, { fail: true })), { code: PAYMENT_FAILED });
+  assert.equal(ledger.live.length, 0);
+});
+
+test('a wallet without keys is asked how the earlier try ended: made ends this try, failed pays, anything else sends nothing', async () => {
+  const send = toAnn({ walletType: 'lnbits' });
+  for (const [status, expected] of [['completed', 'made'], ['failed', 'pays'], ['pending', 'held']]) {
+    const storage = new Map();
+    const lnbits = { outgoingPayment: async (hash) => { assert.equal(hash, HASH); return { status, preimage: 'p', fee: 2 }; } };
+    const first = app(storage, { lnbits });
+    await assert.rejects(first.trackedSend(send, async ({ key, noteInvoice }) => {
+      assert.equal(key, null, 'no key for a wallet that knows none');
+      noteInvoice({ paymentHash: HASH });
+      throw unconfirmedPayment('no answer');
+    }));
+    const relaunched = app(storage, { lnbits });
+    let paid = 0;
+    const retry = relaunched.trackedSend(send, async () => { paid += 1; return { status: 'completed', paymentHash: 'new' }; });
+    if (expected === 'made') {
+      assert.deepEqual(await retry, { preimage: 'p', fee: 2, status: 'completed', paymentHash: HASH }, 'this try ends with the earlier payment');
+      assert.equal(paid, 0);
+      assert.equal(relaunched.ledger.live.length, 0);
+    } else if (expected === 'pays') {
+      assert.equal((await retry).paymentHash, 'new');
+      assert.equal(paid, 1);
+    } else {
+      const error = await retry.then(() => null, (reason) => reason);
+      assert.equal(isUnconfirmedPayment(error), true, 'unknown, never "failed"');
+      assert.equal(error.paymentHash, HASH);
+      assert.equal(paid, 0, 'paying now could pay twice');
+      assert.equal(relaunched.ledger.live.length, 1, 'still open');
+    }
+  }
+});
+
+test('NWC: settled by proof or by the wallet\'s record; not found says nothing', async () => {
+  const send = toAnn({ walletType: 'nwc' });
+  const open = async (storage) => app(storage, {}).trackedSend(send, async ({ noteInvoice }) => { noteInvoice({ paymentHash: HASH }); throw unconfirmedPayment('no answer', { paymentHash: HASH }); }).catch(() => {});
+  for (const [answer, paidNow, result] of [
+    [async () => ({ state: 'settled', preimage: '' }), 0, { preimage: '', paymentHash: HASH }],
+    [async () => { throw Object.assign(new Error('not found'), { code: 'NOT_FOUND' }); }, 0, null],
+    [async () => ({ state: 'failed' }), 1, { preimage: 'x' }],
+  ]) {
+    const storage = new Map();
+    await open(storage);
+    const { trackedSend } = app(storage, { nwc: { client: { lookupInvoice: answer } } });
+    let paid = 0;
+    const outcome = await trackedSend(send, async () => { paid += 1; return { preimage: 'x' }; }).then((value) => value, (error) => (isUnconfirmedPayment(error) ? null : Promise.reject(error)));
+    assert.equal(paid, paidNow);
+    assert.deepEqual(outcome, result);
+  }
+});
+
+test('Arkade has nothing to be asked with: an open payment is never sent again while its record stands', async () => {
+  const send = toAnn({ walletType: 'arkade', payment: { arkadeAddress: 'ark1abc' } });
+  const { trackedSend } = app(new Map(), {});
+  await trackedSend(send, async () => { throw unconfirmedPayment('no answer'); }).catch(() => {});
+  let paid = 0;
+  await assert.rejects(trackedSend(send, async () => { paid += 1; }), isUnconfirmedPayment);
+  assert.equal(paid, 0);
+});
+
+test('a record stands until its request expires, or for an hour; then the wallet\'s history is the word', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+  const spark = sparkWallet();
+  const { ledger, trackedSend } = app(new Map(), { spark });
+  const drop = (send) => trackedSend(send, ({ key }) => spark.send(key, send.amountSats, { drop: true })).catch(() => {});
+  await drop(toAnn());
+  // An invoice that is good for a day keeps its record for the day.
+  const invoice = describeSend({ payment: { invoice: 'LNBC1...' }, walletId: 'w1', walletType: 'spark', amountSats: 500, invoice: { paymentHash: HASH, expiresAt: (Date.now() + 24 * 3600_000) / 1000 } });
+  assert.deepEqual([invoice.target.value, invoice.paymentHash], ['lnbc1...', HASH]);
+  await drop(invoice);
+  t.mock.timers.tick(OPEN_SEND_WINDOW_MS - 1);
+  assert.equal(ledger.live.length, 2);
+  t.mock.timers.tick(2);
+  assert.deepEqual(ledger.live.map((record) => record.target.kind), ['invoice']);
+  assert.equal(ledger.find(toAnn()), null);
+});
+
+test('the quiet check closes what the wallet answers and never sends', async () => {
+  const storage = new Map();
+  const spark = sparkWallet();
+  const first = app(storage, { spark });
+  await first.trackedSend(toAnn(), ({ key }) => spark.send(key, 1000, { drop: true })).catch(() => {});
+  await first.trackedSend(toAnn({ amountSats: 7 }), async () => { throw unconfirmedPayment('never reached the wallet'); }).catch(() => {});
+
+  const relaunched = app(storage, { spark });
+  const seen = [];
+  await relaunched.settle((record, state) => seen.push([record.amountSats, state]));
+  assert.deepEqual(seen, [[1000, SEEN.SETTLED]], 'found: told once, so the wallet\'s figures are read again');
+  assert.deepEqual(relaunched.ledger.live.map((record) => record.amountSats), [7], 'not found is not failed: it stays');
+  assert.equal(spark.payments.size, 1, 'nothing was sent');
+});
+
+test('a second hand-over of a payment that is still out is refused, not raced', async () => {
+  const { trackedSend } = app(new Map(), { spark: sparkWallet() });
+  let release;
+  const out = trackedSend(toAnn(), () => new Promise((resolve) => { release = resolve; }));
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(trackedSend(toAnn(), async () => assert.fail('must not reach the wallet')), { code: 'PAYMENT_ALREADY_SENDING' });
+  release({ id: 'done' });
+  assert.deepEqual(await out, { id: 'done' });
+});
+
+test('lookups answer unknown for everything that is not the wallet\'s own word', async () => {
+  const lookup = createOpenSendLookup({
+    ensureSparkConnected: async () => ({ sendStatusByKey: async (key) => ({ done: 'completed', out: 'pending', bad: 'failed' })[key] || null }),
+    ensureLNBitsConnected: async () => { throw new Error('offline'); },
+    nwcConnection: async () => ({ client: {} }),
+  }, { waitMs: 50 });
+  const state = async (record) => (await lookup(record)).state;
+  assert.equal(await state({ walletType: 'spark', id: 'done' }), SEEN.SETTLED);
+  assert.equal(await state({ walletType: 'spark', id: 'out' }), SEEN.PENDING);
+  assert.equal(await state({ walletType: 'spark', id: 'bad' }), SEEN.FAILED);
+  assert.equal(await state({ walletType: 'spark', id: 'never-synced' }), SEEN.UNKNOWN, 'not in the storage is not "never sent"');
+  assert.equal(await state({ walletType: 'lnbits', paymentHash: HASH }), SEEN.UNKNOWN, 'a wallet that cannot be reached');
+  assert.equal(await state({ walletType: 'lnbits', paymentHash: null }), SEEN.UNKNOWN, 'nothing to ask with');
+  assert.equal(await state({ walletType: 'nwc', paymentHash: HASH }), SEEN.UNKNOWN, 'a wallet that offers no lookup');
+  assert.equal(await state({ walletType: 'arkade' }), SEEN.UNKNOWN);
+  const slow = createOpenSendLookup({ ensureSparkConnected: () => new Promise(() => {}) }, { waitMs: 20 });
+  assert.equal((await slow({ walletType: 'spark', id: 'x' })).state, SEEN.UNKNOWN, 'a lookup never holds a payment screen');
+});
+
+test('what names a payment, and the id it is written down under', () => {
+  assert.deepEqual(sendTargetOf({ invoice: 'LNBC1X', lightningAddress: 'a@b.c' }), { kind: 'invoice', value: 'lnbc1x' });
+  assert.deepEqual(sendTargetOf({ bitcoinAddress: '1BoatSLRHtKNngkdXEeobR76b53LETtpyT' }), { kind: 'bitcoin', value: '1BoatSLRHtKNngkdXEeobR76b53LETtpyT' }, 'a Bitcoin address keeps its capitals');
+  assert.equal(sendTargetOf({}), null);
+  assert.equal(describeSend({ payment: {}, walletId: 'w1', walletType: 'spark', amountSats: 1 }), null);
+  assert.equal(describeSend({ payment: { lnurl: 'LNURL1' }, walletId: 'w1', walletType: undefined, amountSats: 1 }).walletType, 'nwc', 'a wallet saved without a kind is a connected one');
+  assert.equal(sendFingerprint({ walletId: '', target: { kind: 'x', value: 'y' }, amountSats: 1 }), '');
+  // Where the platform has no randomUUID, the id is still one the wallet takes.
+  assert.match(newSendId({ getRandomValues: (bytes) => bytes.fill(7) }), UUID);
+  // The wallet store's own entry pays untracked what names no recipient.
+  let untracked;
+  trackedSendsFor().trackedSend(null, (hand) => { untracked = hand.key; return Promise.resolve(); });
+  assert.equal(untracked, null);
+});

@@ -86,6 +86,12 @@
         @copy="copyPaymentCode"
       />
 
+      <!-- Money that arrives during an emergency exit is not part of it:
+           it stays in the wallet, and cannot be sent until the exit is done. -->
+      <p v-if="exitRunning" class="receive-exit-note" role="note">
+        {{ $t('Money received now stays in {wallet}. You can send it once the emergency exit is done.', { wallet: walletStore.activeWallet?.name || $t('Wallet') }) }}
+      </p>
+
       <!-- Content -->
       <q-card-section class="receive-content">
         <!-- Arkade unified Bitcoin view: ONE code carrying the on-chain
@@ -365,6 +371,7 @@
           v-else-if="showAmountKeypadView"
           v-model="keypadValue"
           v-model:fiat="isFiatMode"
+          v-model:kept="keypadKept"
           :fiat-code="fiatCode"
           :fiat-rate="fiatRate"
           :bip177="walletStore.useBip177Format !== false"
@@ -479,8 +486,7 @@ import { capabilitiesOf } from '../utils/nwcWallet.js';
 import { lookupNwcInvoice, notifiesPayments } from '../services/nwcReceive.js';
 import { onAppVisibility } from '../utils/appVisibility.js';
 import { Invoice } from "@getalby/lightning-tools";
-import { formatAmount } from '../utils/amountFormatting.js';
-import { fiatRatesService } from '../utils/fiatRates.js';
+import { approximately, formatAmount, formatFiatAmount } from '../utils/amountFormatting.js';
 import { keypadSats, satsToFiat } from '../utils/amountKeypad.js';
 import AmountKeypad from './AmountKeypad.vue';
 import { useChatRuntime } from '../composables/useChatRuntime.js';
@@ -567,6 +573,8 @@ export default {
       // digits only in sats mode). The actual sats amount is computed.
       keypadValue: '',
       isFiatMode: false,
+      // What was typed before the unit was switched (utils/amountSwitch.js).
+      keypadKept: null,
       showDescriptionSheet: false,
       description: '',
       isCreatingInvoice: false,
@@ -627,6 +635,10 @@ export default {
      * store is empty (fresh install, HMR state wipe, etc.) instead of
      * letting `activeWalletType` crash inside `inferWalletType(undefined)`.
      */
+    /** The receiving wallet's emergency exit is under way. */
+    exitRunning() {
+      return this.walletStore.exitingWalletIds.includes(this.walletStore.activeWalletId);
+    },
     hasActiveWallet() {
       const id = this.walletStore.activeWalletId;
       const wallets = this.walletStore.wallets || [];
@@ -638,7 +650,7 @@ export default {
      * mode parses the integer directly.
      */
     amountInSats() {
-      return keypadSats(this.keypadValue, { fiat: this.isFiatMode, rate: this.fiatRate });
+      return keypadSats(this.keypadValue, { fiat: this.isFiatMode, rate: this.fiatRate, kept: this.keypadKept });
     },
     /**
      * Active fiat currency for the keypad's secondary display + fiat-mode
@@ -1143,7 +1155,7 @@ export default {
      */
     calculateFiatAmount(sats) {
       if (!this.fiatRate) return '--';
-      return fiatRatesService.formatFiatAmount(satsToFiat(sats, this.fiatRate), this.fiatCode);
+      return formatFiatAmount(satsToFiat(sats, this.fiatRate), this.fiatCode);
     },
 
     /**
@@ -1867,7 +1879,7 @@ export default {
       const btcAmount = sats / 100000000;
       const fiatAmount = btcAmount * rate;
 
-      return `≈ $${fiatAmount.toFixed(2)} ${fiatCurrency}`;
+      return approximately(formatFiatAmount(fiatAmount, fiatCurrency));
     },
 
     async shareInvoice() {
@@ -1997,6 +2009,18 @@ export default {
 }
 
 /* Header */
+.receive-exit-note {
+  margin: 0 20px 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+  background: rgba(245, 158, 11, 0.10);
+  color: #B45309;
+}
+.body--dark .receive-exit-note { background: rgba(245, 158, 11, 0.12); color: #F59E0B; }
+
 .receive-header {
   padding: 0.25rem 1rem 0.5rem;
   flex-shrink: 0;

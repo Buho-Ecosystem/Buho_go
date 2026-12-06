@@ -1,3 +1,5 @@
+import { EITHER_MARK, parsePaymentAmount } from './paymentAmountInput.js'
+
 /** Whole-sat arithmetic shared by the request sheet and its send service. */
 export const MAX_REQUEST_SATS = Math.floor(Number.MAX_SAFE_INTEGER / 1000)
 export const MAX_REQUEST_PEOPLE = 50
@@ -81,19 +83,12 @@ export function allocateRequest({
 
 /** Accept pasted grouping; decimal commas work in fiat, fractions never in sats. */
 export function parseRequestAmount(value, { fiat = false, rate = 0 } = {}) {
-  let raw = String(value ?? '')
-    .trim()
-    .replace(/\s/g, '')
-  if (fiat && /^\d+,\d{1,2}$/.test(raw)) raw = raw.replace(',', '.')
-  else if (/^\d{1,3}(\.\d{3})+(,\d{0,2})?$/.test(raw))
-    raw = raw.replace(/\./g, '').replace(',', '.')
-  else if (/^\d{1,3}(,\d{3})+(\.\d{0,2})?$/.test(raw))
-    raw = raw.replace(/,/g, '')
-  if (!(fiat ? /^\d+(\.\d{0,2})?$/ : /^\d+$/).test(raw)) return null
+  // Read by the send field's rules: either decimal mark, and nothing that
+  // could be thousands on one phone and a fraction on another.
+  const typed = parsePaymentAmount(value, { locales: EITHER_MARK, precision: fiat ? 2 : 0 })
+  if (typed === null) return null
   if (fiat && !(rate > 0)) return null
-  const amount = fiat
-    ? Math.floor((Number(raw) / rate) * 100_000_000)
-    : Number(raw)
+  const amount = fiat ? Math.floor((typed / rate) * 100_000_000) : typed
   return positiveSats(amount) ? amount : null
 }
 
