@@ -4400,7 +4400,7 @@ export default {
           return reserve == null ? null : { feeSats: reserve };
         });
       }
-      if (this.getSendingWalletType() === 'arkade') {
+      if (this.walletTypeOf(walletId) === 'arkade') {
         const provider = await this.walletStore.ensureArkadeConnected(walletId);
         const found = await useAllByQuote(balance, async (sats) => {
           const quote = await provider.getBitcoinSendFeeEstimate({ bitcoinAddress: payment.bitcoinAddress, amount: sats });
@@ -4409,7 +4409,7 @@ export default {
         // Less than the address can be sent is nothing to send: the fee takes it.
         return found && found.amountSats < bitcoinDustLimit(payment.bitcoinAddress) ? { amountSats: 0 } : found;
       }
-      if (this.getSendingWalletType() !== 'spark') return null;
+      if (this.walletTypeOf(walletId) !== 'spark') return null;
       // A Spark wallet and an invoice that names no amount.
       const provider = await this.walletStore.ensureSparkConnected(walletId);
       return useAllByQuote(balance, async (sats) => {

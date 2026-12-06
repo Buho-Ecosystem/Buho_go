@@ -2606,6 +2606,7 @@ test('"Use all": each kind of wallet gives the amount it can stand by, and a tap
       paymentSheetProps: { amount: { mode: 'free' } }, sendingWalletBalance: 34_345,
       walletStore: { useBip177Format: true, refreshBalance: async () => true }, ...over,
     };
+    vm.getWalletById = id => id === 'w' ? { id, type: vm.getSendingWalletType() } : null;
     for (const name of ['useAllPlanNow', 'sendUseAll']) Object.defineProperty(vm, name, { get: computed[name].bind(vm) });
     return vm;
   };

@@ -68,6 +68,9 @@ test('older wallets are identified by their connection data, and an explicit kin
   const cases = [
     [{ nwcUrl: 'nostr+walletconnect://test' }, 'nwc'],
     [{ sealedNwcUrl: 'envelope' }, 'nwc'],
+    [{ type: 'NWC', sealedNwcUrl: 'envelope' }, 'nwc'],
+    [{ type: 'Spark', connectionData: { encryptedMnemonic: 'encrypted' } }, 'spark'],
+    [{ type: 'FUTURE', nwcUrl: 'saved' }, 'FUTURE'],
     [{ connectionData: { encryptedMnemonic: 'encrypted' } }, 'spark'],
     [{ connectionData: { encryptedMnemonic: 'encrypted', arkServerUrl: 'url' } }, 'arkade'],
     [{ connectionData: { serverUrl: 'url', walletId: 'id', adminKey: 'key' } }, 'lnbits'],
