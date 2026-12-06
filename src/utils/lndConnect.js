@@ -25,6 +25,30 @@ export function nodeAuthority(host, port) {
   return url.origin;
 }
 
+// A typed address may be pasted as a link or with its port. Read the host and the
+// port it names (null when none). Plain http is refused by name, never upgraded.
+export function readNodeAddress(raw) {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  const scheme = /^([a-z][a-z\d+.-]*):\/\//i.exec(text)?.[1].toLowerCase();
+  if (scheme === 'http') throw new Error('NODE_HTTPS_ONLY');
+  if (scheme && scheme !== 'https') invalid();
+  if (scheme) {
+    let url;
+    try {
+      url = new URL(text);
+    } catch {
+      invalid();
+    }
+    if (url.username || url.password || url.search || url.hash || !['', '/'].includes(url.pathname)) invalid();
+    // URL drops a written :443 because it is the https default; keep what was typed.
+    const port = url.port ? Number(url.port) : /^https:\/\/(?:\[[^\]]*\]|[^/:]*):0*443\/?$/i.test(text) ? 443 : null;
+    return { host: url.hostname.replace(/^\[|\]$/g, ''), port };
+  }
+  const named = /^([^:/?#[\]\s]+):(\d{1,5})$/.exec(text) || /^\[([^\]]+)\](?::(\d{1,5}))?$/.exec(text);
+  if (named) return { host: named[1], port: named[2] ? Number(named[2]) : null };
+  return { host: text, port: null };
+}
+
 export async function nodeFingerprint(der) {
   if (!(der instanceof Uint8Array) || der.length < 4 || der[0] !== 0x30) invalid();
   return bytesHex(new Uint8Array(await crypto.subtle.digest('SHA-256', der)));
@@ -56,9 +80,14 @@ export async function readNodeConnection(input) {
       certificate: url.searchParams.get('cert'),
     };
   }
-  if (!fields || typeof fields.host !== 'string' || !/^\d{1,5}$/.test(String(fields.port))) invalid();
-  const port = Number(fields.port);
-  const endpoint = new URL(nodeAuthority(fields.host.trim(), port));
+  if (!fields || typeof fields.host !== 'string') invalid();
+  const address = readNodeAddress(fields.host);
+  const typed = String(fields.port ?? '').trim();
+  if (typed && !/^\d{1,5}$/.test(typed)) invalid();
+  // One port only: an address that names its own must agree with the port field.
+  if (address.port != null && typed && Number(typed) !== address.port) throw new Error('NODE_PORT_MISMATCH');
+  const port = address.port ?? (typed ? Number(typed) : NaN);
+  const endpoint = new URL(nodeAuthority(address.host, port));
   const decoded = readMacaroon(fields.macaroon?.trim());
   let trust = null;
   if (fields.certificate != null && fields.certificate !== '') {
