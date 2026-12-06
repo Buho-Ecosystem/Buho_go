@@ -1653,11 +1653,11 @@ async function startBatch() {
           if (walletType === WALLET_TYPES.NWC) {
             const lightningService = nwcPaymentService(walletId, provider, hand)
             payment = await lightningService.payInvoice(invoice)
-          } else if (walletType === WALLET_TYPES.LNBITS) {
-            hand.noteInvoice(openSendFactsOf(invoice))
+          } else if (walletType === WALLET_TYPES.LNBITS || walletType === WALLET_TYPES.LND) {
+            hand.noteInvoice({...openSendFactsOf(invoice), invoiceAmountSats:result.amount})
             payment = await provider.payInvoice({ invoice, ...(walletType === WALLET_TYPES.LND && { feeLimitSats: unquotedFeeLimitSats(result.amount, 'lnd') }) })
           } else {
-            payment = await provider.payInvoice(walletType === WALLET_TYPES.SPARK ? { invoice, idempotencyKey: hand.key } : walletType === WALLET_TYPES.LND ? { invoice, feeLimitSats: unquotedFeeLimitSats(result.amount, 'lnd') } : { invoice })
+            payment = await provider.payInvoice(walletType === WALLET_TYPES.SPARK ? { invoice, idempotencyKey: hand.key } : { invoice })
           }
         } else {
           result.status = 'skipped'

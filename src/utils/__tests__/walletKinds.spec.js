@@ -27,7 +27,7 @@ const kinds = [
 
 for (const [type, label, available, lightning, holder, watched] of kinds) {
   test(`wallet decisions for ${type}`, async () => {
-    const wallet = { id: 'test', type, ...(type === 'lnd' && { connectionData:{ permissions:['offchain:read','offchain:write','invoices:read','invoices:write'] } }) };
+    const wallet = { id: 'test', type, ...(type === 'lnd' && { connectionData:{trust:{mode:'pin'}, permissions:['offchain:read','offchain:write','invoices:read','invoices:write'] } }) };
     assert.equal(walletTypeLabel(wallet), label);
     assert.equal(supportsWalletType(type), available);
     assert.equal(canWalletPay(type, 'lightning_invoice'), lightning);

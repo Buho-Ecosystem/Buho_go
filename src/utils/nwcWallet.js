@@ -73,7 +73,8 @@ export function capabilitiesOf(wallet) {
   const type = inferWalletType(wallet);
   if (type === 'nwc') return nwcCapabilities(wallet.metadata?.methods);
   if (type === 'lnd') {
-    const access = lndAccess(wallet.connectionData?.permissions);
+    const enrolled = ['system','pin'].includes(wallet.connectionData?.trust?.mode);
+    const access = lndAccess(enrolled ? wallet.connectionData.permissions : []);
     return { known:true, send:access.send, receive:access.receive, balance:access.balance,
       history:access.history || access.lookup, lookup:access.lookup, limit:false };
   }

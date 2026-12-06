@@ -4400,13 +4400,13 @@ export default {
 
     /** The amount for what the paying wallet holds, by what that wallet can stand by: `{ amountSats }`, or null for none. */
     async useAllAmount(how, balance, payment, walletId) {
-      if (how === USE_ALL.ALL) return { amountSats: balance };
-      if (this.getWalletById(walletId)?.type === 'lnd') {
+      if (this.getWalletById?.(walletId)?.type === 'lnd') {
         const provider = await this.walletStore.ensureLndConnected(walletId);
         const limits = await provider.channelLimits();
         const available = limits ? Math.min(balance, limits.send) : balance;
         return { amountSats: maxNodePayment(available) };
       }
+      if (how === USE_ALL.ALL) return { amountSats: balance };
       if (how === USE_ALL.KEEP) return { amountSats: useAllKeepingAllowance(balance) };
       if (how === USE_ALL.RESERVE) {
         // The server states its reserve for an invoice, so one is asked for:

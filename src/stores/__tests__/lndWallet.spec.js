@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHarness } from './sparkWalletHarness.js';
+import { capabilitiesOf } from '../../utils/nwcWallet.js';
 import { nodeAuthority, nodeBackupRecord } from '../../utils/lndConnect.js';
 import { WALLET_TYPES, inferWalletType } from '../../utils/walletKinds.js';
 
@@ -153,6 +154,8 @@ test('restoring node metadata discards credential fields and requires explicit e
   const entry = {...node, name:'Restored', keyRevision:'previous', permissions:['offchain:read']};
   const restored = await store.restoreLndRecord(entry);
   assert.equal(restored.connectionData.trust, null);
+  assert.equal(capabilitiesOf(restored).send, false);
+  assert.equal(capabilitiesOf(restored).balance, false);
   assert.equal(keys.size, 0);
   assert.deepEqual(connects, []);
   assert.ok(!JSON.stringify(restored).includes(node.macaroon));

@@ -580,10 +580,20 @@ function maxTransferable(balance) {
   return low;
 }
 
-function setMax() {
+async function setMax() {
   if (!state.fromWallet) return;
   const balance = Math.max(0, Math.floor(state.fromWallet.balance || 0));
-  const maxAmount = maxTransferable(balance);
+  let capacity = balance;
+  if (state.fromWallet.type === 'lnd') {
+    const id = state.fromWallet.id;
+    try {
+      const provider = await store.ensureLndConnected(id);
+      const limits = await provider.channelLimits();
+      if (state.fromWallet?.id !== id) return;
+      if (limits) capacity = Math.min(balance, limits.send);
+    } catch { return; }
+  }
+  const maxAmount = maxTransferable(capacity);
   state.amount = maxAmount.toString();
   state.maxKeptSats = balance - maxAmount;
   state.isMaxAmount = true;
