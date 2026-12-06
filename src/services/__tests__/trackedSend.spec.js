@@ -325,3 +325,17 @@ test('an unreadable saved ledger cannot be replaced by a fresh node payment', as
   await assert.rejects(tracker.trackedSend({...toAnn(), walletType:'lnd'}, () => assert.fail('dispatched')), /PAYMENT_RECORD_UNAVAILABLE/);
   assert.equal(storage.get('buhoGO_open_sends_v1'), '{truncated');
 });
+
+
+test('a node requires a trackable recipient and invoice hash before dispatch', async () => {
+  const send = toAnn({walletType: 'lnd'});
+  assert.throws(() => describeSend({...send, payment: {}}), {neverSent: true});
+  const ledger = loadOpenSends();
+  const tracker = createTrackedSend({ledger, lookup: async () => ({state: SEEN.UNKNOWN})});
+  const fixed = {...send, target: {kind: 'invoice', value: 'lnbcrt1...'}, paymentHash: null};
+  await assert.rejects(tracker.trackedSend(fixed, () => assert.fail('dispatched')), {neverSent: true});
+  await assert.rejects(tracker.trackedSend(send, async hand => {
+    hand.noteInvoice({paymentHash: null});
+    assert.fail('dispatched');
+  }), {neverSent: true});
+});

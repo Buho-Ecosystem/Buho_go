@@ -104,7 +104,10 @@ export function sendFingerprint({ walletId, target, amountSats, payoutKey = '' }
  */
 export function describeSend({ payment, walletId, walletType, amountSats, payout = null, invoice = null, context = 'send' }) {
   const target = sendTargetOf(payment);
-  if (!target || !walletId) return null;
+  if (!target || !walletId) {
+    if (walletType === 'lnd') throw Object.assign(new Error('NODE_INVALID_INVOICE'), { neverSent: true });
+    return null;
+  }
   if (!supportsWalletType(walletType)) throw new Error('Unsupported wallet type');
   return {
     walletId,
