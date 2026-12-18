@@ -98,6 +98,7 @@
 
 <script setup>
 import { computed, getCurrentInstance, onMounted, onUnmounted, watch } from 'vue'
+import { formatNumber } from '../utils/amountFormatting.js'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { Icon } from '@iconify/vue'
@@ -163,11 +164,10 @@ const focusBody = computed(() => {
     : t('The update has downloaded. Restart to finish updating; it takes a few seconds.')
 })
 
-const megabytes = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 }))
 const sizeLine = computed(() => {
   const { playBytesDownloaded: done, playTotalBytes: total } = updateStore
   if (!total) return ''
-  const mb = bytes => megabytes.value.format(bytes / 1_000_000)
+  const mb = bytes => formatNumber(bytes / 1_000_000, { maxDigits: 1 })
   return t('{done} of {total} MB', { done: mb(done), total: mb(total) })
 })
 

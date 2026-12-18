@@ -31,7 +31,7 @@
 import { WalletProvider } from './WalletProvider.js';
 import { AUTO_CLAIM_THRESHOLDS } from '../stores/bitcoinPreferences.js';
 import { Invoice } from '@getalby/lightning-tools';
-import { fetchPayRequest, lightningAddressUrl, requestPayInvoice } from '../utils/lnurlPay.js';
+import { fetchAddressPayRequest, lightningAddressUrl, requestPayInvoice } from '../utils/lnurlPay.js';
 import { fiatRatesService } from '../utils/fiatRates.js';
 import { isBitcoinAddress } from '../utils/addressUtils.js';
 import { invoiceSats } from '../utils/lightningInvoice.js';
@@ -60,6 +60,7 @@ import { reportSparkAttempt } from '../services/sparkReachabilityCheck.js';
 import { classifyTransportFailure } from '../utils/userErrors.js';
 import { FEE_RESERVE_MIN_SATS, unquotedFeeLimitSats } from '../utils/payingWallets.js';
 import { readInvoice } from '../utils/nwcWallet.js';
+import { assertMaySend } from '../utils/sendingHold.js';
 import { PAYMENT_COMPLETION_TIMEOUT_MS, PAYMENT_FAILED, assertOnline, beforePaymentLeaves, isUnconfirmedPayment, unconfirmedPayment, withinPaymentDeadline } from '../utils/paymentOutcome.js';
 
 /**
@@ -1016,6 +1017,9 @@ export class BreezSparkWalletProvider extends WalletProvider {
    * key, Spark recognises it and does not pay a second time.
    */
   async _sendPrepared(request, { idempotencyKey = null, deadlineMs = PAYMENT_COMPLETION_TIMEOUT_MS, found = {}, refused = sparkRefusedPayment } = {}) {
+    // A wallet whose emergency exit runs does not send, on any path: a plain
+    // refusal (utils/sendingHold).
+    assertMaySend(this.walletId);
     // Without a network nothing leaves: a plain failure.
     assertOnline();
     try {
@@ -1193,6 +1197,26 @@ export class BreezSparkWalletProvider extends WalletProvider {
     }
   }
 
+  /**
+   * How the payment sent under `key` stands: 'completed', 'pending' or
+   * 'failed'. Null when this wallet's storage holds no payment for the key.
+   * A payment's id is the key it was sent with (measured on regtest).
+   *
+   * Null is not "never sent": a payment the storage has not synced yet is
+   * not in it either, and an interrupted Lightning send only appears once
+   * the SDK has finished it.
+   */
+  async sendStatusByKey(key) {
+    this._ensureConnected();
+    try {
+      const response = await this.sdk.getPayment({ paymentId: key });
+      return response?.payment?.status || null;
+    } catch (error) {
+      if (/not found/i.test(String(error?.message || error))) return null;
+      throw error;
+    }
+  }
+
   async getLightningSendStatus(paymentId) {
     this._ensureConnected();
 
@@ -1251,11 +1275,10 @@ export class BreezSparkWalletProvider extends WalletProvider {
     try {
       // Asked for and checked by utils/lnurlPay.js: a refusal keeps the
       // service's reason, and the invoice must be for the amount confirmed.
-      const url = lightningAddressUrl(lightningAddress);
-      if (!url) {
+      if (!lightningAddressUrl(lightningAddress)) {
         throw new Error('Invalid Lightning address format');
       }
-      const payRequest = await fetchPayRequest(url);
+      const { payRequest } = await fetchAddressPayRequest(lightningAddress);
       const invoice = await requestPayInvoice(payRequest, { amountSats, payout, comment, payerData });
 
       // Invoice already carries the amount — passing amountSats would be

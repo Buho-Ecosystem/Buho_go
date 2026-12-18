@@ -57,6 +57,8 @@ function decode(invoice) {
  * @param {(refused: { amountSats: number }) => void} [options.onLimitRefused]
  *   told when the wallet refused the payment over a limit (QUOTA_EXCEEDED),
  *   also one it keeps to itself
+ * @param {(invoice: string) => void} [options.onInvoice] told the invoice
+ *   right before the wallet is asked to pay it
  * @param {number[]} [options.lookupDelays]
  * @param {number} [options.lookupWait] longest wait for one lookup's answer
  * @param {(ms: number) => Promise<void>} [options.sleep]
@@ -68,6 +70,7 @@ export async function payWithNwc(nwc, invoice, {
   limit = null,
   onSpent = null,
   onLimitRefused = null,
+  onInvoice = null,
   lookupDelays = LOOKUP_DELAYS_MS,
   lookupWait = LOOKUP_WAIT_MS,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -84,6 +87,9 @@ export async function payWithNwc(nwc, invoice, {
       });
     }
   }
+
+  // The invoice about to be paid, for whoever keeps track of the payment.
+  tell(onInvoice, invoice);
 
   let answer = null;
   try {
@@ -138,29 +144,43 @@ function withinWait(promise, ms) {
 }
 
 /**
- * Ask the wallet about a payment whose outcome is unknown. Settled with a
- * proving preimage: paid. Marked failed: not paid. Anything else after the
- * last try: NWC_PAYMENT_UNCONFIRMED, so the person checks before paying again.
- * A record the wallet marks settled is its confirmation too.
+ * How the wallet says a payment stands, asked once by the invoice's payment
+ * hash. Settled with a proving preimage, or marked settled by the wallet's
+ * own record (some keep the preimage to themselves): paid. Marked failed:
+ * not paid. Not found, no answer, or still on its way: unknown, because a
+ * wallet that was unreachable can still act on the request later.
+ *
+ * @returns {Promise<{ state: 'settled'|'failed'|'pending'|'unknown', preimage?: string, notOffered?: boolean }>}
+ */
+export async function lookupNwcPayment(nwc, paymentHash, { lookupWait = LOOKUP_WAIT_MS } = {}) {
+  const client = nwc?.client;
+  if (!paymentHash || !client || typeof client.lookupInvoice !== 'function') return { state: 'unknown', notOffered: true };
+  let tx;
+  try {
+    tx = await withinWait(client.lookupInvoice({ payment_hash: paymentHash }), lookupWait);
+  } catch (error) {
+    return { state: 'unknown', notOffered: isNotOffered(error) };
+  }
+  if (tx?.state === 'failed') return { state: 'failed' };
+  if (await provesPayment(tx?.preimage, paymentHash)) return { state: 'settled', preimage: tx.preimage };
+  if (tx?.state === 'settled' || Number(tx?.settled_at) > 0) return { state: 'settled', preimage: tx.preimage || '' };
+  return { state: tx?.state === 'pending' ? 'pending' : 'unknown' };
+}
+
+/**
+ * Ask the wallet about a payment whose outcome is unknown, a few times.
+ * Paid or failed ends it; anything else after the last try is
+ * NWC_PAYMENT_UNCONFIRMED, so the person checks before paying again.
  */
 async function confirmByLookup(nwc, paymentHash, { lookupDelays, lookupWait, sleep }) {
-  const client = nwc?.client;
-  if (client && typeof client.lookupInvoice === 'function') {
-    for (const delay of lookupDelays) {
-      await sleep(delay);
-      let tx;
-      try {
-        tx = await withinWait(client.lookupInvoice({ payment_hash: paymentHash }), lookupWait);
-      } catch (error) {
-        if (isNotOffered(error)) break;
-        continue; // NOT_FOUND or no answer yet: the wallet may still be paying
-      }
-      if (tx?.state === 'failed') throw nwcError('PAYMENT_FAILED', 'Payment failed');
-      if (await provesPayment(tx?.preimage, paymentHash)) return { preimage: tx.preimage };
-      // The wallet's own record says settled: that is its confirmation,
-      // even from wallets that keep the preimage to themselves.
-      if (tx?.state === 'settled' || Number(tx?.settled_at) > 0) return { preimage: tx.preimage || '' };
-    }
+  // A wallet that offers no lookup is not waited on.
+  const offered = typeof nwc?.client?.lookupInvoice === 'function';
+  for (const delay of offered ? lookupDelays : []) {
+    await sleep(delay);
+    const seen = await lookupNwcPayment(nwc, paymentHash, { lookupWait });
+    if (seen.notOffered) break;
+    if (seen.state === 'failed') throw nwcError('PAYMENT_FAILED', 'Payment failed');
+    if (seen.state === 'settled') return { preimage: seen.preimage };
   }
   throw nwcError(NWC_ERROR.UNCONFIRMED, 'Payment not confirmed', { paymentHash });
 }

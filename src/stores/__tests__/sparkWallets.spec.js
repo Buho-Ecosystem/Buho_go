@@ -21,6 +21,7 @@ import * as backupStatus from '../../utils/backupStatus.js';
 import * as profilePaymentAddress from '../../utils/profilePaymentAddress.js';
 import * as recoveryPhraseFlow from '../../composables/useRecoveryPhraseFlow.js';
 import { createHarness, memoryStorage, savedSpark, PHRASE, OTHER_PHRASE, tick } from './sparkWalletHarness.js';
+import { formatFiatAmount } from '../../utils/amountFormatting.js';
 
 const accounts = (store) => store.sparkWallets.map((w) => w.connectionData.accountNumber);
 
@@ -304,8 +305,8 @@ test('every balance converts to the person\'s currency, and nothing shows withou
   const { store } = createHarness();
   store.preferredFiatCurrency = 'EUR';
   store.exchangeRates = { eur: 80000 };
-  assert.equal(store.fiatValueOf(250000), 'EUR 200.00');
-  assert.equal(store.fiatValueOf(0), 'EUR 0.00', 'a known zero is a value');
+  assert.equal(store.fiatValueOf(250000), formatFiatAmount(200, 'EUR'));
+  assert.equal(store.fiatValueOf(0), formatFiatAmount(0, 'EUR'), 'a known zero is a value');
   store.exchangeRates = {};
   assert.equal(store.fiatValueOf(250000), '', 'no rate, no made-up figure');
   store.exchangeRates = { eur: 80000 };

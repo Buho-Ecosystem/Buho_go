@@ -23,7 +23,7 @@
  */
 
 import { isCounterpartyError } from './errorOrigin.js';
-import { formatAmount } from './amountFormatting.js';
+import { formatAmount, formatNumber } from './amountFormatting.js';
 import { nwcErrorText } from './nwcErrors.js';
 import { PAYMENT_NOT_STARTED, PAYMENT_UNCONFIRMED, isUnconfirmedPayment } from './paymentOutcome.js';
 
@@ -391,7 +391,7 @@ export function formatInsufficientBalanceBreakdown(parts, t) {
   if (!Number.isFinite(balance) || !Number.isFinite(required)) {
     return translate('Not enough funds.');
   }
-  const fmt = new Intl.NumberFormat('en-US').format;
+  const fmt = (sats) => formatNumber(sats);
   const lines = [
     translate('Not enough funds.'),
     `${translate('Balance')}: ${fmt(balance)} ${translate('sats')}`,
@@ -437,6 +437,10 @@ export function translateErrorCode(error, t, { walletName = '', useBip177Format 
     // handed over: nothing left, so trying again is safe.
     case PAYMENT_NOT_STARTED:
       return t("The wallet didn't answer in time. Nothing was sent.");
+    // The same payment was handed over a moment ago and is still out
+    // (services/trackedSend): nothing was sent a second time.
+    case 'PAYMENT_ALREADY_SENDING':
+      return t('This payment is already on its way.');
     case 'WALLET_STATE_UNAVAILABLE':
       return t('Your wallets could not be loaded, so nothing was changed. Close and reopen BuhoGO, then try again.');
     case 'WALLET_STATE_CONFLICT':
@@ -445,6 +449,9 @@ export function translateErrorCode(error, t, { walletName = '', useBip177Format 
       return t('This wallet is already connected.');
     case 'ADDRESS_REQUEST_NOT_PAYMENT':
       return t('This link asks for your address. It cannot receive a payment.');
+    // Refused before anything left (utils/sendingHold.js).
+    case 'EXIT_RUNNING':
+      return t("Sending is off while this wallet's emergency exit runs.");
     case 'ARKADE_LN_UNAVAILABLE':
       return t('Lightning is temporarily unavailable on Arkade wallets. Your Arkade address and Bitcoin address still work, and any other wallet can pay Lightning.');
     case 'ARKADE_ONCHAIN_SOON':

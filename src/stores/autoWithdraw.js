@@ -12,9 +12,12 @@
 import { defineStore } from 'pinia'
 import { useTransactionMetadataStore } from './transactionMetadata'
 import { WALLET_TYPES } from '../providers/WalletFactory'
-import { fetchPayRequest, lightningAddressUrl, payRequestLimits, requestPayInvoice } from '../utils/lnurlPay.js'
+import { fetchAddressPayRequest, lightningAddressUrl, payRequestLimits, requestPayInvoice } from '../utils/lnurlPay.js'
 import { migratePocketConfigKeys, settleRulesForWallets } from '../utils/autoWithdrawKeys.js'
 import { payWithNwc } from '../services/nwcPayment.js'
+import { useOpenSendsStore } from './openSends'
+import { describeSend } from '../utils/openSends.js'
+import { openSendFactsOf } from '../utils/nwcWallet.js'
 import { isUnconfirmedPayment } from '../utils/paymentOutcome.js'
 import { fiatRatesService } from '../utils/fiatRates.js'
 import {
@@ -249,12 +252,25 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       if (Date.now() - (_lastTriggerTime.get(walletId) || 0) < COOLDOWN_MS) return
 
       _running.add(walletId)
+      // An earlier run whose answer never came may have moved the money: the
+      // rule waits until the wallet has said how it ended (saved, so it also
+      // holds after a restart). Nobody is here to decide, so nothing is sent.
+      if (await this._earlierRunOpen(walletId, walletStore)) {
+        _running.delete(walletId)
+        return
+      }
       let amount = 0
       // What could leave the wallet when the server's reserve was asked for.
       let heldAgainstReserve = null
       try {
         const wallet = walletStore.wallets.find((w) => w.id === walletId)
         if (!wallet) return
+        // A wallet whose emergency exit is under way sends nothing until that
+        // is done: the rule waits, and says why. Not a failed run.
+        if (walletStore.exitingWalletIds?.includes(walletId)) {
+          this._skip(walletId, 'exit_running')
+          return
+        }
         const walletType = (wallet.type || WALLET_TYPES.NWC).toLowerCase()
 
         const rates = await this._ratesFor(rule)
@@ -419,9 +435,9 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
     async _limitsOf(walletId, address) {
       const kept = _addressLimits.get(walletId)
       if (kept?.address === address && Date.now() - kept.readAt < LIMITS_FRESH_MS) return kept
-      const url = lightningAddressUrl(address)
-      if (!url) throw new Error('Could not resolve Lightning address')
-      const limits = { address, ...payRequestLimits(await fetchPayRequest(url)), readAt: Date.now() }
+      if (!lightningAddressUrl(address)) throw new Error('Could not resolve Lightning address')
+      const { payRequest } = await fetchAddressPayRequest(address)
+      const limits = { address, ...payRequestLimits(payRequest), readAt: Date.now() }
       _addressLimits.set(walletId, limits)
       return limits
     },
@@ -480,13 +496,36 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       })
     },
 
-    /** `invoice`: the one already asked for (_invoiceWithinServerReserve), if any. */
+    /** Whether a run of this wallet's rule is still without an answer, after asking the wallet once more. */
+    async _earlierRunOpen(walletId, walletStore) {
+      const open = useOpenSendsStore()
+      if (!open.hasOpen(walletId, 'auto-transfer')) return false
+      await Promise.resolve(walletStore.settleOpenSends?.()).catch(() => {})
+      return open.hasOpen(walletId, 'auto-transfer')
+    },
+
+    /**
+     * A rule's payment to an address, handed over through the tracked send
+     * (services/trackedSend): written down before the wallet is asked.
+     * `invoice`: the one already asked for (_invoiceWithinServerReserve), if any.
+     */
     async _sendToAddress(walletStore, wallet, walletType, rule, amount, quote, invoice = null) {
+      const { kind, address } = rule.destination
+      const field = kind === DESTINATION_KIND.SPARK ? 'sparkAddress'
+        : kind === DESTINATION_KIND.BITCOIN ? 'bitcoinAddress'
+          : walletType === WALLET_TYPES.ARKADE ? 'arkadeAddress' : 'lightningAddress'
+      const openSend = describeSend({ payment: { [field]: address }, walletId: wallet.id, walletType, amountSats: amount, context: 'auto-transfer' })
+      const result = await walletStore.trackedSend(openSend, (hand) => this._payAddress(walletStore, wallet, walletType, rule, amount, quote, invoice, hand))
+      // A run that ended with an earlier payment carries that payment's hash.
+      return result && result.id === undefined ? { id: result.paymentHash || null } : result
+    },
+
+    async _payAddress(walletStore, wallet, walletType, rule, amount, quote, invoice, hand) {
       const { kind, address } = rule.destination
       if (walletType === WALLET_TYPES.SPARK) {
         const provider = walletStore.getProvider(wallet.id)
         if (!provider) throw new Error('Wallet provider not available')
-        if (kind === DESTINATION_KIND.SPARK) return provider.transferToSparkAddress(address, amount)
+        if (kind === DESTINATION_KIND.SPARK) return provider.transferToSparkAddress(address, amount, { idempotencyKey: hand.key })
         if (kind === DESTINATION_KIND.BITCOIN) {
           // `amount` is what arrives; the fee comes out of the withdrawal,
           // and is refused if it rose above the quote.
@@ -497,26 +536,29 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
             feeQuoteId: quote.feeQuoteId,
             feeAmountSats: quote.totalFee,
             deductFeeFromWithdrawalAmount: true,
+            idempotencyKey: hand.key,
           })
           return { id: result.requestId }
         }
-        return provider.payLightningAddress(address, amount)
+        return provider.payLightningAddress(address, amount, '', null, { idempotencyKey: hand.key })
       }
       if (walletType === WALLET_TYPES.ARKADE) {
         const provider = await walletStore.ensureArkadeConnected(wallet.id)
         return provider.transferToArkadeAddress({ arkadeAddress: address, amount })
       }
-      return this._payLightningAddress(walletStore, wallet.id, walletType, invoice || await this._addressInvoice(address, amount))
+      const toPay = invoice || await this._addressInvoice(address, amount)
+      // What the payment is looked up by later, should no answer come.
+      hand.noteInvoice(openSendFactsOf(toPay))
+      return this._payLightningAddress(walletStore, wallet.id, walletType, toPay)
     },
 
     /** The invoice a Lightning address gives for `amount`. */
     async _addressInvoice(address, amount) {
-      const url = lightningAddressUrl(address)
-      if (!url) throw new Error('Could not resolve Lightning address')
+      if (!lightningAddressUrl(address)) throw new Error('Could not resolve Lightning address')
       // The same request every send makes (utils/lnurlPay.js). Nobody is
       // watching here, so its check matters most: an invoice for any other
       // amount than the rule's is refused before anything is paid.
-      const payRequest = await fetchPayRequest(url)
+      const { payRequest } = await fetchAddressPayRequest(address)
       // A LUD-09 successAction is ignored: nobody is there to read it.
       const { pr: invoice } = await requestPayInvoice(payRequest, { amountSats: amount })
       return invoice

@@ -131,6 +131,9 @@ test('numeric entry accepts grouping and decimal commas; never fractions of a sa
   assert.equal(parseRequestAmount('8,80', { fiat: true, rate: 80000 }), 11000)
   assert.equal(parseRequestAmount('8.80', { fiat: true, rate: 80000 }), 11000)
   assert.equal(parseRequestAmount('8.80', { fiat: true, rate: 0 }), null)
+  // Thousands on one phone, a fraction on another: refused, never guessed.
+  assert.equal(parseRequestAmount('1.234', { fiat: true, rate: 80000 }), null)
+  assert.equal(parseRequestAmount('1,234', { fiat: true, rate: 80000 }), null)
   assert.equal(
     parseRequestAmount('1.234,56', { fiat: true, rate: 80000 }),
     parseRequestAmount('1,234.56', { fiat: true, rate: 80000 })

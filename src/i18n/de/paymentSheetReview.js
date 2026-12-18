@@ -10,6 +10,9 @@ export default {
   "Fees": "Gebühren",
   "Minimum is {amount}": "Mindestens {amount}",
   "Maximum is {amount}": "Höchstens {amount}",
+  "Between {min} and {max}": "Zwischen {min} und {max}",
+  "At least {amount}": "Mindestens {amount}",
+  "At most {amount}": "Höchstens {amount}",
   "Change currency": "Währung wechseln",
   "No current exchange rate. Enter the amount in Bitcoin.": "Kein aktueller Wechselkurs. Gib den Betrag in Bitcoin ein.",
   "{amount} + fees": "{amount} + Gebühren",
@@ -20,4 +23,5 @@ export default {
   "{amount} today": "{amount} heute",
   "Your balance does not cover the fee.": "Dein Guthaben reicht nicht für die Gebühr.",
   "The amount for your whole balance could not be confirmed. Try again, or enter an amount.": "Der Betrag für dein ganzes Guthaben konnte nicht bestätigt werden. Versuche es erneut oder gib einen Betrag ein.",
+  "There is nothing in {wallet} to send.": "In {wallet} ist nichts zum Senden.",
 };

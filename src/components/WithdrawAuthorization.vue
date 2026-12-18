@@ -20,8 +20,7 @@
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import CardPinPanel from './CardPinPanel.vue';
 import { useWalletStore } from '../stores/wallet';
-import { formatAmount } from '../utils/amountFormatting.js';
-import { fiatRatesService } from '../utils/fiatRates';
+import { approximately, formatAmount, formatFiatAmount } from '../utils/amountFormatting.js';
 import { submitWithdrawCallback } from '../services/lnurlWithdraw.js';
 
 /**
@@ -52,7 +51,7 @@ const amountDisplay = computed(() => formatAmount(amount.value, store.useBip177F
 const fiatAmount = computed(() => {
   const currency = store.preferredFiatCurrency || 'USD';
   const rate = store.exchangeRates[currency] || store.exchangeRates[currency.toLowerCase()];
-  return rate ? '≈ ' + fiatRatesService.formatFiatAmount(amount.value * rate / 100000000, currency) : '';
+  return rate ? approximately(formatFiatAmount(amount.value * rate / 100000000, currency)) : '';
 });
 watch(visible, (active) => emit('update:active', active), { flush: 'sync' });
 // While a typed PIN is with the card's service, the PIN screen cannot be

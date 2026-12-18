@@ -117,7 +117,7 @@
 <script>
 import { Icon } from '@iconify/vue';
 import { useWalletStore } from '../../stores/wallet';
-import { formatAmountWithPrefix } from '../../utils/amountFormatting.js';
+import { formatAmountWithPrefix, formatFiatAmount } from '../../utils/amountFormatting.js';
 import LocationPickerSheet from './LocationPickerSheet.vue';
 import ShopInfoTooltip from './ShopInfoTooltip.vue';
 
@@ -210,8 +210,7 @@ export default {
     },
     formatUsd(n) {
       if (n == null || !Number.isFinite(n)) return '';
-      try { return new Intl.NumberFormat(this.$i18n?.locale || undefined, { style: 'currency', currency: 'USD' }).format(n); }
-      catch { return `$${n}`; }
+      return formatFiatAmount(n, 'USD');
     },
 
     durationDays(d) {

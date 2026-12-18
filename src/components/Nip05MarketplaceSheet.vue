@@ -250,6 +250,7 @@
 
 <script>
 import { Icon } from '@iconify/vue';
+import { formatFiatAmount, formatNumber } from '../utils/amountFormatting.js';
 import VueQrcode from '@chenfengyuan/vue-qrcode';
 import { useIdentityStore } from '../stores/identity';
 import { payWithNwc } from '../services/nwcPayment.js';
@@ -928,18 +929,14 @@ export default {
 
     formatSats(value) {
       if (value == null || !Number.isFinite(Number(value))) return '';
-      try {
-        return new Intl.NumberFormat(this.$i18n?.locale || undefined).format(Number(value));
-      } catch {
-        return String(value);
-      }
+      return formatNumber(value);
     },
 
     /** The total in the person's own currency, or '' without a rate. */
     fiatFor(sats) {
       const currency = this.walletStore.preferredFiatCurrency || 'USD';
       const fiat = fiatRatesService.convertSatsToFiatSync(sats, currency);
-      return fiat ? fiatRatesService.formatFiatAmount(fiat, currency) : '';
+      return fiat ? formatFiatAmount(fiat, currency) : '';
     },
   },
 };

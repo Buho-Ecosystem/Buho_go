@@ -71,7 +71,7 @@
 <script>
 import { Icon } from '@iconify/vue';
 import { useWalletStore } from '../../stores/wallet';
-import { formatAmountWithPrefix } from '../../utils/amountFormatting.js';
+import { formatAmountWithPrefix, formatFiatAmount } from '../../utils/amountFormatting.js';
 
 /**
  * Duration picker for extending a VPN subscription.
@@ -118,9 +118,7 @@ export default {
     },
     formatUsd(n) {
       if (!Number.isFinite(n)) return '';
-      try {
-        return new Intl.NumberFormat(this.$i18n?.locale || undefined, { style: 'currency', currency: 'USD' }).format(n);
-      } catch { return `$${n}`; }
+      return formatFiatAmount(n, 'USD');
     },
   },
 };

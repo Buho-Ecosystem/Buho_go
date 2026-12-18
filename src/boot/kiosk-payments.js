@@ -15,7 +15,7 @@ export async function annotateKioskReceipt(metadata, order, attempt, lookupResul
   await metadata.setSaleBreakdownForTransaction(txId, attempt.walletId, {
     baseSats: order.baseSats, tipSats: order.tipSats + order.roundUpSats,
     tipPercent: order.tipPercent || null, roundUp: order.roundUpSats > 0,
-    discountSats: 0, itemCount: order.items.reduce((sum, item) => sum + item.qty, 0), totalSats: order.totalSats,
+    discountSats: order.discountSats || 0, itemCount: order.items.reduce((sum, item) => sum + item.qty, 0), totalSats: order.totalSats,
   });
 }
 

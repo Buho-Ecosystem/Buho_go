@@ -9,13 +9,14 @@
     </div>
     <div class="kiosk-receipt__items" tabindex="0" role="region" :aria-label="$t('Receipt items')">
       <div v-for="(item, index) in sale.items" :key="item.id || index" class="kiosk-receipt__item">
-        <span class="kiosk-receipt__item-name">{{ item.qty }} × {{ item.name }}<small>{{ $t('{price} each', { price: figures.items[index].unit }) }}</small></span>
+        <span class="kiosk-receipt__item-name">{{ item.qty }} × {{ item.name }}<small><s v-if="figures.items[index].full">{{ figures.items[index].full }}</s> {{ $t('{price} each', { price: figures.items[index].unit }) }}</small></span>
         <strong>{{ lineLabel(item, index) }}</strong>
       </div>
       <p v-if="!sale.items?.length" class="kiosk-receipt__empty">{{ $t('No item details were recorded for this payment.') }}</p>
     </div>
     <div v-if="hasExtras" class="kiosk-receipt__totals">
       <div><span>{{ $t('Items') }}</span><strong>{{ figures.subtotal }}</strong></div>
+      <div v-if="figures.discount"><span>{{ figures.discountPercent ? $t('Discount {percent}', { percent: formatPercent(figures.discountPercent) }) : $t('Discount') }}</span><strong>-{{ figures.discount }}</strong></div>
       <div v-if="sale.tipSats || sale.tipMinor"><span>{{ $t('Tip') }}</span><strong>{{ figures.tip }}</strong></div>
       <div v-if="sale.roundUpSats || sale.roundUpMinor"><span>{{ $t('Round-up') }}</span><strong>{{ figures.roundUp }}</strong></div>
     </div>
@@ -25,6 +26,7 @@
 <script>
 import { Icon } from '@iconify/vue';
 import { kioskReceiptFigures } from '../../utils/kioskMerchant.js';
+import { formatPercent } from '../../utils/amountFormatting.js';
 
 /** An immutable receipt snapshot. Details, labels, printing and export belong to the owner's More menu. */
 export default {
@@ -42,7 +44,7 @@ export default {
   },
   computed: {
     confirmed() { return this.paid || this.sale.status === 'paid'; },
-    hasExtras() { return Boolean(this.sale.tipSats || this.sale.tipMinor || this.sale.roundUpSats || this.sale.roundUpMinor); },
+    hasExtras() { return Boolean(this.sale.tipSats || this.sale.tipMinor || this.sale.roundUpSats || this.sale.roundUpMinor || this.sale.discountSats); },
     figures() { return kioskReceiptFigures(this.sale, { money: this.formatCurrency, bitcoin: this.formatSats }); },
     defaultPrimary() { return this.figures.total; },
     dateText() {
@@ -54,6 +56,7 @@ export default {
     },
   },
   methods: {
+    formatPercent,
     lineLabel(item, index) {
       return this.formatItemTotal ? this.formatItemTotal(item) : this.figures.items[index].line;
     },

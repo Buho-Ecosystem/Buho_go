@@ -172,4 +172,10 @@ export default {
   "Not worth it now": "Lohnt sich nicht",
   "Leaving now would cost more in fees than it brings back.": "Verlassen würde jetzt mehr Gebühren kosten, als es zurückbringt.",
   "Still no answer. BuhoGO keeps trying.": "Immer noch keine Antwort. BuhoGO versucht es weiter.",
+  "{wallet} cannot send while its emergency exit runs.": "{wallet} kann nicht senden, solange der Notausgang läuft.",
+  "Sending is off while this wallet's emergency exit runs.": "Senden ist aus, solange der Notausgang dieser Wallet läuft.",
+  "See the exit": "Zum Notausgang",
+  "Emergency exit running. Sending is off.": "Notausgang läuft. Senden ist aus.",
+  "Money received now stays in {wallet}. You can send it once the emergency exit is done.": "Geld, das jetzt ankommt, bleibt in {wallet}. Du kannst es senden, sobald der Notausgang abgeschlossen ist.",
+  "{wallet} has an emergency exit running. {other} pays this time.": "In {wallet} läuft ein Notausgang. Dieses Mal zahlt {other}.",
 };

@@ -303,7 +303,7 @@ const stateLabels = {
   cancelled: 'Cancelled'
 }
 const money = (amount) =>
-  formatSats(amount, wallets.useBip177Format !== false, proxy.$i18n.locale)
+  formatSats(amount, wallets.useBip177Format !== false)
 const shortName = (pubkey) => `${pubkey.slice(0, 8)}…`
 const contactOf = (pubkey) => addressBook.findContactByPubkey(pubkey)
 const nameOf = (pubkey) => contactOf(pubkey)?.name || shortName(pubkey)

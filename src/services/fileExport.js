@@ -38,6 +38,7 @@ export const MIME = Object.freeze({
   xml: 'application/xml',
   pdf: 'application/pdf',
   json: 'application/json',
+  txt: 'text/plain',
 });
 
 /** The share plugin rejects with this message on both platforms when the user closes the sheet. */
@@ -140,17 +141,17 @@ export function canShareFile({ filename, data, mimeType }) {
 /**
  * Offer the file to another app through the system share sheet.
  *
- * @param {ExportFile & { title?: string }} file
+ * @param {ExportFile & { title?: string, text?: string }} file `title` is what a mail app takes as the subject, `text` as the message
  * @returns {Promise<{ shared: boolean }>} `shared: false` means the user
  *   closed the sheet. Anything else that goes wrong rejects.
  */
-export async function shareFile({ filename, data, mimeType, title }) {
+export async function shareFile({ filename, data, mimeType, title, text }) {
   const name = safeFilename(filename);
   const bytes = toBytes(data);
 
   if (!isNative()) {
     try {
-      await navigator.share({ title: title || name, files: [new File([bytes], name, { type: mimeType })] });
+      await navigator.share({ title: title || name, ...(text && { text }), files: [new File([bytes], name, { type: mimeType })] });
       return { shared: true };
     } catch (err) {
       if (err?.name === 'AbortError') return { shared: false };
@@ -171,7 +172,7 @@ export async function shareFile({ filename, data, mimeType, title }) {
   });
 
   try {
-    await Share.share({ title: title || name, files: [uri], dialogTitle: title || name });
+    await Share.share({ title: title || name, ...(text && { text }), files: [uri], dialogTitle: title || name });
     return { shared: true };
   } catch (err) {
     if (err?.message === SHARE_CANCELED) return { shared: false };

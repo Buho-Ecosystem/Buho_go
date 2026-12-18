@@ -92,7 +92,6 @@
               :fiat-code="fiatCode.toLowerCase()"
               :fiat-rate="rate"
               :disabled="submitting"
-              :locale="$i18n.locale"
               :bip177="bip177"
               :exact-sats="totalSats"
               scroll-content
@@ -317,6 +316,7 @@
 
 <script setup>
 import { computed, getCurrentInstance, nextTick, reactive, ref } from 'vue'
+import { formatFiatAmount, formatNumber } from '../../utils/amountFormatting.js'
 import { Icon } from '@iconify/vue'
 import AmountKeypad from '../AmountKeypad.vue'
 import ContactAvatar from '../AddressBook/ContactAvatar.vue'
@@ -366,15 +366,11 @@ const firstName = (name) =>
   String(name || '')
     .trim()
     .split(/\s+/)[0]
-const decimal = (amount) =>
-  Number(amount || 0).toLocaleString(proxy.$i18n.locale)
-const money = (amount) => formatSats(amount, props.bip177, proxy.$i18n.locale)
+const decimal = (amount) => formatNumber(amount)
+const money = (amount) => formatSats(amount, props.bip177)
 const fiat = (amount) =>
   rate.value
-    ? new Intl.NumberFormat(proxy.$i18n.locale, {
-        style: 'currency',
-        currency: props.fiatCode
-      }).format((amount / 100_000_000) * rate.value)
+    ? formatFiatAmount((amount / 100_000_000) * rate.value, props.fiatCode)
     : '--'
 const displayTotal = computed(() =>
   props.repayment ? totalSats.value : allocation.value.collectSats
@@ -445,10 +441,7 @@ function fieldValue(pubkey) {
   if (activeAmount.value === pubkey || amount == null)
     return draft.inputs[pubkey] || ''
   return draft.inFiat
-    ? ((amount / 100_000_000) * rate.value).toLocaleString(proxy.$i18n.locale, {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2
-      })
+    ? formatNumber((amount / 100_000_000) * rate.value, { digits: 2 })
     : decimal(amount)
 }
 function focusAmount(pubkey, event) {

@@ -64,9 +64,10 @@
           class="speed-card"
           :class="{
             'speed-card--selected': selectedSpeed === opt.id,
-            'speed-card--recommended': opt.id === 'medium'
+            'speed-card--recommended': opt.id === 'medium',
+            'speed-card--unavailable': opt.unavailable
           }"
-          :disabled="disabled"
+          :disabled="disabled || opt.unavailable"
           @click="selectedSpeed = opt.id"
         >
           <div v-if="opt.id === 'medium'" class="speed-recommended">{{ $t('Recommended') }}</div>
@@ -120,6 +121,7 @@
 import { useWalletStore } from '../stores/wallet';
 import { formatAmount as formatAmountUtil } from '../utils/amountFormatting';
 import { describeL1WithdrawError } from '../utils/l1WithdrawErrors';
+import { speedsLeavingEnough } from '../utils/bitcoinDust.js';
 
 export default {
   name: 'OnchainFeePanel',
@@ -130,6 +132,8 @@ export default {
     /** Bare on-chain destination (BIP21 already unwrapped upstream). */
     address: { type: String, required: true },
     availableBalance: { type: Number, default: 0 },
+    /** The least this address can be sent (utils/bitcoinDust); 0 when not known. */
+    dustLimitSats: { type: Number, default: 0 },
     /** The request fixes the amount (bitcoin:…?amount=), so there is nothing for "Use all" to set. */
     amountFixed: { type: Boolean, default: false },
     /**
@@ -168,6 +172,11 @@ export default {
   },
 
   computed: {
+    /** The amount on the sheet is the one "Use all" set: everything is being sent. */
+    sendingAll() {
+      return this.useAllAmount !== null && this.amountSats === this.useAllAmount;
+    },
+
     selectedFee() {
       if (!this.feeQuote || !this.selectedSpeed) return null;
       return this.feeQuote[this.selectedSpeed];
@@ -192,6 +201,12 @@ export default {
     speedOptions() {
       if (!this.feeQuote) return [];
       const fmt = (sats) => this.formatAmount(sats);
+      // With everything being sent the fee comes out of it: a speed whose
+      // fee would leave the address less than it can be sent cannot be
+      // picked (utils/bitcoinDust). A typed amount pays its fee on top, so
+      // every speed stays open to it.
+      const open = this.sendingAll ? speedsLeavingEnough(this.availableBalance, this.feeQuote, this.dustLimitSats) : null;
+      const unavailable = (id) => !!open && !open.includes(id);
       // Icon vocabulary mirrors the auto-withdraw fee picker in Settings
       // so the same three speeds read identically across the app.
       return [
@@ -199,19 +214,22 @@ export default {
           id: 'slow',
           icon: 'tabler:leaf',
           label: this.$t('Economy'),
-          feeText: fmt(this.feeQuote.slow.totalFee)
+          feeText: fmt(this.feeQuote.slow.totalFee),
+          unavailable: unavailable('slow')
         },
         {
           id: 'medium',
           icon: 'tabler:scale',
           label: this.$t('Standard'),
-          feeText: fmt(this.feeQuote.medium.totalFee)
+          feeText: fmt(this.feeQuote.medium.totalFee),
+          unavailable: unavailable('medium')
         },
         {
           id: 'fast',
           icon: 'tabler:rocket',
           label: this.$t('Priority'),
-          feeText: fmt(this.feeQuote.fast.totalFee)
+          feeText: fmt(this.feeQuote.fast.totalFee),
+          unavailable: unavailable('fast')
         }
       ];
     }
@@ -306,11 +324,19 @@ export default {
         if (!provider?.getWithdrawalFeeQuote) throw new Error('Withdrawal not supported');
         const everything = await provider.getWithdrawalFeeQuote(balance, address, { wholeBalance: true });
         if (!current()) return;
-        const amountSats = balance - everything[speed].totalFee;
-        if (amountSats <= 0) {
+        // The speed chosen may cost so much that less is left than the
+        // address can be sent. Then the fastest speed that still leaves
+        // enough is taken instead; with none, the fee takes everything.
+        const enough = speedsLeavingEnough(balance, everything, this.dustLimitSats);
+        if (!enough.length) {
           this.useAllNote = this.$t('Your balance does not cover the fee.');
           return;
         }
+        if (!enough.includes(speed)) {
+          this.selectedSpeed = enough[0];
+          return this.useAll();
+        }
+        const amountSats = balance - everything[speed].totalFee;
         const quote = await provider.getWithdrawalFeeQuote(amountSats, address);
         if (!current()) return;
         // "All" is said only of figures the wallet stands by: two quotes that
@@ -496,6 +522,8 @@ export default {
 
 .speed-card:active:not(:disabled) { transform: scale(0.98); }
 .speed-card:disabled { opacity: 0.6; cursor: not-allowed; }
+/* A speed whose fee would leave the address too little: plainly not on offer. */
+.speed-card--unavailable:disabled { opacity: 0.32; }
 
 .speed-card--selected {
   border-color: var(--brand-accent);

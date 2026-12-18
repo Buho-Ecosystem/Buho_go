@@ -24,6 +24,9 @@ export default defineConfig((ctx) => {
       // 'launch' lets the launch frame and Android's splash go once the first
       // screen has painted, unless home takes the launch over itself.
       'launch',
+      // 'support-log' starts the log a person can hand to support, early, so
+      // what goes wrong in the boots below is already in it.
+      'support-log',
       'axios',
       'i18n',
       'toasts',
@@ -33,6 +36,9 @@ export default defineConfig((ctx) => {
       // reads them (the kiosk guard, screen privacy, the boot tasks below, the
       // first screen); until it has, the store refuses to save.
       'wallet-store',
+      // 'support-log-wallets' adds the wallets' connections and the payments'
+      // ends to the support log.
+      'support-log-wallets',
       'kiosk',
       'kiosk-payments',
       // 'secure-screen' reconciles the Pinia screen-privacy field
@@ -62,6 +68,10 @@ export default defineConfig((ctx) => {
       // 'emergency-exit' resumes any exit in progress: chain checks and the
       // next package broadcasts, independent of Spark being reachable.
       'emergency-exit',
+      // 'open-sends' finds out how a payment ended whose answer never came
+      // (the app went to the background or was closed mid-send). It only
+      // asks the wallets; it never sends.
+      'open-sends',
       ctx.mode.capacitor ? 'deep-links' : '',
       ctx.mode.capacitor ? 'nfc' : '',
       ctx.dev ? 'audit' : ''

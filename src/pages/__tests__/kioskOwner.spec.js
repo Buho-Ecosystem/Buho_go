@@ -4,8 +4,12 @@ import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
 import * as Vue from 'vue';
 import * as merchantUtils from '../../utils/kioskMerchant.js';
+import * as kioskDiscount from '../../utils/kioskDiscount.js';
+import * as kioskIcons from '../../utils/kioskIcons.js';
+import * as kioskDiscountLabel from '../../utils/kioskDiscountLabel.js';
 import * as capabilities from '../../utils/walletCapabilities.js';
 import * as amountFormatting from '../../utils/amountFormatting.js';
+import * as paymentAmountInput from '../../utils/paymentAmountInput.js';
 
 const script = readFileSync(new URL('../KioskModePage.vue', import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
 const { code } = transformSync(script, { format: 'cjs' });
@@ -40,6 +44,7 @@ async function mountOwner(ctx, { enabled = true, setupCompleted = enabled, walle
     '@iconify/vue': { Icon: stub },
     quasar: { async copyToClipboard(text) { calls.push(['copy', text]); } },
     '../utils/amountFormatting.js': amountFormatting,
+    '../utils/paymentAmountInput.js': paymentAmountInput,
     '../utils/share.js': { shareContent: async () => ({ success: false, reason: 'unsupported' }) },
     '../services/fileExport.js': { async saveFile(file) { calls.push(['save', file]); } },
     '../composables/useKioskPayments.js': { useKioskPayments: () => ({ ready: Promise.resolve(), async resume(id) { calls.push(['resume', id]); } }) },
@@ -49,7 +54,7 @@ async function mountOwner(ctx, { enabled = true, setupCompleted = enabled, walle
     '../utils/walletCapabilities.js': capabilities,
     '../utils/walletNames.js': { walletTypeLabel: value => value.type },
     '../utils/fiatCurrencies.js': { SELECTABLE_FIAT_CURRENCIES: ['EUR', 'USD'] },
-    '../utils/kioskMerchant.js': merchantUtils,
+    '../utils/kioskMerchant.js': merchantUtils, '../utils/kioskIcons.js': kioskIcons, '../components/kiosk/KioskIconPicker.vue': {}, '../utils/kioskDiscount.js': kioskDiscount, '../utils/kioskDiscountLabel.js': kioskDiscountLabel, '../components/kiosk/KioskProductDiscountFields.vue': {},
     '../utils/autoTransferCopy.js': { destinationLabel: () => '', statusText: () => ({ text: '' }) },
     '../directives/balanceUpdating.js': { default: {} },
   };

@@ -71,6 +71,8 @@
                 <span class="switch-sr-only">{{ connected(wallet.id) ? $t('Online') : store.connectionEnded[wallet.id] ? $t('Connection ended') : $t('Offline') }}</span>
               </div>
               <WalletTypeChip :type="wallet.type" class="switch-type-chip" />
+              <!-- Sending from this wallet is off until its exit is done. -->
+              <div v-if="store.exitingWalletIds.includes(wallet.id)" class="switch-exit">{{ $t('Emergency exit running') }}</div>
               <div
                 v-balance-updating="isRefreshPending(wallet.id)"
                 class="switch-balance"
@@ -521,6 +523,14 @@ body.body--light .switch-avatar-arkade {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+.switch-exit {
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #B45309;
+}
+.body--dark .switch-exit { color: #F59E0B; }
+
 .switch-type-chip {
   margin: 2px 0 4px;
 }

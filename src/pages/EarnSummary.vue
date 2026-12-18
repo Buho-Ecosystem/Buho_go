@@ -78,7 +78,7 @@
         </div>
         <div class="stat-info">
           <div class="stat-value" :class="$q.dark.isActive ? 'text-white' : 'text-dark'">
-            {{ earnStore.overallProgress }}%
+            {{ formatPercent(earnStore.overallProgress) }}
           </div>
           <div class="stat-label">{{ $t('completed') }}</div>
         </div>
@@ -226,7 +226,7 @@
 <script>
 import { useEarnStore, isPayoutsPaused } from '../stores/earn'
 import { useWalletStore } from '../stores/wallet'
-import { formatAmount } from '../utils/amountFormatting.js'
+import { formatAmount, formatPercent } from '../utils/amountFormatting.js'
 import { findEarnPayoutWallet, getEarnPayoutWallets } from '../utils/earnWallets'
 import EarnBottomNav from '../components/EarnBottomNav.vue'
 
@@ -257,6 +257,7 @@ export default {
     await this.earnStore.initialize()
   },
   methods: {
+    formatPercent,
     /** An amount with its unit, as Settings writes it: "₿ 1,234" or "1,234 sats". */
     amountText(sats) {
       return formatAmount(sats || 0, this.walletStore.useBip177Format !== false)

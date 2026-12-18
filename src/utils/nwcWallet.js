@@ -239,6 +239,15 @@ export function readInvoice(invoice) {
 }
 
 /**
+ * What an invoice about to be paid can be looked up by later, for the open
+ * sends ledger (stores/openSends): its payment hash, and when it expires (ms).
+ */
+export function openSendFactsOf(invoice) {
+  const read = readInvoice(invoice);
+  return { paymentHash: read?.paymentHash || null, expiresAt: read?.expiresAt ? read.expiresAt * 1000 : null };
+}
+
+/**
  * The payment hash of a NIP-47 transaction record (a list or lookup row, a
  * make_invoice answer, a notification). The invoice decides: the receiver
  * signed it, and the hash is written in it. The record's own `payment_hash`

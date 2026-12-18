@@ -13,6 +13,9 @@ import { transformSync } from 'esbuild'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import * as Vue from 'vue'
 import * as amountFormatting from '../../utils/amountFormatting.js'
+import * as amountSwitch from '../../utils/amountSwitch.js'
+import * as openSends from '../../utils/openSends.js'
+import * as nwcWalletUtils from '../../utils/nwcWallet.js'
 import * as paymentAmountInput from '../../utils/paymentAmountInput.js'
 import * as payingWallets from '../../utils/payingWallets.js'
 import * as paymentOutcome from '../../utils/paymentOutcome.js'
@@ -54,7 +57,9 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store 
     ...provider,
   }
   const walletStore = Vue.reactive({
-    activeWalletId: 'wallet', activeWalletType: type,
+    activeWalletId: 'wallet', activeWalletType: type, exitingWalletIds: [],
+    // The store's tracked send, with the record's id as the wallet's payment key.
+    trackedSend: (send, pay) => pay({ key: `key:${send.target.kind}:${send.target.value}:${send.amountSats}`, noteInvoice() {} }),
     isActiveWalletSpark: type === 'spark', isActiveWalletArkade: type === 'arkade',
     balances: { wallet: balance }, connectedWallets: [],
     preferredFiatCurrency: 'EUR', useBip177Format: true,
@@ -71,17 +76,21 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store 
     '../utils/lud23.js': { assertPaymentInput() {} },
     '../utils/paymentAmountInput.js': paymentAmountInput,
     '../utils/amountFormatting.js': amountFormatting,
+    '../utils/amountSwitch.js': amountSwitch,
+    '../utils/openSends.js': openSends,
+    '../utils/nwcWallet.js': nwcWalletUtils,
     '../utils/payingWallets.js': payingWallets,
     '../utils/paymentOutcome.js': paymentOutcome,
     '../utils/fiatRates.js': { fiatRatesService: { freshRate: () => 0, convertFiatToSatsSync: () => null, formatSatsAsFiat: () => '', getRates: async () => ({}) } },
     '../utils/walletCapabilities': walletCapabilities,
     '../stores/wallet': { useWalletStore: () => walletStore },
-    '../stores/addressBook': { useAddressBookStore: () => ({ entries: [], initialize: async () => {}, isEntryPayable: () => true, updateLastUsed: async () => {} }) },
+    '../stores/addressBook': { useAddressBookStore: () => ({ entries: [], initialize: async () => {}, isEntryPayable: () => true, recordPayment: async () => {} }) },
     '../stores/transactionMetadata': { useTransactionMetadataStore: () => ({ enqueuePendingContactLink: async () => {} }) },
     '../utils/lightning.js': { default: class {} },
     '../utils/lnurlPay.js': {
       lightningAddressUrl: (address) => `https://example.com/${address}`,
       fetchPayRequest: async () => ({}),
+      fetchAddressPayRequest: async (address) => ({ payRequest: {}, address }),
       linkAmountSats: (_request, sats) => sats,
       requestPayInvoice: async (_request, { amountSats }) => ({ pr: `invoice-${amountSats}`, amountSats, successAction: null }),
     },
@@ -164,8 +173,10 @@ test('the review shows the real on-chain quote and the limit each address paymen
   assert.deepEqual(h.paid('withdrawToL1')[0][1], {
     amountSats: 20_000, destinationAddress: 'bc1-bob', speed: 'medium',
     feeQuoteId: `quote-${asked}`, feeAmountSats: 1901, deductFeeFromWithdrawalAmount: false,
+    // Each row is handed over under its own payment's key (services/trackedSend).
+    idempotencyKey: 'key:bitcoin:bc1-bob:20000',
   })
-  assert.deepEqual(h.paid('payLightningAddress')[0].slice(1), ['ann@example.com', 500])
+  assert.deepEqual(h.paid('payLightningAddress')[0].slice(1), ['ann@example.com', 500, '', null, { idempotencyKey: 'key:address:ann@example.com:500' }])
   assert.equal(h.state.totalSent, 20_500)
 
   // A wallet that cannot say what a payment costs says so in words: no figure is made up.

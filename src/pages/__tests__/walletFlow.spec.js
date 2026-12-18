@@ -14,12 +14,17 @@ import * as errorOrigin from '../../utils/errorOrigin.js';
 import * as branta from '../../utils/branta.js';
 import * as brantaReview from '../../services/brantaVerification.js';
 import * as payAgain from '../../utils/payAgain.js';
+import * as contactAddress from '../../utils/contactAddress.js';
 import * as recipientPayments from '../../services/recipientPayments.js';
 import * as haptics from '../../utils/haptics.js';
 import * as nwcErrors from '../../utils/nwcErrors.js';
 import * as paymentOutcome from '../../utils/paymentOutcome.js';
 import * as nwcAtRest from '../../utils/nwcAtRest.js';
 import * as nwcWallet from '../../utils/nwcWallet.js';
+import * as openSendRules from '../../utils/openSends.js';
+import * as useAllRules from '../../utils/useAll.js';
+import * as bitcoinDust from '../../utils/bitcoinDust.js';
+import { trackedSendsFor } from '../../stores/__tests__/openSendsHarness.js';
 import * as nwcReceive from '../../services/nwcReceive.js';
 import { profileInvoiceFixture } from '../../../scripts/fixtures/profileInvoice.mjs';
 import * as userErrors from '../../utils/userErrors.js';
@@ -54,6 +59,7 @@ const component = (dependencies = {}) => evaluate('../Wallet.vue', {
   '../stores/autoWithdraw': { useAutoWithdrawStore: () => ({ getConfig: () => null, checkAndExecute() {} }) },
   '../utils/fiatRates': { fiatRatesService: { convertSatsToFiat: async () => null } },
   '../utils/payAgain.js': payAgain,
+  '../utils/contactAddress.js': contactAddress,
   '../utils/payingWallets.js': payingWallets,
   '../utils/refundAddress.js': refundAddress,
   '../utils/lud18.js': lud18,
@@ -63,6 +69,11 @@ const component = (dependencies = {}) => evaluate('../Wallet.vue', {
   '../utils/haptics.js': haptics,
   '../utils/nwcErrors.js': nwcErrors,
   '../utils/paymentOutcome.js': paymentOutcome,
+  // What a payment is written down as before its wallet is asked (services/trackedSend).
+  '../utils/openSends.js': openSendRules,
+  '../utils/useAll.js': useAllRules,
+  '../utils/bitcoinDust.js': bitcoinDust,
+  '../utils/nwcWallet.js': nwcWallet,
     '../utils/userErrors.js': userErrors,
   '../services/paymentNotifications.js': { isInternalRoute: (route) => typeof route === 'string' && route.startsWith('/') && !route.startsWith('//') },
   ...dependencies,
@@ -298,7 +309,7 @@ test('pending service sends retain payment identity without offering completed-p
     const vm = { ...methods, $t: t, canConfirmPayment: true,
       payerRule: refundAddress.payerAddressRule(null), refundAddress: null,
       pendingPayment: { type: 'lnurl_pay', lnurl: 'https://coffee.example/pay', amount: 100 },
-      walletStore: { activeWalletType: 'spark', showPaymentError: error => assert.fail(error.message) }, activeWallet: { id: 'A' },
+      walletStore: { activeWalletType: 'spark', showPaymentError: error => assert.fail(error.message), ...trackedSendsFor() }, activeWallet: { id: 'A' },
       addressBookStore: { findContactByAddress: () => null },
       transactionMetadataStore: { enqueuePendingContactLink: async value => queued.push(value) },
       sendSparkPayment: async () => ({ id: 'payment-1', status, payLink: 'https://coffee.example/pay', serviceMeta: { description: 'Coffee', identifier: 'alice@coffee.example' } }),
@@ -390,6 +401,15 @@ test('a service profile groups payments to both its identifier and original pay 
   };
   await vm.loadHistory();
   assert.deepEqual(vm.history.map(tx => tx.id).sort(), ['identifier', 'link']);
+});
+
+test('a contact\'s payments show their amounts in the chosen Bitcoin format', () => {
+  const calls = [];
+  const formatAmountWithPrefix = (...args) => { calls.push(args); return '₿ 21,000'; };
+  const profile = evaluate('../ContactProfilePage.vue', { '../utils/amountFormatting.js': { formatAmountWithPrefix } }).default;
+  const vm = { walletStore: { useBip177Format: true } };
+  assert.equal(profile.methods.formatSats.call(vm, 21000), '₿ 21,000');
+  assert.deepEqual(calls, [[21000, true, '']]);
 });
 
 test('contact history reloads when a wallet connects after the page opened, and per contact', () => {
@@ -634,6 +654,8 @@ function payingHarness({ wallets = PAY_WALLETS, active = 'biz', funds = PAY_FUND
     switchActiveWallet: async () => assert.fail('"Pay with" must never switch the active wallet'),
     setActiveWallet: async () => assert.fail('"Pay with" must never switch the active wallet'),
     showPaymentError: error => assert.fail(`unexpected payment error: ${error.message}`),
+    // The store's tracked send over a real ledger (stores/openSends.js): `openSends` is that ledger.
+    ...trackedSendsFor(),
   };
   const options = component({
     '../utils/payingWallets.js': payingWallets,
@@ -1242,6 +1264,35 @@ test('Pay with: an untouched payment goes through the active wallet exactly as b
   assert.equal(store.activeWalletId, 'personal');
 });
 
+test('a Bitcoin address that was paid is offered as a contact and linked by its payment id alone; a checkout\'s is not', async () => {
+  const address = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
+  const pay = async (payment) => {
+    const harness = payingHarness({ active: 'ark', deps: { '../utils/bip21.js': bip21Helpers } });
+    const { vm, store, providerFor } = harness;
+    store.ensureArkadeConnected = async () => ({ ...providerFor('ark'), offboardToBitcoin: async () => ({ id: 'txid-1', status: 'completed' }) });
+    Object.assign(vm, { pendingPayment: { type: 'bitcoin_address', bitcoinAddress: address, amount: 2100, ...payment } });
+    vm.arkadeFeeQuote = { walletId: 'ark', address, amount: 2100, fee: 130, total: 2230 };
+    await quietly(() => vm.confirmPayment());
+    return harness;
+  };
+
+  const plain = await pay({});
+  assert.equal(plain.sent.success.showSaveContact, true);
+  assert.deepEqual([plain.vm.saveContactData.address, plain.vm.saveContactData.addressType, plain.vm.saveContactData.transactionId], [address, 'bitcoin', 'txid-1']);
+  plain.vm.addressBookStore.addEntry = async entry => ({ id: 'contact-1', ...entry });
+  const recorded = [];
+  plain.vm.addressBookStore.recordPayment = async id => { recorded.push(id); };
+  plain.vm.saveContactData.name = 'Oma';
+  const before = plain.sent.links.length;
+  await plain.vm.saveRecipientAsContact();
+  const link = plain.sent.links[before];
+  assert.deepEqual([link.contactId, link.recipientAddress, link.transactionId], ['contact-1', address, 'txid-1'], 'only that payment can carry the new contact');
+  assert.deepEqual(recorded, ['contact-1'], 'just paid: Quick pay counts it');
+
+  const checkout = await pay({ bip21: { address, amount: '0.000021' } });
+  assert.equal(checkout.sent.success.showSaveContact, false, 'an order\'s address is never a contact');
+});
+
 test('Pay with: transaction metadata is written against the wallet that paid', async () => {
   const { vm, sent } = payingHarness({ active: 'biz' });
   Object.assign(vm, { pendingPayment: lnAddressPayment(), sendingWalletId: 'lnb', paymentAmount: '2500' });
@@ -1456,7 +1507,7 @@ test('Pay with: on-chain sends are the paying Spark wallet\'s, not the active on
   await vm.executeSparkL1Withdrawal(5000);
   assert.deepEqual(callsTo(calls, 'ensureSparkConnected'), [['personal', 'ensureSparkConnected']]);
   assert.deepEqual(callsTo(calls, 'withdrawToL1'), [['personal', 'withdrawToL1', 'bc1qxyz', 5000]]);
-  assert.deepEqual(monitored, [['req-1', 'personal']], 'the paying wallet watches its own withdrawal');
+  assert.deepEqual(monitored, [['req-1', 'personal', null]], 'the paying wallet watches its own withdrawal (no saved contact to date)');
   // Pay again: its own link, waiting for the withdrawal's id.
   const [link] = sent.links;
   assert.deepEqual({ ...link, payAgain: { ...link.payAgain, proof: undefined } }, {
@@ -2381,4 +2432,67 @@ test('a Bitcoin-address payment whose outcome nobody told is never offered a sec
   assert.equal(shown[1], 'Payment not confirmed');
   assert.equal(resets.length, 1, 'no slide for a payment that may have left');
   assert.deepEqual([vm.showSendSheet, vm.pendingPayment, vm.isSendingPayment], [false, null, false]);
+});
+
+test('"Use all": each kind of wallet gives the amount it can stand by, and a tap that finds none says so off the sheet', async () => {
+  const { methods, computed } = component();
+  const said = [];
+  const written = [];
+  const sheet = (over) => {
+    const vm = {
+      ...methods, $t: t, $q: { notify: ({ message }) => said.push(message) }, $refs: { sendSheetRef: { setAmountSats: (sats) => written.push(sats) } },
+      useAllBusy: false, sendInFlight: () => false, paymentIntent: null, payerWalletId: 'w', getSendingWallet: () => ({ id: 'w', name: 'Savings' }),
+      paymentSheetProps: { amount: { mode: 'free' } }, sendingWalletBalance: 34_345,
+      walletStore: { useBip177Format: true, refreshBalance: async () => true }, ...over,
+    };
+    for (const name of ['useAllPlanNow', 'sendUseAll']) Object.defineProperty(vm, name, { get: computed[name].bind(vm) });
+    return vm;
+  };
+  const tap = async (over) => { written.length = 0; said.length = 0; const vm = sheet(over); await vm.onUseAll(); return { written: [...written], said: [...said], shown: vm.sendUseAll }; };
+
+  // Spark to a Spark address: everything. To an address: the fee allowance stays behind.
+  const spark = { getSendingWalletType: () => 'spark' };
+  assert.deepEqual((await tap({ ...spark, pendingDestinationType: 'spark', pendingPayment: { sparkAddress: 'spark1x' } })).written, [34_345]);
+  assert.deepEqual((await tap({ ...spark, pendingDestinationType: 'lightning_address', pendingPayment: { lightningAddress: 'a@b.c' } })).written, [34_004]);
+  // The recipient's own maximum caps it.
+  assert.deepEqual((await tap({ ...spark, pendingDestinationType: 'lightning_address', pendingPayment: { lightningAddress: 'a@b.c' }, paymentSheetProps: { amount: { mode: 'range', minSats: 1, maxSats: 20_000 } } })).written, [20_000]);
+  // Spark and an invoice without an amount: the wallet's own quote, asked twice.
+  const quoted = [];
+  const sparkQuote = { ensureSparkConnected: async () => ({ getLightningSendFeeEstimate: async (invoice, sats) => { quoted.push(sats); return { estimatedFeeSats: sats === 34_345 ? 122 : 121 }; } }) };
+  assert.deepEqual((await tap({ ...spark, pendingDestinationType: 'amountless_invoice', pendingPayment: { invoice: 'lnbc1' }, walletStore: { refreshBalance: async () => true, ...sparkQuote } })).written, [34_223]);
+  assert.deepEqual(quoted, [34_345, 34_223]);
+
+  // LNbits: fitted to the reserve its server states for an invoice, asked for without a note or payer details.
+  const asked = [];
+  const lnbits = {
+    getSendingWalletType: () => 'lnbits', pendingDestinationType: 'lightning_address', pendingPayment: { lightningAddress: 'a@b.c' },
+    fetchLightningAddressInvoice: async (...args) => { asked.push(args); return { pr: `invoice-${args[1]}` }; },
+    walletStore: { refreshBalance: async () => true, ensureLNBitsConnected: async () => ({ getFeeReserveSats: async () => 345 }) },
+  };
+  assert.deepEqual((await tap(lnbits)).written, [34_000]);
+  assert.deepEqual(asked, [['a@b.c', 34_345, null], ['a@b.c', 34_000, null]]);
+  // A server that states no reserve: no amount is stood by, and it is said off the sheet.
+  const silent = await tap({ ...lnbits, walletStore: { refreshBalance: async () => true, ensureLNBitsConnected: async () => ({ getFeeReserveSats: async () => null }) } });
+  assert.deepEqual(silent.written, []);
+  assert.deepEqual(silent.said, ['The amount for your whole balance could not be confirmed. Try again, or enter an amount.']);
+
+  // A connected wallet decides its own fee: the app's allowance stays behind.
+  assert.deepEqual((await tap({ getSendingWalletType: () => 'nwc', pendingDestinationType: 'lightning_address', pendingPayment: { lightningAddress: 'a@b.c' } })).written, [34_004]);
+
+  // Arkade: an Arkade address costs nothing; a Bitcoin address by its quote.
+  const arkade = { getSendingWalletType: () => 'arkade' };
+  assert.deepEqual((await tap({ ...arkade, pendingDestinationType: 'arkade', pendingPayment: { arkadeAddress: 'ark1x' } })).written, [34_345]);
+  const offboard = { refreshBalance: async () => true, ensureArkadeConnected: async () => ({ getBitcoinSendFeeEstimate: async ({ amount }) => ({ fee: 400, amount, total: amount + 400 }) }) };
+  assert.deepEqual((await tap({ ...arkade, pendingDestinationType: 'bitcoin', pendingPayment: { bitcoinAddress: 'bc1q' }, walletStore: offboard })).written, [33_945]);
+  // A fee above the balance: said, not written.
+  const tooSmall = await tap({ ...arkade, pendingDestinationType: 'bitcoin', pendingPayment: { bitcoinAddress: 'bc1q' }, sendingWalletBalance: 300, walletStore: offboard });
+  assert.deepEqual([tooSmall.written, tooSmall.said], [[], ['Your balance does not cover the fee.']]);
+
+  // Nothing to send: greyed out, and a tap says why. A fixed amount has no "Use all" at all, nor has the till.
+  const empty = await tap({ ...spark, pendingDestinationType: 'spark', pendingPayment: { sparkAddress: 'spark1x' }, sendingWalletBalance: 0 });
+  assert.equal(empty.shown.ready, false);
+  assert.deepEqual([empty.written, empty.said], [[], ['There is nothing in {wallet} to send.'.replace('{wallet}', 'Savings')]]);
+  assert.equal(sheet({ ...spark, pendingDestinationType: 'lightning', pendingPayment: { invoice: 'lnbc1' }, paymentSheetProps: { amount: { mode: 'fixed', fixedSats: 2400 } } }).sendUseAll, null);
+  assert.equal(sheet({ ...spark, pendingDestinationType: 'lightning_address', pendingPayment: { lightningAddress: 'a@b.c' }, paymentIntent: { context: 'kiosk-withdraw' } }).sendUseAll, null);
+  assert.equal(sheet({ ...spark, pendingDestinationType: 'bitcoin', pendingPayment: { bitcoinAddress: 'bc1q' } }).sendUseAll, null, 'the Bitcoin-address panel brings its own');
 });

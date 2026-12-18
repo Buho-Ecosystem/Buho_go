@@ -47,7 +47,7 @@ function controller(input = {}, { readiness = Promise.resolve(), detected } = {}
   const walletStore = {
     wallets: [activeWallet, { id: 'travel', name: 'Travel', type: 'lnbits' }],
     activeWalletId: 'home', activeWallet, activeWalletType: 'spark',
-    balances: { home: 100000, travel: 100000 }, connectionStates: {},
+    balances: { home: 100000, travel: 100000 }, connectionStates: {}, exitingWalletIds: [],
     whenHydrated: () => readiness,
     initialize: () => { throw new Error('recipient preparation must not wait for all provider connections') },
     getDisplayBalance: () => ({ known: true, balance: 100000, isCached: false }),
@@ -194,7 +194,7 @@ test('a default wallet that is gone is forgotten; a blocked one stays selected; 
 })
 
 test('a default wallet that cannot reach this kind of destination steps aside, and one line says who pays', () => {
-  const { vm, paymentPreferences } = controller()
+  const { vm, paymentPreferences, walletStore } = controller()
   paymentPreferences.setPreferred('travel')
   vm.pendingDestinationType = 'spark_address'
   vm.pendingPayment = { type: 'spark_address', amount: 25000 }
@@ -213,6 +213,12 @@ test('a default wallet that cannot reach this kind of destination steps aside, a
   vm.sendingWalletId = vm.chooseSendingWalletId('lightning')
   assert.equal(vm.sendingWalletId, 'travel')
   assert.equal(vm.paymentSheetWalletNotice, '')
+  // The default wallet's emergency exit is under way: it sits out, and the line says so.
+  walletStore.exitingWalletIds = ['travel']
+  vm.sendingWalletId = vm.chooseSendingWalletId('lightning')
+  assert.equal(vm.sendingWalletId, 'home')
+  assert.equal(vm.paymentSheetWalletNotice, '{wallet} has an emergency exit running. {other} pays this time.')
+  walletStore.exitingWalletIds = []
 })
 
 test('picking a wallet in the sheet is remembered for the default offer; a refused pick is not', () => {

@@ -421,7 +421,7 @@ export default {
       const day = this.relativeDay(at);
       return day === this.$t('today') ? `${day} ${formatTime(at, this.$i18n.locale)}` : day;
     },
-    num(value) { return formatSats(value, this.$i18n.locale); },
+    num(value) { return formatSats(value); },
     /** An amount with its unit, as Settings writes it: "₿ 1,234" or "1,234 sats". */
     sats(value) { return formatAmount(Math.round(Number(value) || 0), this.wallet.useBip177Format !== false); },
     day(timestamp) { return timestamp ? formatDay(timestamp, this.$i18n.locale) : ''; },

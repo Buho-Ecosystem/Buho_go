@@ -34,7 +34,7 @@ import PaymentConfirmation from './PaymentConfirmation.vue';
 import { useWalletStore } from '../stores/wallet';
 import { useUnseenReceiptsStore } from '../stores/unseenReceipts.js';
 import { i18n } from '../boot/i18n.js';
-import { formatAmount } from '../utils/amountFormatting.js';
+import { formatAmount, formatFiatAmount } from '../utils/amountFormatting.js';
 import { fiatRatesService } from '../utils/fiatRates.js';
 import { haptics } from '../utils/haptics.js';
 import { isUnseenReceipt } from '../utils/unseenReceipts.js';
@@ -174,6 +174,6 @@ function fiatText(sats) {
   if (!(sats > 0)) return '';
   const code = walletStore.preferredFiatCurrency || 'USD';
   const value = fiatRatesService.convertSatsToFiatSync(sats, code);
-  return value == null ? '' : fiatRatesService.formatFiatAmount(value, code);
+  return value == null ? '' : formatFiatAmount(value, code);
 }
 </script>

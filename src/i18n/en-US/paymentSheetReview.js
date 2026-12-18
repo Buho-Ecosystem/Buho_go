@@ -10,6 +10,9 @@ export default {
   "Fees": "Fees",
   "Minimum is {amount}": "Minimum is {amount}",
   "Maximum is {amount}": "Maximum is {amount}",
+  "Between {min} and {max}": "Between {min} and {max}",
+  "At least {amount}": "At least {amount}",
+  "At most {amount}": "At most {amount}",
   "Change currency": "Change currency",
   "No current exchange rate. Enter the amount in Bitcoin.": "No current exchange rate. Enter the amount in Bitcoin.",
   "{amount} + fees": "{amount} + fees",
@@ -20,4 +23,5 @@ export default {
   "{amount} today": "{amount} today",
   "Your balance does not cover the fee.": "Your balance does not cover the fee.",
   "The amount for your whole balance could not be confirmed. Try again, or enter an amount.": "The amount for your whole balance could not be confirmed. Try again, or enter an amount.",
+  "There is nothing in {wallet} to send.": "There is nothing in {wallet} to send.",
 };

@@ -281,6 +281,7 @@ import { loadIncomingTransactions } from '../services/dm/incomingTransactions.js
 import { normalizeTx } from '../services/txNormalizer.js'
 import { i18n } from '../boot/i18n'
 import { fiatRatesService } from '../utils/fiatRates.js'
+import { approximately, formatFiatAmount } from '../utils/amountFormatting.js'
 import { onAppVisibility } from '../utils/appVisibility.js'
 import { shareContent } from '../utils/share.js'
 import { payingWalletsInStore, requestPayability } from '../utils/payingWallets.js'
@@ -345,7 +346,7 @@ export default {
     const formatFiat = (sats) => {
       try {
         const value = fiatRatesService.convertSatsToFiatSync(sats, fiatCode())
-        return value === null || value === undefined ? '' : `≈ ${fiatRatesService.formatFiatAmount(value, fiatCode())}`
+        return value === null || value === undefined ? '' : approximately(formatFiatAmount(value, fiatCode()))
       } catch {
         return ''
       }

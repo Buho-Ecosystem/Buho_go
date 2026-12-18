@@ -53,6 +53,7 @@ test('failed PIN, wallet, tip, rounding and display changes roll back their own 
     ['changeKioskPin', '9876', 'kioskPinHash'], ['setKioskWallet', 'other', 'kioskWalletId'],
     ['setKioskTipEnabled', true, 'kioskTipEnabled'], ['setKioskTipValues', [1, 2, 3], 'kioskTipValues'],
     ['setKioskRoundUpEnabled', true, 'kioskRoundUpEnabled'], ['setKioskDisplayCurrency', 'fiat', 'kioskDisplayCurrency'],
+    ['setKioskDiscount', { kind: 'percent', percent: 5 }, 'kioskDiscount'],
   ]) {
     await withoutExpectedLog(() => assert.rejects(h.store[action](argument), /quota/));
     assert.deepEqual(h.store[field], original[field], `${action} must not appear saved`);

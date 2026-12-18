@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
 import { bech32 } from 'bech32';
 import * as merchantQR from '../../utils/merchantQR.js';
+import * as amountFormatting from '../../utils/amountFormatting.js';
 import { recognizePhoneNumber, recognizePhoneNumberForCountry } from '../../services/lnAddressServices/phoneNumbers.js';
 import { scan, sendField, setClipboard, typed } from './sendSheetHarness.js';
 
@@ -380,7 +381,7 @@ function confirmSheetComputed() {
   const module = { exports: {} };
   const dependencies = {
     pinia: { mapState: () => ({}) },
-    '../utils/fiatCurrencies.js': { FIAT_SYMBOLS: { ZAR: 'R', EUR: '€' } },
+    '../utils/amountFormatting.js': amountFormatting,
   };
   new Function('require', 'module', 'exports', code)((name) => dependencies[name] || {}, module, module.exports);
   return module.exports.default.computed;
@@ -391,9 +392,11 @@ test('the till\'s rand price stays in view unless the line above already reads i
   const sheet = (facts) => zarSecondary.call({
     payment: { zarAmount: '1.00' }, fiatCurrencyCode: 'ZAR', currentCurrency: 'sats', isLocalDenomination: false, fiatEquivalent: '≈ R1.02', ...facts,
   });
+  // The till's price, written as every amount on this phone.
+  const rand = amountFormatting.formatFiatAmount(1, 'ZAR');
   assert.equal(sheet({}), '', 'in rand with rates: the line above says it');
-  assert.equal(sheet({ fiatEquivalent: '' }), 'R1.00', 'no exchange rates: the till\'s price is the one figure left');
-  assert.equal(sheet({ currentCurrency: 'zar', fiatEquivalent: '≈ 83 sats' }), 'R1.00', 'the line above in Bitcoin');
-  assert.equal(sheet({ fiatCurrencyCode: 'EUR', fiatEquivalent: '≈ €0.05' }), 'R1.00', 'another display currency');
+  assert.equal(sheet({ fiatEquivalent: '' }), rand, 'no exchange rates: the till\'s price is the one figure left');
+  assert.equal(sheet({ currentCurrency: 'zar', fiatEquivalent: '≈ 83 sats' }), rand, 'the line above in Bitcoin');
+  assert.equal(sheet({ fiatCurrencyCode: 'EUR', fiatEquivalent: '≈ €0.05' }), rand, 'another display currency');
   assert.equal(sheet({ payment: { zarAmount: null } }), '', 'no price in the code');
 });

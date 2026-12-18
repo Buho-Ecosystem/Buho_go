@@ -184,6 +184,7 @@ test('suggested amounts are the next round steps above the balance', () => {
 // ---- The words (utils/autoTransferCopy.js) ---------------------------------
 
 import { attentionCopy, destinationLabel, eventRow, formatRuleAmount, reasonText, ruleSentence, statusText, whenText } from '../autoTransferCopy.js';
+import { formatFiatAmount } from '../amountFormatting.js';
 
 const t = (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? name);
 const ctx = { t, locale: 'en-US', bip177: false, wallets: [shop, savings], now: 10_000_000 };
@@ -193,7 +194,7 @@ test('a rule reads as one sentence, in the units it was typed in', () => {
   assert.equal(ruleSentence(rule, 'Shop', ctx), 'When Shop holds more than 500,000\u00a0sats, move everything above $50.00 to Savings.');
   assert.equal(ruleSentence({ ...rule, keep: null }, 'Shop', ctx), 'When Shop holds more than 500,000\u00a0sats, move everything to Savings.');
   assert.equal(formatRuleAmount({ sats: 1234 }, { bip177: true }), '₿\u00a01,234');
-  assert.equal(formatRuleAmount({ fiat: 500, currency: 'EUR' }, { locale: 'de-DE' }).replace(/\s/g, ' '), '500,00 €');
+  assert.equal(formatRuleAmount({ fiat: 500, currency: 'EUR' }), formatFiatAmount(500, 'EUR'), 'written by the one formatter, as the phone writes money');
   assert.equal(destinationLabel({ kind: 'bitcoin', address: BTC }), 'bc1qxy2k…hx0wlh');
   assert.equal(destinationLabel({ kind: 'lightning', address: LN, name: 'Satoshi' }), 'Satoshi');
 });

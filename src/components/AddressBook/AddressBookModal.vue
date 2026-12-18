@@ -26,6 +26,7 @@
           @click="closeModal"
           class="close-btn"
           :class="$q.dark.isActive ? 'text-white' : 'text-grey-6'"
+          :aria-label="$t('Close')"
         >
           <Icon icon="tabler:x" width="20" height="20" />
         </q-btn>
@@ -81,34 +82,15 @@
 
         <!-- MANUAL — also used for the edit flow -->
         <template v-else>
-          <!-- Static preview: the app-wide filled-bust silhouette.
-               Contacts no longer carry a color; a Nostr picture (via
-               the Search / Scan tabs) is the only way an avatar
-               personalizes. -->
+          <!-- The contact as the list will show them: their picture while
+               editing, else the first character of the name typed so far. -->
           <div class="avatar-preview">
-            <div class="preview-circle">
-              <svg class="preview-glyph" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M12 12.3a4.05 4.05 0 1 0 0-8.1 4.05 4.05 0 0 0 0 8.1Zm0 2.2c-4.3 0-7.6 2.6-8.1 6.3h16.2c-.5-3.7-3.8-6.3-8.1-6.3Z" />
-              </svg>
-            </div>
+            <ContactAvatar class="preview-avatar" :entry="previewEntry" />
           </div>
 
+          <!-- The address first: it is what makes a contact payable, and a
+               Lightning address or a payment link's label suggests the name. -->
           <div class="form-fields">
-            <div class="input-wrapper">
-              <div class="input-label" :class="$q.dark.isActive ? 'view_title_dark' : 'view_title'">
-                {{ $t('Name') }}
-              </div>
-              <input
-                v-model="formData.name"
-                type="text"
-                :placeholder="$t('Enter contact name')"
-                class="form-input"
-                :class="$q.dark.isActive ? 'form-input-dark' : 'form-input-light'"
-                ref="nameInput"
-                maxlength="50"
-              />
-            </div>
-
             <div class="input-wrapper">
               <div class="input-label-row">
                 <div class="input-label" :class="$q.dark.isActive ? 'view_title_dark' : 'view_title'">
@@ -120,14 +102,7 @@
                     class="detected-pill"
                     :class="`detected-pill--${detectedDisplayType}`"
                   >
-                    <img
-                      v-if="detectedDisplayType === 'spark'"
-                      width="11" height="11"
-                      :src="$q.dark.isActive ? '/Spark/Spark Asterisk White.svg' : '/Spark/Spark Asterisk Black.svg'"
-                      alt="Spark"
-                    />
-                    <ArkadeLogo v-else-if="detectedDisplayType === 'arkade'" variant="mark" :size="12" />
-                    <Icon v-else :icon="detectedIcon" width="12" height="12" />
+                    <PaymentMark :address-type="detectedType" :size="12" />
                     <span>{{ detectedLabel }}</span>
                   </div>
                 </transition>
@@ -146,20 +121,42 @@
                 autocapitalize="off"
                 autocorrect="off"
                 spellcheck="false"
+                :aria-invalid="addressShowsError || !!duplicateEntry"
+                aria-describedby="contact-address-helper"
               />
-              <div class="input-helper" :class="$q.dark.isActive ? 'helper-dark' : 'helper-light'">
+              <div id="contact-address-helper" class="input-helper" :class="$q.dark.isActive ? 'helper-dark' : 'helper-light'" aria-live="polite">
                 <template v-if="addressIsRequest">
                   <span>{{ $t('Review this request to share your payment address.') }}</span>
                 </template>
                 <template v-else-if="addressShowsError">
                   <Icon icon="tabler:alert-circle" width="13" height="13" />
-                  <span v-if="addressIsSparkRequest">{{ $t('This is a one-time payment request, not a lasting address. Pay it and save the contact from the payment screen instead.') }}</span>
+                  <span v-if="addressReading?.problem === 'one-time'">{{ $t('This is a one-time payment request, not a lasting address. Pay it and save the contact from the payment screen instead.') }}</span>
+                  <span v-else-if="addressReading?.problem === 'invalid'">{{ $t("This address isn't complete or has a typo. Check it and try again.") }}</span>
                   <span v-else>{{ $t("We don't recognize this as a Lightning, Spark, Bitcoin, or LNURL address") }}</span>
+                </template>
+                <template v-else-if="duplicateEntry">
+                  <Icon icon="tabler:alert-circle" width="13" height="13" />
+                  <span>{{ $t('Already saved as {name}', { name: duplicateEntry.name }) }}</span>
                 </template>
                 <template v-else>
                   <span>{{ $t('Works with a Lightning, Spark, or Bitcoin address, or an LNURL link') }}</span>
                 </template>
               </div>
+            </div>
+
+            <div class="input-wrapper">
+              <div class="input-label" :class="$q.dark.isActive ? 'view_title_dark' : 'view_title'">
+                {{ $t('Name') }}
+              </div>
+              <input
+                v-model="formData.name"
+                type="text"
+                :placeholder="$t('Enter contact name')"
+                class="form-input"
+                :class="$q.dark.isActive ? 'form-input-dark' : 'form-input-light'"
+                ref="nameInput"
+                maxlength="50"
+              />
             </div>
 
             <div class="input-wrapper">
@@ -179,32 +176,23 @@
         </template>
       </q-card-section>
 
-      <!-- Footer — only the manual / edit path needs a global Save
-           button. Search and Scan tabs ship their own save UI inside
-           the preview card. -->
-      <q-card-actions
-        v-if="showManualFooter"
-        align="right"
-        class="modal-actions"
-      >
-        <q-btn
-          flat
-          :label="$t('Cancel')"
-          @click="closeModal"
-          no-caps
-          class="cancel-btn"
-          :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-6'"
-        />
-        <q-btn
-          unelevated
-          :label="addressIsRequest ? $t('Review request') : isEditing ? $t('Update') : $t('Add')"
+      <!-- Footer: only the manual / edit path needs it; Search and Scan
+           save from their own preview card. One full-width action that
+           plainly cannot be used until the form is complete, Cancel
+           quietly beneath it. -->
+      <q-card-section v-if="showManualFooter" class="modal-actions">
+        <button
+          type="button"
+          class="form-sheet-primary save-btn"
+          :disabled="isSaving || (!isFormValid && !addressIsRequest)"
+          :aria-busy="isSaving ? 'true' : null"
           @click="saveEntry"
-          :loading="isSaving"
-          :disable="!isFormValid && !addressIsRequest"
-          class="save-btn"
-          no-caps
-        />
-      </q-card-actions>
+        >
+          <q-spinner v-if="isSaving" size="18px" :aria-hidden="true" />
+          <span>{{ addressIsRequest ? $t('Review request') : isEditing ? $t('Save') : $t('Add contact') }}</span>
+        </button>
+        <button type="button" class="cancel-btn" @click="closeModal">{{ $t('Cancel') }}</button>
+      </q-card-section>
     </q-card>
 
   </q-dialog>
@@ -216,40 +204,21 @@ import { offerAddressRequest } from '../../services/addressRequestIntake.js';
 import { useAddressRequestStore } from '../../stores/addressRequest.js';
 import { useAddressBookStore } from '../../stores/addressBook'
 import { mapActions } from 'pinia'
-import {
-  isSparkAddress,
-  isBitcoinAddress,
-  isLightningAddress,
-  isLnurl,
-  canonicalLnurl,
-  lnurlToUrl,
-  lnurlDomain,
-  isArkadeAddress,
-} from '../../utils/addressUtils.js'
-import { isSparkPaymentRequest } from '../../utils/sparkPayment.js'
+import { lnurlToUrl, lnurlDomain, stripWrapperScheme } from '../../utils/addressUtils.js'
+import { isBip21 } from '../../utils/bip21.js'
+import { readContactAddress, suggestedContactName } from '../../utils/contactAddress.js'
+import { contactSaveError } from '../../utils/contactErrors.js'
 import { fetchPayRequest } from '../../utils/lnurlPay.js'
 import { parsePayRequestMetadata, serviceTitle, normalizeServiceImage, serviceIdentity } from '../../utils/lnurlMetadata.js'
 import { useServiceImagesStore } from '../../stores/serviceImages'
 import AddContactSearch from './AddContactSearch.vue'
 import AddContactScan from './AddContactScan.vue'
-import ArkadeLogo from '../ArkadeLogo.vue'
+import ContactAvatar from './ContactAvatar.vue'
+import PaymentMark from '../PaymentMark.vue'
 
-// Order matters: Spark addresses are checked before Bitcoin because some
-// Spark prefixes share a base58-ish look and we want them claimed first.
-function detectType(address) {
-  if (!address || typeof address !== 'string') return null
-  const v = address.trim()
-  if (!v || isAddressRequest(v)) return null
-  // A Spark invoice shares the spark1… prefix but is single-use — it must
-  // never become a contact. The helper text below names it specifically.
-  if (isSparkAddress(v)) return isSparkPaymentRequest(v) ? null : 'spark'
-  if (isArkadeAddress(v)) return 'arkade'
-  if (isBitcoinAddress(v)) return 'bitcoin'
-  // LNURL static pay links — recognized as their own type for routing, but
-  // surfaced as Lightning in the pill below (see detectedType/Label/Icon).
-  if (isLnurl(v)) return 'lnurl'
-  if (isLightningAddress(v)) return 'lightning'
-  return null
+/** True for text wrapped in a payment link or URI scheme the field unwraps. */
+function isWrapped(text) {
+  return isBip21(text) || stripWrapperScheme(text) !== text.trim()
 }
 
 const TABS = [
@@ -265,7 +234,7 @@ const TABS = [
 
 export default {
   name: 'AddressBookModal',
-  components: { AddContactSearch, AddContactScan, ArkadeLogo },
+  components: { AddContactSearch, AddContactScan, ContactAvatar, PaymentMark },
   props: {
     modelValue: {
       type: Boolean,
@@ -311,6 +280,10 @@ export default {
         notes: ''
       },
       isSaving: false,
+      // The name the address suggested, and the address it came from: a
+      // suggestion follows the address until the person names them.
+      suggestedName: '',
+      nameSuggestedFor: '',
     }
   },
   setup() { return { addressRequests: useAddressRequestStore() }; },
@@ -344,8 +317,29 @@ export default {
       return this.isEditing || this.activeTab === 'manual'
     },
 
+    /** What the field holds as a contact address (utils/contactAddress). */
+    addressReading() {
+      return readContactAddress(this.formData.address)
+    },
+
     detectedType() {
-      return detectType(this.formData.address)
+      return this.addressReading?.addressType || null
+    },
+
+    /** An unchanged address of the contact being edited is not a duplicate of itself. */
+    duplicateEntry() {
+      const address = this.addressReading?.address
+      if (!address) return null
+      return useAddressBookStore().findContactByAddress(address, this.entry?.id || null)
+    },
+
+    /**
+     * A Nostr contact saved without an address can still be renamed: its
+     * address comes from their profile when they publish one.
+     */
+    editingWithoutAddress() {
+      return this.isEditing && !this.formData.address.trim()
+        && this.entry?.source === 'nostr' && !(this.entry.address || this.entry.lightningAddress)
     },
 
     /**
@@ -368,24 +362,21 @@ export default {
       return labels[this.detectedDisplayType] || ''
     },
 
-    detectedIcon() {
-      const icons = {
-        lightning: 'tabler:bolt',
-        bitcoin: 'tabler:currency-bitcoin'
-      }
-      return icons[this.detectedDisplayType] || ''
+    /** The avatar preview: the contact being edited, else what is typed so far. */
+    previewEntry() {
+      const name = this.formData.name.trim()
+      if (this.isEditing) return { ...this.entry, name: name || this.entry.name }
+      return { name, address: this.addressReading?.address || '', addressType: this.detectedType || '' }
     },
 
     addressShowsError() {
       return this.formData.address.trim().length > 0 && !this.detectedType && !this.addressIsRequest
     },
-    addressIsSparkRequest() {
-      const v = this.formData.address.trim()
-      return v.length > 0 && isSparkPaymentRequest(v)
-    },
 
     isFormValid() {
-      return this.formData.name.trim() && !!this.detectedType
+      if (!this.formData.name.trim()) return false
+      if (this.editingWithoutAddress) return true
+      return !!this.detectedType && !this.duplicateEntry
     }
   },
   watch: {
@@ -394,6 +385,18 @@ export default {
     },
     'addressRequests.state.stage'(value) {
       if (value === 'idle' && !this.addressRequests.state.presented) this.addressHandoff = false;
+    },
+    /**
+     * A pasted payment link or `lightning:` link becomes the lasting
+     * address inside it, in the field itself, so what is saved is what the
+     * person sees. The address suggests the name (utils/contactAddress):
+     * the link's label, else a Lightning address's own name.
+     */
+    'formData.address'(value) {
+      const reading = this.addressReading
+      if (!reading?.address) return
+      this.suggestName(suggestedContactName(reading), reading.address)
+      if (isWrapped(value)) this.formData.address = reading.address
     },
     show(newVal) {
       if (newVal) {
@@ -404,9 +407,7 @@ export default {
         // there is no tab bar in that mode. Resetting here keeps the next
         // open from being biased by where the previous one finished.
         this.activeTab = this.isEditing ? 'manual' : this.initialTab
-        this.$nextTick(() => {
-          this.$refs.nameInput?.focus()
-        })
+        this.$nextTick(() => this.focusManualForm())
       } else {
         this.resetForm()
       }
@@ -419,9 +420,30 @@ export default {
       if (this.activeTab === id) return
       this.activeTab = id
       this.$nextTick(() => {
-        if (id === 'manual') this.$refs.nameInput?.focus()
+        if (id === 'manual') this.focusManualForm()
         else if (id === 'search') this.$refs.searchRef?.focus?.()
       })
+    },
+
+    /** The keyboard opens where the work is: the address until there is one, then the name. */
+    focusManualForm() {
+      if (this.activeTab !== 'manual') return
+      const ref = this.isEditing || this.formData.address.trim() ? 'nameInput' : 'addressInput'
+      this.$refs[ref]?.focus()
+    },
+
+    /**
+     * Put the address's suggestion in the name field, unless the person
+     * named the contact themselves. Each address suggests once, so the
+     * unwrapped address of a link never replaces its label.
+     */
+    suggestName(suggestion, forAddress) {
+      if (!forAddress || forAddress === this.nameSuggestedFor) return
+      this.nameSuggestedFor = forAddress
+      const typed = this.formData.name.trim()
+      if (typed && typed !== this.suggestedName) return
+      this.suggestedName = suggestion
+      this.formData.name = suggestion
     },
 
     initializeForm() {
@@ -434,7 +456,7 @@ export default {
       } else {
         this.formData = {
           name: '',
-          address: detectType(this.initialAddress) ? this.initialAddress.trim() : '',
+          address: readContactAddress(this.initialAddress)?.address || '',
           notes: ''
         }
       }
@@ -446,6 +468,8 @@ export default {
         address: '',
         notes: ''
       }
+      this.suggestedName = ''
+      this.nameSuggestedFor = ''
       this.isSaving = false
       this.activeTab = 'manual'
     },
@@ -497,23 +521,22 @@ export default {
       this.isSaving = true
 
       try {
+        // The stored form: lowercase bech32, the lasting part of a link,
+        // the canonical LNURL (utils/contactAddress).
         const entryData = {
           name: this.formData.name.trim(),
-          address: this.formData.address.trim(),
-          addressType: this.detectedType,
           notes: this.formData.notes?.trim() || ''
         }
+        if (this.addressReading?.address) {
+          entryData.address = this.addressReading.address
+          entryData.addressType = this.addressReading.addressType
+        }
 
-        // A pasted pay link (LUD-11 service) is stored in its one canonical
-        // form, and the service gets one chance to describe itself (LUD-06
-        // name and logo). Best effort: no answer means the domain is the
-        // name, and nothing here ever creates an invoice.
-        if (this.detectedType === 'lnurl') {
-          const canonical = canonicalLnurl(entryData.address)
-          if (canonical) entryData.address = canonical
-          if (!this.isEditing) {
-            entryData.service = await this.describeService(entryData.address)
-          }
+        // A pasted pay link (LUD-11 service) gets one chance to describe
+        // itself (LUD-06 name and logo). Best effort: no answer means the
+        // domain is the name, and nothing here ever creates an invoice.
+        if (this.detectedType === 'lnurl' && !this.isEditing) {
+          entryData.service = await this.describeService(entryData.address)
         }
 
         let savedEntry
@@ -582,26 +605,8 @@ export default {
     },
 
     getErrorMessage(error) {
-      const msg = error.message || ''
-
-      if (msg.includes('already exists')) {
-        return {
-          title: this.$t('Contact already exists'),
-          caption: this.$t('This address is already saved in your address book')
-        }
-      }
-
-      if (msg.includes('Invalid')) {
-        return {
-          title: this.$t('Address not recognized'),
-          caption: this.$t('Please check the address and try again')
-        }
-      }
-
-      return {
-        title: this.$t("Couldn't save contact"),
-        caption: msg || this.$t('Please try again')
-      }
+      const { message, caption } = contactSaveError(error, this.$t.bind(this))
+      return { title: message, caption }
     }
   }
 }
@@ -704,30 +709,10 @@ export default {
   margin-bottom: 1.25rem;
 }
 
-/* Silhouette preview — same blue-on-pale-blue treatment as
-   ContactAvatar's fallback, purely informational (no picker behind
-   it anymore). */
-.preview-circle {
+/* ContactAvatar owns the look; the sheet only sizes it. */
+.preview-avatar {
   width: 64px;
   height: 64px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-input);
-  color: var(--text-muted);
-}
-
-.body--dark .preview-circle {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
-}
-
-.preview-glyph {
-  /* Filled marks read smaller than strokes — 52% matches the
-     reference wallet's bust-to-disc ratio. */
-  width: 52%;
-  height: 52%;
-  display: block;
 }
 
 /* Form */
@@ -892,34 +877,38 @@ export default {
 }
 
 .modal-actions {
-  padding: 1rem 1.5rem 1.5rem;
-  gap: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 1rem 1.5rem 1.25rem;
 }
 
-.cancel-btn {
-  font-family: 'Manrope', sans-serif;
-  font-size: 14px;
-  font-weight: 500;
-}
-
+/* Full width, the shared sheet button; while it cannot be used it is
+   plainly grey in both themes, never a dimmed version of the live one. */
 .save-btn {
-  height: 40px;
-  border-radius: var(--radius-xl);
-  font-family: 'Manrope', sans-serif;
-  font-size: 14px;
-  font-weight: 500;
-  padding: 0 1.5rem;
-  background: var(--gradient-green);
-  color: #FFF;
-}
-
-.body--light .save-btn {
-  background: var(--btn-neutral-bg);
-  color: var(--btn-neutral-fg);
+  width: 100%;
 }
 
 .save-btn:disabled {
-  opacity: 0.4;
+  opacity: 1;
+  background: var(--bg-input);
+  color: var(--text-muted);
+}
+
+.cancel-btn {
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 500 15px/1.3 'Manrope', sans-serif;
+  cursor: pointer;
+}
+
+.cancel-btn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 
@@ -948,7 +937,7 @@ export default {
   }
 
   .modal-actions {
-    padding: 0.75rem 1.25rem 1.25rem;
+    padding: 0.75rem 1.25rem 1rem;
   }
 
 }

@@ -99,6 +99,12 @@ test('the keypad decimal key works whatever the app language is', () => {
 
 test('a finished field parses to a number or to nothing', () => {
   assert.equal(parsePaymentAmount('2,5', { locale: 'de', precision: 2 }), 2.5)
+  // A region with a decimal mark and digits of its own: what a field writes, it reads back.
+  for (const locale of ['ar-EG', 'fa-IR', 'de', 'en-US']) {
+    assert.equal(parsePaymentAmount(draftText('2.50', { locale }), { locale, precision: 2 }), 2.5, locale)
+    assert.equal(parsePaymentAmount(draftText('1234.50', { locale, grouped: true }), { locale, precision: 2 }), 1234.5, locale)
+  }
+  assert.equal(draftText('2.50', { locale: 'ar-EG' }), '2.50')
   assert.equal(parsePaymentAmount('2.500', { locale: 'de', precision: 0 }), 2500)
   assert.equal(parsePaymentAmount('2,500', { locale: 'en-US', precision: 0 }), 2500)
   assert.equal(parsePaymentAmount('2,5', { locale: 'de', precision: 0 }), null)

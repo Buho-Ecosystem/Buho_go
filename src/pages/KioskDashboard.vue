@@ -32,6 +32,7 @@
         :amount="paymentAmount"
         :secondary="paymentShowsFiat ? displaySats(activeOrder.totalSats) : ''"
         :duplicate="!!activeOrder?.duplicatePayment"
+        :discount="discountTagOf(activeOrder)"
         :paused="showCurrentReceipt"
         :dark="$q.dark.isActive"
         :origin="paidOrigin"
@@ -45,6 +46,8 @@
           <p class="pos-qr-label">{{ $t('kiosk.waitingForPayment') }}</p>
           <div ref="paymentAmountEl" class="pos-qr-amount-lg">{{ paymentAmount }}</div>
           <small v-if="paymentShowsFiat" class="pos-state-sub">{{ displaySats(activeOrder.totalSats) }}</small>
+          <!-- The amount is lower than the bill on purpose: the discount is named here too. -->
+          <KioskDiscountTag v-if="discountTagOf(activeOrder)" class="pos-pay-discount" v-bind="discountTagOf(activeOrder)" />
         </template>
 
         <!-- The card's PIN, asked on this screen. Mounted for the whole sale
@@ -160,80 +163,19 @@
       </div>
 
       <!-- ═══ Tipping ═══ -->
-      <div v-else-if="state === 'tipping'" class="tip-screen" :class="{ 'tip-ready': tipInteractive }">
-        <div class="tip-header">
-          <span class="tip-prompt">{{ extrasTitle }}</span>
-          <div class="tip-subtotal-pill">
-            <span class="tip-subtotal-label">{{ $t('kiosk.subtotal') }}</span>
-            <span class="tip-subtotal-val">{{ displaySats(baseAmountSats) }}</span>
-          </div>
-        </div>
-        <div class="tip-body">
-          <div v-if="offersTip" class="tip-options">
-            <button
-              v-for="tip in tipOptions"
-              :key="tip.percent"
-              class="tip-opt"
-              :class="{ 'tip-opt-on': selectedTipPercent === tip.percent }"
-              :disabled="!tipInteractive"
-              @click.stop="
-                selectedTipPercent = tip.percent;
-                useRoundUp = false;
-              "
-            >
-              <span class="tip-opt-pct">{{ tip.percent }}%</span>
-              <span class="tip-opt-amt">+{{ displaySats(tip.amount) }}</span>
-            </button>
-          </div>
-          <button
-            v-if="offersRoundUp"
-            class="tip-roundup"
-            :class="{ 'tip-roundup-on': useRoundUp }"
-            :disabled="!tipInteractive"
-            @click.stop="
-              useRoundUp = !useRoundUp;
-              selectedTipPercent = 0;
-            "
-          >
-            <div class="tip-roundup-icon"><q-icon name="keyboard_double_arrow_up" size="16px" /></div>
-            <span class="tip-roundup-label">{{ $t('kiosk.roundUpTo', { amount: displaySats(roundUpValue) }) }}</span>
-            <span class="tip-roundup-val">+{{ displaySats(roundUpValue - totalBeforeRoundUp) }}</span>
-          </button>
-          <button
-            class="tip-skip"
-            :disabled="!tipInteractive"
-            @click.stop="
-              selectedTipPercent = 0;
-              useRoundUp = false;
-              confirmTip();
-            "
-          >
-            {{ extrasSkipLabel }}
-          </button>
-        </div>
-        <div class="tip-footer">
-          <div class="tip-breakdown">
-            <div class="tip-break-row">
-              <span>{{ $t('kiosk.subtotal') }}</span>
-              <span>{{ displaySats(baseAmountSats) }}</span>
-            </div>
-            <div v-if="selectedTipAmount > 0 || useRoundUp" class="tip-break-row tip-break-tip">
-              <span>{{ extraLabel }}</span>
-              <span class="tip-break-val">+{{ displaySats(finalAmountSats - baseAmountSats) }}</span>
-            </div>
-            <div class="tip-break-divider"></div>
-            <div class="tip-break-row tip-break-total">
-              <span>{{ $t('kiosk.total') }}</span>
-              <span>{{ displaySats(invoiceData?.amountSats ?? finalAmountSats) }}</span>
-            </div>
-          </div>
-          <button class="pos-primary-btn" :disabled="!tipInteractive" @click.stop="confirmTip">
-            <span>{{ $t('Confirm') }}</span>
-            <q-icon name="arrow_forward" size="18px" />
-          </button>
-          <button class="pos-secondary-btn" @click.stop="leaveTip">{{ $t('Back') }}</button>
-        </div>
-      </div>
+      <KioskTipScreen
+        v-else-if="state === 'tipping' && tipBill"
+        :bill-units="tipBill.units"
+        :fiat="tipBill.fiat"
+        :format="tipBill.format"
+        :percents="store.kioskTipValues"
+        :round-up="store.kioskRoundUpEnabled"
+        :discount="discountTagOf(billQuote)"
+        :decimal-mark="decimalMark"
+        :interactive="tipInteractive"
+        @confirm="createCharge"
+        @back="leaveTip"
+      />
 
       <template v-else>
         <!-- Search takes the switch's place while it is open, as a search
@@ -280,12 +222,6 @@
             <q-icon name="search" size="22px" />
           </button>
         </div>
-        <button v-if="draft.items.length" class="pos-cart-summary" @click="showCartSheet = true">
-          <span>
-            {{ itemCount }} {{ itemCount === 1 ? $t('kiosk.item') : $t('kiosk.items') }} · {{ basketDisplay }}
-          </span>
-          <q-icon name="chevron_right" size="18px" />
-        </button>
         <div v-if="card.phase.value === 'ready'" class="pos-card-held" role="status">
           {{ $t('Card held · enter the amount') }}
         </div>
@@ -309,12 +245,20 @@
           :fiat-rate="fiatRate"
           :exact-sats="draft.exactSats"
           :bip177="store.useBip177Format !== false"
-          :locale="$i18n.locale"
           :disabled="busy"
           @update:model-value="editAmount"
           @swap-unit="swapAmount"
           @swap-unavailable="explainMissingRate"
         >
+          <!-- With a discount, under the amount: the full total struck
+               through beside what is charged, and the tag every screen
+               names it with. -->
+          <template v-if="keypadDiscount" #under-amount>
+            <div class="pos-discount">
+              <span class="pos-discount__amounts"><s>{{ keypadDiscount.full }}</s> {{ keypadDiscount.charged }}</span>
+              <KioskDiscountTag :rate="keypadDiscount.tag.rate" :amount="keypadDiscount.tag.amount" />
+            </div>
+          </template>
           <template #actions>
             <div class="pos-actions">
               <button
@@ -342,8 +286,10 @@
             ref="productList"
             :products="merchant.products"
             :categories="merchant.categories"
+            :category-styles="merchant.categoryStyles"
             :quantities="quantities"
             :format-price="productPrice"
+            :discount-of="productDiscount"
             :search="productSearch"
             :category="productCategory"
             :disabled="busy"
@@ -357,14 +303,36 @@
             @manage="setEntryMode('amount')"
           />
           <div class="pos-products-actions">
-            <button
-              class="pos-primary-btn"
-              :class="{ 'pos-btn-disabled': !canCharge }"
-              :disabled="!canCharge"
-              @click="proceedToTipOrCharge"
-            >
-              <q-icon name="receipt_long" size="20px" />{{ chargeLabel }}
+            <!-- The shop's discount, named above the button as it is under the keypad's amount. -->
+            <div v-if="keypadDiscount" class="pos-discount pos-discount--products">
+              <span class="pos-discount__amounts"><s>{{ keypadDiscount.full }}</s> {{ keypadDiscount.charged }}</span>
+              <KioskDiscountTag :rate="keypadDiscount.tag.rate" :amount="keypadDiscount.tag.amount" />
+            </div>
+            <!-- The basket, where the sale ends. With up to four different products it shows what is in it. -->
+            <button v-if="basketShowsContents" type="button" class="pos-ticket-strip" :aria-label="basketLabel" @click="showCartSheet = true">
+              <span class="pos-ticket-strip__items" aria-hidden="true">
+                <span v-for="item in draft.items" :key="item.id" class="pos-ticket-chip" :class="{ 'pos-ticket-chip--plain': !lookOf(item).color }" :style="lookOf(item).color ? { background: lookOf(item).color } : null">
+                  <Icon :icon="`tabler:${lookOf(item).icon}`" width="18" height="18" /><b>{{ item.qty }}</b>
+                </span>
+              </span>
+              <span class="pos-ticket-strip__count">{{ count(itemCount, '1 item', '{n} items') }}</span>
+              <q-icon name="expand_less" size="20px" />
             </button>
+            <div class="pos-dock">
+              <!-- With more, the chips would not fit: the basket is a button with its count. -->
+              <button v-if="basketHasItems && !basketShowsContents" type="button" class="pos-dock-basket" :aria-label="basketLabel" @click="showCartSheet = true">
+                <Icon icon="tabler:basket" width="24" height="24" />
+                <span class="pos-dock-count" aria-hidden="true">{{ itemCount > 99 ? '99+' : itemCount }}</span>
+              </button>
+              <button
+                class="pos-primary-btn"
+                :class="{ 'pos-btn-disabled': !canCharge }"
+                :disabled="!canCharge"
+                @click="proceedToTipOrCharge"
+              >
+                <q-icon name="receipt_long" size="20px" />{{ chargeLabel }}
+              </button>
+            </div>
           </div>
         </template>
       </template>
@@ -372,23 +340,28 @@
       <q-dialog v-model="showCartSheet" position="bottom">
         <q-card class="pos-cart-sheet pos-basket-sheet">
           <div class="pos-sheet-header">
-            <strong>{{ $t('Basket') }}</strong>
+            <strong>{{ $t('Basket') }}<small class="pos-ticket-count">{{ count(itemCount, '1 item', '{n} items') }}</small></strong>
             <button class="pos-icon-btn" :aria-label="$t('Close')" @click="showCartSheet = false">
               <q-icon name="close" size="22px" />
             </button>
           </div>
           <div class="pos-basket-items">
-            <div v-for="item in draft.items" :key="item.id" class="pos-basket-row">
-              <span class="pos-basket-name">
-                {{ item.name }}<small v-if="item.qty > 1">{{ $t('{price} each', { price: unitPrice(item) }) }}</small>
+            <div v-for="item in draft.items" :key="item.id" class="pos-ticket-row">
+              <span class="pos-ticket-icon" :class="{ 'pos-ticket-icon--plain': !lookOf(item).color }" :style="lookOf(item).color ? { background: lookOf(item).color } : null" aria-hidden="true">
+                <Icon :icon="`tabler:${lookOf(item).icon}`" width="22" height="22" />
               </span>
-              <div class="pos-quantity">
+              <span class="pos-basket-name">
+                {{ item.name }}
+                <!-- A product's own discount: its full price struck through beside what it costs now. -->
+                <small><s v-if="charged(item).discount">{{ fullUnitPrice(item) }}</s> {{ unitPrice(item) }}</small>
+              </span>
+              <div class="pos-stepper">
                 <button :aria-label="$t('Remove one {name}', { name: item.name })" @click="changeQuantity(item, -1)">
-                  <q-icon name="remove" />
+                  <Icon :icon="item.qty === 1 ? 'tabler:trash' : 'tabler:minus'" width="18" height="18" />
                 </button>
                 <span>{{ item.qty }}</span>
                 <button :aria-label="$t('Add one {name}', { name: item.name })" @click="changeQuantity(item, 1)">
-                  <q-icon name="add" />
+                  <Icon icon="tabler:plus" width="18" height="18" />
                 </button>
               </div>
               <span class="pos-basket-line">{{ itemPrice(item) }}</span>
@@ -399,10 +372,15 @@
               <span class="pos-basket-line">{{ typedAmountLine }}</span>
             </div>
           </div>
+          <!-- The shop's discount as its own line, so the total below is what is charged. -->
+          <div v-if="keypadDiscount" class="pos-ticket-sums">
+            <div><span>{{ $t('Items') }}</span><span>{{ keypadDiscount.full }}</span></div>
+            <div><span>{{ $t('Discount') }} {{ keypadDiscount.tag.rate }}</span><span>-{{ keypadDiscount.tag.amount }}</span></div>
+          </div>
           <div class="pos-sheet-total">
             <!-- A tip or round-up is asked after Charge, so then this is the subtotal. -->
-            <span>{{ offersTip || offersRoundUp ? $t('kiosk.subtotal') : $t('kiosk.total') }}</span>
-            <strong>{{ chargeTotalLabel }}</strong>
+            <span>{{ offersTip ? $t('kiosk.subtotal') : $t('kiosk.total') }}</span>
+            <strong>{{ keypadDiscount?.charged || chargeTotalLabel }}</strong>
           </div>
           <button
             class="pos-primary-btn"
@@ -516,10 +494,11 @@ import { useQuasar, copyToClipboard } from 'quasar'
 import { useWalletStore } from '../stores/wallet.js'
 import { useKioskMerchantStore } from '../stores/kioskMerchant.js'
 import { useKioskPayments } from '../composables/useKioskPayments.js'
-import { roundUpTargetSats } from '../utils/roundUp.js'
 import {
   cloneKiosk,
   buildSaleSnapshot,
+  kioskSatsForExtra,
+  itemUnitMinor,
   priceBasket,
   newKioskId,
   kioskDraftHasValue,
@@ -531,13 +510,19 @@ import {
 } from '../utils/kioskMerchant.js'
 import { keypadSats } from '../utils/amountKeypad.js'
 import { freshRate } from '../utils/fiatCurrencies.js'
-import { formatAmount } from '../utils/amountFormatting.js'
+import { formatAmount, formatPercent } from '../utils/amountFormatting.js'
+import { typedDecimalMark } from '../utils/paymentAmountInput.js'
+import { productDiscountLabel } from '../utils/kioskDiscountLabel.js'
+import { kioskLook } from '../utils/kioskIcons.js'
+import { discountAt, withProductDiscounts } from '../utils/kioskDiscount.js'
 import { kioskWalletBlocker } from '../utils/walletCapabilities.js'
 import KioskPinPad from '../components/KioskPinPad.vue'
 import AmountKeypad from '../components/AmountKeypad.vue'
 import KioskProducts from '../components/kiosk/KioskProducts.vue'
 import KioskReceipt from '../components/kiosk/KioskReceipt.vue'
 import KioskPaidScreen from '../components/kiosk/KioskPaidScreen.vue'
+import KioskTipScreen from '../components/kiosk/KioskTipScreen.vue'
+import KioskDiscountTag from '../components/kiosk/KioskDiscountTag.vue'
 import { shareContent } from '../utils/share.js'
 import QRCode from 'qrcode'
 import WithdrawAuthorization from '../components/WithdrawAuthorization.vue'
@@ -549,7 +534,7 @@ import { safeWithdrawError } from '../services/lnurlWithdraw.js'
 
 export default defineComponent({
   name: 'KioskDashboard',
-  components: { KioskPinPad, AmountKeypad, KioskProducts, KioskReceipt, KioskPaidScreen, WithdrawAuthorization, CardFace },
+  components: { KioskPinPad, AmountKeypad, KioskProducts, KioskReceipt, KioskPaidScreen, KioskTipScreen, KioskDiscountTag, WithdrawAuthorization, CardFace },
   setup() {
     const router = useRouter(),
       store = useWalletStore(),
@@ -589,11 +574,11 @@ export default defineComponent({
       cardPinChecking = ref(false),
       cardProblem = ref(''),
       nfcReady = ref(false)
-    const selectedTipPercent = ref(0),
-      useRoundUp = ref(false),
-      baseAmountSats = ref(0),
+    // The sale as quoted with its discount, before any tip: what the tip screen asks about.
+    const billQuote = ref(null),
       tipInteractive = ref(true)
     const quotedItems = ref([]),
+      quotedDiscount = ref(null),
       quotedRate = ref(0)
     const fiatCurrency = computed(
       () => merchant.catalogCurrency || (store.preferredFiatCurrency || 'USD').toUpperCase()
@@ -603,6 +588,16 @@ export default defineComponent({
       freshRate(store.exchangeRates, store.exchangeRateTimes, fiatCurrency.value, now.value)
     )
     const hasDraft = computed(() => kioskDraftHasValue(draft.value))
+    // The till's clock, as far as discounts go by it: a discount with a time starts and ends on its own.
+    const clock = ref(Date.now())
+    const clockTimer = setInterval(() => { clock.value = Date.now() }, 15_000)
+    onUnmounted(() => clearInterval(clockTimer))
+    /** The basket as it is charged now: a product whose own discount is running is sold at that price. */
+    const basketItems = computed(() => withProductDiscounts(draft.value.items, merchant.products, clock.value))
+    /** The shop's discount, when it is running. */
+    const shopDiscount = computed(() => discountAt(store.kioskDiscount, clock.value))
+    /** A basket line as it is charged now. */
+    const charged = item => basketItems.value.find(line => line.id === item.id) || item
     const basketHasItems = computed(() => !!draft.value.items.length)
     const amountSats = computed(
       () => draft.value.exactSats ?? keypadSats(draft.value.amountRaw, { fiat: isFiatMode.value, rate: fiatRate.value })
@@ -615,14 +610,14 @@ export default defineComponent({
     )
     const basketQuote = computed(() => {
       try {
-        return priceBasket(draft.value.items, { currency: fiatCurrency.value, rate: fiatRate.value })
+        return priceBasket(basketItems.value, { currency: fiatCurrency.value, rate: fiatRate.value })
       } catch {
         return null
       }
     })
     const chargeItems = computed(() => {
       const item = amountItem()
-      return [...draft.value.items, ...(item ? [item] : [])]
+      return [...basketItems.value, ...(item ? [item] : [])]
     })
     const chargeQuote = computed(() => {
       try {
@@ -653,13 +648,13 @@ export default defineComponent({
     )
     const quotedLabel = quote =>
       quote?.subtotalMinor > 0 && (isFiatMode.value || entryMode.value === 'products')
-        ? formatKioskMoney(quote.subtotalMinor, quote.currency, proxy.$i18n.locale)
+        ? formatKioskMoney(quote.subtotalMinor, quote.currency)
         : displaySats(quote?.baseSats || 0)
     const chargeLabel = computed(() =>
       !walletReady.value
         ? t('kiosk.connecting')
         : totalSatsForCharge.value > 0
-          ? `${t('kiosk.charge')} ${quotedLabel(chargeQuote.value)}`
+          ? `${t('kiosk.charge')} ${keypadDiscount.value?.charged || quotedLabel(chargeQuote.value)}`
           : t('kiosk.enterAmount')
     )
     const paymentShowsFiat = computed(
@@ -667,8 +662,8 @@ export default defineComponent({
     )
     const paymentAmount = computed(() =>
       paymentShowsFiat.value
-        ? formatKioskMoney(activeOrder.value.totalMinor, activeOrder.value.currency, proxy.$i18n.locale)
-        : displaySats(invoiceData.value?.amountSats || finalAmountSats.value)
+        ? formatKioskMoney(activeOrder.value.totalMinor, activeOrder.value.currency)
+        : displaySats(invoiceData.value?.amountSats || billQuote.value?.totalSats || 0)
     )
     const kioskWalletName = computed(() => store.kioskWallet?.name || t('Register'))
     const state = computed(() => {
@@ -881,7 +876,7 @@ export default defineComponent({
     }
     function orderAmount(order) {
       return order.totalMinor != null && order.items.some(item => item.unit === 'fiat')
-        ? formatKioskMoney(order.totalMinor, order.currency, proxy.$i18n.locale)
+        ? formatKioskMoney(order.totalMinor, order.currency)
         : displaySats(order.totalSats)
     }
     // Saved baskets and waiting payments, one line for both.
@@ -969,27 +964,38 @@ export default defineComponent({
         showError(error)
       }
     }
+    function productDiscount(product) {
+      return productDiscountLabel(product, { now: clock.value, money: formatKioskMoney, t, locale: proxy.$i18n.locale })
+    }
+    /** A basket line's icon and its category's colour: the product's as it is now, else the line's own category. */
+    function lookOf(item) {
+      return kioskLook(merchant.products.find(product => product.id === item.productId) || item, merchant.categoryStyles)
+    }
+    const fullUnitPrice = item => formatKioskMoney(item.priceMinor, item.currency)
+    /** Up to this many different products, the basket shows what is in it; with more it is a button with a count. */
+    const BASKET_CHIPS = 4
+    const basketShowsContents = computed(() => basketHasItems.value && draft.value.items.length <= BASKET_CHIPS)
+    const basketLabel = computed(() => `${t('Basket')}, ${count(itemCount.value, '1 item', '{n} items')}`)
     function productPrice(product) {
-      return formatKioskMoney(product.priceMinor, product.currency, proxy.$i18n.locale)
+      return formatKioskMoney(product.priceMinor, product.currency)
     }
     function unitPrice(item) {
       return item.unit === 'sats'
         ? displaySats(item.unitSats)
-        : formatKioskMoney(item.priceMinor, item.currency, proxy.$i18n.locale)
+        : formatKioskMoney(itemUnitMinor(charged(item)), item.currency)
     }
     function itemPrice(item) {
       return item.unit === 'sats'
         ? displaySats(item.unitSats * item.qty)
-        : formatKioskMoney(item.priceMinor * item.qty, item.currency, proxy.$i18n.locale)
+        : formatKioskMoney(itemUnitMinor(charged(item)) * item.qty, item.currency)
     }
     const basketDisplay = computed(() =>
       basketQuote.value
         ? quotedLabel(basketQuote.value)
         : draft.value.items.every(item => item.unit === 'fiat')
           ? formatKioskMoney(
-              draft.value.items.reduce((sum, item) => sum + item.priceMinor * item.qty, 0),
-              fiatCurrency.value,
-              proxy.$i18n.locale
+              basketItems.value.reduce((sum, item) => sum + itemUnitMinor(item) * item.qty, 0),
+              fiatCurrency.value
             )
           : t('Price unavailable')
     )
@@ -998,7 +1004,7 @@ export default defineComponent({
       if (!item) return ''
       return item.unit === 'sats'
         ? displaySats(item.unitSats)
-        : formatKioskMoney(item.priceMinor, item.currency, proxy.$i18n.locale)
+        : formatKioskMoney(item.priceMinor, item.currency)
     })
     // What Charge takes: the basket and a typed amount not yet added.
     const chargeTotalLabel = computed(() =>
@@ -1007,38 +1013,66 @@ export default defineComponent({
     function displaySats(sats) {
       return formatAmount(sats || 0, store.useBip177Format !== false)
     }
-    const tipOptions = computed(() =>
-      store.kioskTipValues.map(percent => ({ percent, amount: Math.round((baseAmountSats.value * percent) / 100) }))
-    )
-    const selectedTipAmount = computed(() => Math.round((baseAmountSats.value * selectedTipPercent.value) / 100))
-    const totalBeforeRoundUp = computed(() => baseAmountSats.value + selectedTipAmount.value)
-    const roundUpValue = computed(() =>
-      roundUpTargetSats({ amountSats: totalBeforeRoundUp.value, isFiat: isFiatMode.value, rate: quotedRate.value })
-    )
-    const finalAmountSats = computed(() =>
-      useRoundUp.value && roundUpValue.value ? roundUpValue.value : totalBeforeRoundUp.value
-    )
-    const offersTip = computed(() => store.kioskTipEnabled && tipOptions.value.length > 0)
-    const offersRoundUp = computed(() => store.kioskRoundUpEnabled && !!roundUpValue.value)
-    const extrasTitle = computed(() => t(offersTip.value ? 'kiosk.addTip' : 'kiosk.roundUpPrompt'))
-    const extrasSkipLabel = computed(() => t(offersTip.value ? 'kiosk.noTip' : 'kiosk.exactAmount'))
-    const extraLabel = computed(() =>
-      t(useRoundUp.value && !selectedTipPercent.value ? 'kiosk.roundUp' : 'kiosk.tipLabel')
-    )
+    // Tips are asked after Charge; round-up targets are part of the tip
+    // screen, so they are offered only with tipping on.
+    const offersTip = computed(() => store.kioskTipEnabled)
+    const decimalMark = typedDecimalMark()
+    /**
+     * The bill the tip screen asks about, in the unit it was rung up in:
+     * cents for a bill in the till's currency, sats for one keyed in Bitcoin.
+     * It is what is left after a discount, so every tip counts from that.
+     */
+    const tipBill = computed(() => {
+      const quote = billQuote.value
+      if (!quote) return null
+      const fiat = quote.totalMinor > 0 && (isFiatMode.value || entryMode.value === 'products')
+      return {
+        fiat,
+        units: fiat ? quote.totalMinor : quote.totalSats,
+        format: units => (fiat ? formatKioskMoney(units, quote.currency) : displaySats(units))
+      }
+    })
+    /** A sale's discount as KioskDiscountTag takes it, or null: its rate (a percentage) and what it saves. */
+    function discountTagOf(sale) {
+      if (!sale?.discountSats) return null
+      const fiat = sale.discountMinor > 0 && sale.items.some(item => item.unit === 'fiat')
+      return {
+        rate: sale.discount?.kind === 'percent' ? formatPercent(sale.discount.percent) : '',
+        amount: fiat ? formatKioskMoney(sale.discountMinor, sale.currency) : displaySats(sale.discountSats)
+      }
+    }
+    /** The sale on the keypad as it would be charged with the till's discount, or null without one. */
+    const keypadDiscount = computed(() => {
+      const quote = chargeQuote.value
+      if (!quote || !shopDiscount.value) return null
+      try {
+        const sale = buildSaleSnapshot({ items: chargeItems.value, currency: fiatCurrency.value, rate: fiatRate.value, walletId: store.kioskWalletId || 'till', discount: shopDiscount.value })
+        if (!sale.discountSats) return null
+        const fiat = sale.totalMinor > 0 && (isFiatMode.value || entryMode.value === 'products')
+        return { tag: discountTagOf(sale), full: quotedLabel(quote), charged: fiat ? formatKioskMoney(sale.totalMinor, sale.currency) : displaySats(sale.totalSats) }
+      } catch {
+        return null
+      }
+    })
     async function proceedToTipOrCharge() {
       if (!canCharge.value) return
       busy.value = true
       try {
         if (!(await draftSave)) return
+        // The discounts are read off the clock once, here; the sale keeps them through the tip screen.
+        clock.value = Date.now()
         quotedItems.value = cloneKiosk(chargeItems.value)
+        quotedDiscount.value = shopDiscount.value
         quotedRate.value = fiatRate.value
-        baseAmountSats.value = priceBasket(quotedItems.value, {
+        billQuote.value = buildSaleSnapshot({
+          items: quotedItems.value,
           currency: fiatCurrency.value,
-          rate: quotedRate.value
-        }).baseSats
-        selectedTipPercent.value = 0
-        useRoundUp.value = false
-        if (offersTip.value || offersRoundUp.value) localStage.value = 'tipping'
+          rate: quotedRate.value,
+          walletId: store.kioskWalletId,
+          walletName: kioskWalletName.value,
+          discount: quotedDiscount.value
+        })
+        if (offersTip.value) localStage.value = 'tipping'
         else await createCharge()
       } catch (error) {
         showError(error)
@@ -1046,18 +1080,26 @@ export default defineComponent({
         busy.value = false
       }
     }
-    async function createCharge() {
+    /**
+     * Make the charge. `tip` is what the tip screen was answered with:
+     * `{ type, units, percent }`, the tip in the bill's own unit. A fiat tip is
+     * charged as the sats that show it to the cent on the receipt.
+     */
+    async function createCharge(tip = null) {
       tipInteractive.value = false
       try {
+        const units = tip?.units > 0 ? tip.units : 0
+        const extraSats = !units ? 0 : tipBill.value?.fiat ? kioskSatsForExtra(units, quotedRate.value) : units
         const snapshot = buildSaleSnapshot({
           items: quotedItems.value,
           currency: fiatCurrency.value,
           rate: quotedRate.value,
           walletId: store.kioskWalletId,
           walletName: kioskWalletName.value,
-          tipSats: selectedTipAmount.value,
-          roundUpSats: finalAmountSats.value - totalBeforeRoundUp.value,
-          tipPercent: selectedTipPercent.value || null
+          discount: quotedDiscount.value,
+          tipSats: tip?.type === 'roundup' ? 0 : extraSats,
+          roundUpSats: tip?.type === 'roundup' ? extraSats : 0,
+          tipPercent: tip?.type === 'percent' ? tip.percent : null
         })
         await payments.createCharge(snapshot)
         localStage.value = 'input'
@@ -1068,7 +1110,6 @@ export default defineComponent({
         tipInteractive.value = true
       }
     }
-    const confirmTip = () => createCharge()
     // A new request for the same sale. Only an expired code that is still
     // checked may yet be paid, so only that one asks first.
     function retryCharge() {
@@ -1098,8 +1139,6 @@ export default defineComponent({
           card.reset()
           cardTry = null
           cardProblem.value = ''
-          useRoundUp.value = false
-          selectedTipPercent.value = 0
         } catch (error) {
           showError(error)
         }
@@ -1293,8 +1332,8 @@ export default defineComponent({
         delete document.body.dataset.kioskPrint
       }
     }
-    const money = (minor, currency) => formatKioskMoney(minor, currency, proxy.$i18n.locale)
-    const count = (n, one, many) => kioskCountLabel(t, n, one, many, proxy.$i18n.locale)
+    const money = formatKioskMoney
+    const count = (n, one, many) => kioskCountLabel(t, n, one, many)
     // The receipt on screen is what the customer sees; sharing hands them the same lines as text.
     async function shareCurrentReceipt() {
       if (activeOrder.value?.status !== 'paid') return
@@ -1387,22 +1426,21 @@ export default defineComponent({
       cardProblem,
       cardBusy,
       nfcReady,
-      selectedTipPercent,
-      useRoundUp,
-      baseAmountSats,
       tipInteractive,
-      tipOptions,
-      selectedTipAmount,
-      totalBeforeRoundUp,
-      roundUpValue,
-      finalAmountSats,
       offersTip,
-      offersRoundUp,
-      extrasTitle,
-      extrasSkipLabel,
-      extraLabel,
+      billQuote,
+      tipBill,
+      decimalMark,
+      discountTagOf,
+      keypadDiscount,
       displaySats,
       productPrice,
+      productDiscount,
+      lookOf,
+      fullUnitPrice,
+      charged,
+      basketShowsContents,
+      basketLabel,
       itemPrice,
       editAmount,
       swapAmount,
@@ -1420,7 +1458,6 @@ export default defineComponent({
       closeSearchKeyboard,
       proceedToTipOrCharge,
       createCharge,
-      confirmTip,
       resetToInput,
       handleUnlockPin,
       resetUnlock,
@@ -1637,23 +1674,6 @@ export default defineComponent({
   font-size: 12px;
   margin-top: 3px;
 }
-.pos-quantity {
-  display: flex;
-  align-items: center;
-  flex: none;
-}
-.pos-quantity button {
-  width: 44px;
-  height: 44px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--bg-input);
-  color: var(--text-primary);
-}
-.pos-quantity span {
-  min-width: 30px;
-  text-align: center;
-}
 .pos-saved-row {
   display: flex;
   align-items: center;
@@ -1846,8 +1866,9 @@ input:focus-visible {
   font-family: 'Manrope', sans-serif;
   font-size: 0.9375rem;
   font-weight: 700;
-  background: #1a1a1a;
-  color: #fff;
+  /* The app's own primary action: ink on the light theme, the accent on the dark one. */
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
   box-shadow: 0 6px 20px -4px rgba(0, 0, 0, 0.25);
   transition:
     transform 0.08s ease,
@@ -1857,9 +1878,6 @@ input:focus-visible {
 .pos-primary-btn:active {
   transform: scale(0.97);
   box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.2);
-}
-.kiosk-light .pos-primary-btn {
-  background: #1a1a1a;
 }
 .pos-btn-disabled {
   background: #2a2a2a !important;
@@ -2033,27 +2051,6 @@ input:focus-visible {
 }
 
 /* Cart summary row */
-.pos-cart-summary {
-  text-align: left;
-  border: 0;
-  color: var(--text-primary);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 4px 16px 0;
-  padding: 8px 14px;
-  min-height: 44px;
-  border-radius: 10px;
-  background: rgba(5, 149, 115, 0.06);
-  border: 1px solid rgba(5, 149, 115, 0.15);
-  cursor: pointer;
-  flex-shrink: 0;
-  -webkit-tap-highlight-color: transparent;
-  font-family: 'Manrope', sans-serif;
-}
-.kiosk-light .pos-cart-summary {
-  background: rgba(5, 149, 115, 0.04);
-}
 
 /* Cart bottom sheet */
 .pos-cart-sheet {
@@ -2075,6 +2072,7 @@ input:focus-visible {
 }
 .pos-sheet-header {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   font-family: 'Manrope', sans-serif;
   font-weight: 700;
@@ -2368,277 +2366,65 @@ input:focus-visible {
 .kiosk-light .pos-add-btn {
   background: rgba(5, 149, 115, 0.05);
 }
+.pos-discount {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.pos-discount__amounts {
+  font: 700 1rem 'Manrope', sans-serif;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.pos-discount__amounts s {
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+/* The basket, docked with Charge. */
+.pos-dock { display: flex; gap: 10px; }
+.pos-dock .pos-primary-btn { flex: 1; min-width: 0; }
+.pos-dock-basket { position: relative; flex: none; display: grid; place-items: center; width: 56px; height: 56px; border: 1.5px solid var(--border-card); border-radius: 14px; background: var(--bg-card); color: var(--text-primary); cursor: pointer; }
+.pos-dock-count { position: absolute; top: -7px; right: -7px; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--brand-accent); color: var(--brand-accent-fg); font: 750 12px 'Manrope', sans-serif; }
+.pos-ticket-strip { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; margin-bottom: 10px; padding: 6px 12px 6px 6px; border: 1.5px solid var(--border-card); border-radius: 14px; background: var(--bg-card); color: var(--text-primary); cursor: pointer; }
+.pos-ticket-strip__items { flex: 1; min-width: 0; display: flex; gap: 6px; overflow: hidden; }
+/* A coloured chip carries ink in both themes: the colours are light. */
+.pos-ticket-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 38px; padding: 0 10px; border-radius: 10px; color: #1a1a1c; font: 750 13px 'Manrope', sans-serif; font-variant-numeric: tabular-nums; }
+.pos-ticket-chip--plain,
+.pos-ticket-icon--plain { background: var(--bg-input); color: var(--text-primary); }
+.pos-ticket-strip__count { flex: none; color: var(--text-secondary); font: 600 13px 'Manrope', sans-serif; }
+/* The basket sheet. */
+.pos-ticket-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto minmax(64px, auto); align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border-card); }
+.pos-ticket-row:first-child { padding-top: 2px; }
+.pos-ticket-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; color: #1a1a1c; }
+.pos-ticket-row small { display: block; margin-top: 2px; color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pos-ticket-row small s { color: var(--text-muted); }
+.pos-ticket-row .pos-basket-line { text-align: right; font-variant-numeric: tabular-nums; }
+.pos-stepper { display: flex; align-items: center; padding: 3px; border-radius: 12px; background: var(--bg-input); font: 750 14px 'Manrope', sans-serif; }
+.pos-stepper button { display: grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 9px; background: var(--bg-card); color: var(--text-primary); cursor: pointer; }
+.pos-stepper span { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
+.pos-ticket-sums { display: grid; gap: 4px; color: var(--text-secondary); font: 600 13px 'Manrope', sans-serif; font-variant-numeric: tabular-nums; }
+.pos-ticket-sums div { display: flex; justify-content: space-between; }
+.pos-ticket-count { margin-left: 8px; color: var(--text-secondary); font-weight: 600; font-size: 13px; }
+.pos-discount--products {
+  margin: 0 0 12px;
+}
+.pos-pay-discount {
+  margin: 10px 0 14px;
+}
 .pos-charge-btn {
   flex: 1;
 }
 
 /* Tipping */
-.tip-screen {
-  min-height: 0;
-  overflow-y: auto;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 1.5rem 1.25rem;
-  padding-bottom: calc(1.5rem + var(--safe-bottom, 0px));
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-.tip-screen.tip-ready {
-  opacity: 1;
-}
-.tip-header {
-  text-align: center;
-  flex-shrink: 0;
-  padding-bottom: 0.75rem;
-}
-.tip-prompt {
-  display: block;
-  font-size: 1.25rem;
-  font-weight: 700;
-  font-family: 'Manrope', sans-serif;
-  line-height: 1.3;
-  margin-bottom: 1rem;
-}
-.tip-subtotal-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 10px;
-  padding: 8px 16px;
-}
-.kiosk-light .tip-subtotal-pill {
-  background: var(--bg-input);
-}
-.tip-subtotal-label {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: #9ca3af;
-}
-.tip-subtotal-val {
-  font-size: 1.125rem;
-  font-weight: 800;
-  letter-spacing: -0.01em;
-}
-.tip-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  flex: 1;
-  justify-content: center;
-  min-height: 0;
-  padding: 1rem 0;
-}
-.tip-options {
-  display: flex;
-  gap: 10px;
-}
-.tip-opt {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 72px;
-  padding: 16px 8px;
-  border-radius: 16px;
-  border: 2px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.03);
-  transition: all 0.18s ease;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  font-family: 'Manrope', sans-serif;
-}
-.tip-opt:active {
-  transform: scale(0.96);
-}
-.kiosk-light .tip-opt {
-  background: var(--bg-input);
-  border-color: var(--border-card);
-}
-.tip-opt-pct {
-  font-size: 1.25rem;
-  font-weight: 800;
-  color: #e8eaed;
-}
-.kiosk-light .tip-opt-pct {
-  color: var(--text-primary);
-}
-.tip-opt-amt {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: #9ca3af;
-}
 /* Active tip % — tinted-green pane matching the app-wide selection
    grammar (14% wash + 1px inset ring + saturated label). */
-.tip-opt-on {
-  background: rgba(21, 222, 114, 0.14) !important;
-  border-color: transparent !important;
-  box-shadow: inset 0 0 0 1px rgba(21, 222, 114, 0.22) !important;
-}
-.tip-opt-on .tip-opt-pct {
-  color: #15de72;
-}
-.tip-opt-on .tip-opt-amt {
-  color: #15de72;
-}
-.kiosk-light .tip-opt-on {
-  background: rgba(5, 149, 115, 0.1) !important;
-  box-shadow: inset 0 0 0 1px rgba(5, 149, 115, 0.2) !important;
-}
-.kiosk-light .tip-opt-on .tip-opt-pct,
-.kiosk-light .tip-opt-on .tip-opt-amt {
-  color: #059573;
-}
 
-.tip-roundup {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 56px;
-  padding: 14px 16px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 2px solid rgba(255, 255, 255, 0.08);
-  transition: all 0.18s ease;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  font-family: 'Manrope', sans-serif;
-}
-.tip-roundup:active {
-  transform: scale(0.97);
-}
-.kiosk-light .tip-roundup {
-  background: var(--bg-input);
-  border-color: var(--border-card);
-}
-.kiosk-light .tip-roundup-val {
-  color: var(--text-primary);
-}
-.kiosk-light .tip-roundup-label {
-  color: var(--text-secondary);
-}
-.tip-roundup-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.06);
-  color: #6b7280;
-  flex-shrink: 0;
-}
-.kiosk-light .tip-roundup-icon {
-  background: var(--border-card);
-}
-.tip-roundup-label {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: #9ca3af;
-  flex: 1;
-}
-.tip-roundup-val {
-  font-size: 1rem;
-  font-weight: 700;
-  color: #d1d5db;
-}
 /* Round-up row active — same tinted-green selection grammar. */
-.tip-roundup-on {
-  background: rgba(21, 222, 114, 0.14) !important;
-  border-color: transparent !important;
-  box-shadow: inset 0 0 0 1px rgba(21, 222, 114, 0.22);
-}
-.tip-roundup-on .tip-roundup-icon {
-  background: rgba(21, 222, 114, 0.22);
-  color: #15de72;
-}
-.tip-roundup-on .tip-roundup-label {
-  color: #15de72;
-}
-.tip-roundup-on .tip-roundup-val {
-  color: #15de72;
-}
-.kiosk-light .tip-roundup-on {
-  background: rgba(5, 149, 115, 0.1) !important;
-  box-shadow: inset 0 0 0 1px rgba(5, 149, 115, 0.2);
-}
-.kiosk-light .tip-roundup-on .tip-roundup-icon {
-  background: rgba(5, 149, 115, 0.18);
-  color: #059573;
-}
-.kiosk-light .tip-roundup-on .tip-roundup-label,
-.kiosk-light .tip-roundup-on .tip-roundup-val {
-  color: #059573;
-}
 
-.tip-skip {
-  padding: 14px;
-  background: transparent;
-  border: none;
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: #6b7280;
-  text-align: center;
-  text-decoration: underline;
-  text-decoration-color: rgba(107, 114, 128, 0.3);
-  text-underline-offset: 3px;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  font-family: 'Manrope', sans-serif;
-}
-.tip-skip:active {
-  color: inherit;
-}
 
-.tip-footer {
-  flex-shrink: 0;
-}
-.tip-breakdown {
-  background: rgba(255, 255, 255, 0.04);
-  border-radius: 14px;
-  padding: 12px 16px;
-  margin-bottom: 14px;
-}
-.kiosk-light .tip-breakdown {
-  background: var(--bg-input);
-}
-.tip-break-row {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: #9ca3af;
-  padding: 4px 0;
-  font-family: 'Manrope', sans-serif;
-}
-.tip-break-tip {
-  color: #d1d5db;
-}
-.tip-break-val {
-  color: #059573;
-  font-weight: 700;
-}
-.tip-break-divider {
-  height: 1px;
-  background: rgba(255, 255, 255, 0.06);
-  margin: 6px 0;
-}
-.kiosk-light .tip-break-divider {
-  background: var(--border-card);
-}
-.tip-break-total {
-  font-weight: 800;
-  font-size: 1.0625rem;
-  color: #e8eaed;
-  padding-top: 6px;
-}
-.kiosk-light .tip-break-total {
-  color: var(--text-primary);
-}
 
 /* Dialog */
 .kiosk-dialog {
@@ -2691,21 +2477,8 @@ input:focus-visible {
   }
 }
 .pos-state-sub,
-.pos-text-btn,
-.tip-skip,
-.tip-opt-amt,
-.tip-break-row {
+.pos-text-btn {
   color: var(--text-secondary);
-}
-.tip-break-tip {
-  color: var(--text-primary);
-}
-.tip-break-val,
-.kiosk-light .tip-opt-on .tip-opt-pct,
-.kiosk-light .tip-opt-on .tip-opt-amt,
-.kiosk-light .tip-roundup-on .tip-roundup-label,
-.kiosk-light .tip-roundup-on .tip-roundup-val {
-  color: var(--brand-accent-text);
 }
 @media (prefers-reduced-motion: reduce) {
   .kiosk-shell * {

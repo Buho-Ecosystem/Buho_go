@@ -96,7 +96,7 @@
 <script>
 import { Icon } from '@iconify/vue';
 import { useWalletStore } from '../../stores/wallet';
-import { formatAmountWithPrefix } from '../../utils/amountFormatting.js';
+import { formatAmountWithPrefix, formatFiatAmount } from '../../utils/amountFormatting.js';
 
 /**
  * eSIM bundle sheet for one country/region. Lean rows: data, validity, price.
@@ -145,8 +145,7 @@ export default {
     },
     formatUsd(n) {
       if (n == null || !Number.isFinite(n)) return '';
-      try { return new Intl.NumberFormat(this.$i18n?.locale || undefined, { style: 'currency', currency: 'USD' }).format(n); }
-      catch { return `$${n}`; }
+      return formatFiatAmount(n, 'USD');
     },
     formatData(gb) {
       if (gb == null) return '';

@@ -1,4 +1,5 @@
 import { computed, reactive, ref, watch } from 'vue'
+import { formatPaymentAmountDraft } from '../utils/paymentAmountInput.js'
 import {
   allocateRequest,
   parseRequestAmount,
@@ -46,12 +47,15 @@ export function useRequestAllocation(props) {
       includeSelf: draft.includeSelf
     })
   )
+  // The keypad's own value: plain digits with a point.
   const inputValue = (amount) =>
     amount == null
       ? ''
       : draft.inFiat
         ? satsToFiat(amount, rate.value).toFixed(2)
         : String(amount)
+  // A person's share as its field holds it: with the phone's decimal mark.
+  const fieldDraft = (amount) => formatPaymentAmountDraft(inputValue(amount))
 
   function initializeIndividual() {
     const seed = allocateRequest({
@@ -67,7 +71,7 @@ export function useRequestAllocation(props) {
         : (seed.shares.find((share) => share.pubkey === person.pubkey)
             ?.amountSats ?? null)
       draft.individual[person.pubkey] = amount
-      draft.inputs[person.pubkey] = inputValue(amount)
+      draft.inputs[person.pubkey] = fieldDraft(amount)
     }
     draft.customReady = true
   }
@@ -101,7 +105,7 @@ export function useRequestAllocation(props) {
     draft.exactSats = exact
     draft.amount = inputValue(exact)
     for (const [pubkey, amount] of Object.entries(draft.individual))
-      draft.inputs[pubkey] = inputValue(amount)
+      draft.inputs[pubkey] = fieldDraft(amount)
   }
   return {
     draft,
