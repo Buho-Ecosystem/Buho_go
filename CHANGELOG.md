@@ -27,6 +27,11 @@ Still on a BuhoGO from GitHub or Zapstore older than 1.9.1? It was signed with a
 
 ### UI/UX
 
+- **Tips and discounts at the register.** Customers can enter their own total in the currency of the bill. Set a discount for the whole shop or a single product and choose when it ends. A product discount takes precedence over the shop discount. Product tiles show icons and category colours, and the basket stays beside Charge.
+- **Enter an amount once.** Switching between Bitcoin and your currency keeps the amount. Payment limits appear before you type. Numbers follow your phone’s region, and a tiny amount shows as “< €0.01” instead of “€0.00”.
+- **Use all.** When you choose the amount, tap Use all to fill it in from the paying wallet’s balance. For a Bitcoin address, you can see the minimum and pick a speed that leaves enough after fees.
+- **Log for support.** In Settings, open Advanced to review the log on your phone. You choose the time period and whether to share it.
+- **Contacts and identity.** A contact’s page shows payment logos, initials and when you last paid them. Quick pay ranks contacts by payments. Other apps is back on the identity tab, with logos available offline.
 - **Settings and Security as grouped lists.** Settings opens on your wallets, each with its logo and balance under the total of them all, then Auto-Transfer and Kiosk Mode, notifications and app lock, display and language, the default wallet and the transaction report, and Advanced. Security opens on your backup status, then your recovery words, the emergency exit kit, the Google Drive backup in the Android app, and restore. Captions are easier to read, a hidden amount is read out as hidden, and the Display choices work with a keyboard.
 - **A clearer payment review.** Fees, the optional note and total sit together, amounts are written the way your phone writes numbers on every screen, also while you type, and Send stays simple. Full requests stay in details. Bitcoin on-chain speed and fee controls stay directly visible. A pasted address shows in short form under the name, and a payment link names its site.
 - **Quick access on Android.** Quick Settings tiles for Send and Receive, and a long-press menu on the app icon for Send, Receive, Scan QR and the last person you paid. Any entry can be dragged to the Home screen. Nothing is filled in or paid, and on a locked phone a tile asks to unlock first.
@@ -63,6 +68,10 @@ Still on a BuhoGO from GitHub or Zapstore older than 1.9.1? It was signed with a
 
 ### Bug Fixes
 
+- BuhoGO remembers an unconfirmed payment across restarts and checks for it when you retry the same payment. Check History before changing the amount, wallet or address format. Those changes can start a separate payment.
+- A wallet running an emergency exit stops sending. You can still pay from another wallet.
+- Fixed Lightning addresses that only work in lowercase, removed contacts reappearing and payments missing from a contact’s page.
+- Fixed dark mode colours and German and Spanish wording on the new screens.
 - Fixed BTC amount entry coming out one unit too low for some amounts, such as 0.00000029 BTC. The decimal key of your phone's keypad now works whatever language the app is in, and decimal commas and grouped amounts no longer turn into a different amount.
 - Fixed a web issue where adding a wallet straight after reloading its setup page erased every other wallet on the device, a Spark recovery phrase included, and reset settings such as currency and app lock. A tab that missed a change made in another tab now asks you to reload instead of overwriting it.
 - Fixed the Social Bucket's ecash backup on Nostr, which could not be read back, so a restore on another phone would have found nothing. Existing backups are read and replaced. The ecash on the phone itself was always safe.
@@ -89,7 +98,7 @@ Still on a BuhoGO from GitHub or Zapstore older than 1.9.1? It was signed with a
 - Fixed Auto-Transfer moving almost the whole balance instead of what is above the amount, holding back 3% even between Spark wallets, and sending a wrong amount to a Bitcoin address. Rules on wallets other than the active one now run too.
 - Fixed Spark Auto-Transfer rules skipping with "The balance couldn't be checked" on every round; a check that stays stuck now shows on Home with Try Again.
 - Fixed Settings counting Auto-Transfer rules left behind by removed wallets, such as "2 on" with no rules on the page. Those rules are cleaned up on their own.
-- A payment counts as sent only when the wallet confirms it, an NWC payment only on proof. When the outcome is unclear, any wallet now ends with "Payment not confirmed" and a reminder to check History before paying again, and the payment is never sent twice, also by Auto-Transfer or Batch Send. An NWC payment request now ends when BuhoGO stops waiting for it, so a wallet that wakes up late doesn't pay it.
+- A payment counts as sent only when the wallet confirms it, an NWC payment only on proof. When the outcome is unclear, any wallet now ends with "Payment not confirmed" and a reminder to check History before paying again. An NWC payment request now ends when BuhoGO stops waiting for it, so a wallet that wakes up late doesn't pay it.
 - Fixed a failed LNbits payment showing "Payment sent", a link or NFC tag that arrived while a wallet was connecting replacing the payment on the sheet, and the next payment opening on "Sending…" with no way to close it. A wallet's own error text now stays in Technical details.
 - "Use all" for a Bitcoin address now sends what, with its fee, comes to your whole balance, instead of keeping a fixed amount back. When the wallet can't confirm that figure, it says so.
 - Fixed a request without an amount failing after the slide on an LNbits or NWC wallet. Only a Spark wallet is offered for it now, and the sheet says when none of your wallets can pay it.
