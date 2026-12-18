@@ -595,7 +595,8 @@ function mountSheet(identity, profile, props = {}) {
     '../utils/timeFormatting': { formatCalendarDate: () => '' },
     // No test here pays: the sheet's own wallet payment must never start.
     '../services/nwcPayment.js': { payWithNwc: async () => assert.fail('these tests never pay from a wallet') },
-    '../utils/payingWallets.js': { feeReserveSats: () => 0 },
+    '../utils/nwcWallet.js': { capabilitiesOf: () => ({ send:true }) },
+    '../utils/payingWallets.js': { unquotedFeeLimitSats: () => 0 },
     '../utils/paymentOutcome.js': { isUnconfirmedPayment: () => false },
     '../utils/userErrors.js': { buildPaymentError: () => ({ reason: '' }) },
   };

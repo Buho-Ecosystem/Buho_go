@@ -8,6 +8,11 @@ class BuhoBridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(FileExportPlugin())
         bridge?.registerPluginInstance(WalletAppsPlugin())
+        // The bridge logger can include plugin arguments and return values.
+        if let bridge, !bridge.config.loggingEnabled && !CAPLog.enableLogging {
+            bridge.registerPluginInstance(NodeHttp())
+            bridge.registerPluginInstance(NodeSecrets())
+        }
 
         // Until the page draws its first frame, the web view shows its own
         // background (Capacitor's default is systemBackground: white, or

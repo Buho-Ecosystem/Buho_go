@@ -16,9 +16,11 @@ export function redactPaymentInput(input) {
   if (typeof input !== 'string' || input.trim().length === 0) return '(empty)'
 
   const trimmed = input.trim()
+  if (/grpc-metadata-macaroon|macaroon\s*=|^lndconnect:/i.test(trimmed) || /[a-f\d]{32}/i.test(trimmed))
+    return `credential:…(${trimmed.length} chars)`
   const colon = trimmed.indexOf(':')
   // No scheme (bech32 LNURL/invoice, Lightning address): a short prefix like
   // "lnurl1" or "lnbc" identifies the format without revealing the payload.
-  const label = colon > 0 ? trimmed.slice(0, colon) : trimmed.slice(0, 6)
+  const label = colon > 0 ? (/^[a-z][a-z0-9+.-]{0,31}$/i.test(trimmed.slice(0, colon)) ? trimmed.slice(0, colon) : 'input') : trimmed.slice(0, 6)
   return `${label}:…(${trimmed.length} chars)`
 }

@@ -685,3 +685,10 @@ test('a wallet that answers again ends the connection problem a failed reconnect
   await h.runtime.checkNow();
   assert.equal(h.runtime.problem.value, null);
 });
+
+test('a node that cannot take the sale right now says how much it can: nothing is charged', async ctx => {
+  const h = harness(ctx, { create: async () => { throw Object.assign(new Error('NODE_RECEIVE_LIMIT'), { code: 'NODE_RECEIVE_LIMIT', limitSats: 400, neverSent: true }); } });
+  await h.runtime.createCharge(snapshot());
+  assert.equal(h.runtime.status.value, 'not-charged');
+  assert.deepEqual(h.runtime.problem.value, { code: 'KIOSK_RECEIVE_LIMIT', limitSats: 400 });
+});

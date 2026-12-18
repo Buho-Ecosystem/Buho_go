@@ -12,47 +12,47 @@ importers:
         specifier: 0.4.79
         version: 0.4.79
       '@branta-ops/branta':
-        specifier: 4.3.0
-        version: 4.3.0
+        specifier: ~4.4.0
+        version: 4.4.0
       '@breeztech/breez-sdk-spark':
         specifier: 0.26.1
         version: 0.26.1
       '@capacitor-mlkit/barcode-scanning':
         specifier: 8.0.1
-        version: 8.0.1(@capacitor/core@8.3.1)
+        version: 8.0.1(@capacitor/core@8.6.3)
       '@capacitor/app':
         specifier: ^8.1.0
-        version: 8.1.0(@capacitor/core@8.3.1)
+        version: 8.1.0(@capacitor/core@8.6.3)
       '@capacitor/browser':
         specifier: ^8.0.3
-        version: 8.0.3(@capacitor/core@8.3.1)
+        version: 8.0.3(@capacitor/core@8.6.3)
       '@capacitor/clipboard':
         specifier: ^8.0.1
-        version: 8.0.1(@capacitor/core@8.3.1)
+        version: 8.0.1(@capacitor/core@8.6.3)
       '@capacitor/core':
-        specifier: ^8.3.0
-        version: 8.3.1
+        specifier: ~8.6.3
+        version: 8.6.3
       '@capacitor/filesystem':
         specifier: ^8.1.2
-        version: 8.1.2(@capacitor/core@8.3.1)
+        version: 8.1.2(@capacitor/core@8.6.3)
       '@capacitor/geolocation':
         specifier: ^8.2.0
-        version: 8.2.0(@capacitor/core@8.3.1)
+        version: 8.2.0(@capacitor/core@8.6.3)
       '@capacitor/haptics':
         specifier: ^8.0.2
-        version: 8.0.2(@capacitor/core@8.3.1)
+        version: 8.0.2(@capacitor/core@8.6.3)
       '@capacitor/ios':
-        specifier: ^8.0.0
-        version: 8.3.1(@capacitor/core@8.3.1)
+        specifier: ~8.6.3
+        version: 8.6.3(@capacitor/core@8.6.3)
       '@capacitor/local-notifications':
         specifier: ^8.3.1
-        version: 8.3.1(@capacitor/core@8.3.1)
+        version: 8.3.1(@capacitor/core@8.6.3)
       '@capacitor/share':
         specifier: ^8.0.1
-        version: 8.0.1(@capacitor/core@8.3.1)
+        version: 8.0.1(@capacitor/core@8.6.3)
       '@capgo/capacitor-native-biometric':
         specifier: ^8.4.2
-        version: 8.4.2(@capacitor/core@8.3.1)
+        version: 8.4.2(@capacitor/core@8.6.3)
       '@cashu/cashu-ts':
         specifier: ^4.13.1
         version: 4.13.1
@@ -111,8 +111,8 @@ importers:
         specifier: ^1.5.4
         version: 1.5.4
       quasar:
-        specifier: ^2.16.0
-        version: 2.19.3
+        specifier: ~2.33.0
+        version: 2.33.2
       register-service-worker:
         specifier: ^1.7.2
         version: 1.7.2
@@ -140,7 +140,7 @@ importers:
         version: 1.59.1
       '@quasar/app-vite':
         specifier: ^2.0.0
-        version: 2.6.0(@quasar/extras@1.18.0)(@types/node@25.6.0)(bare-buffer@3.6.0)(pinia@3.0.4(vue@3.5.32))(quasar@2.19.3)(rolldown@1.0.0-rc.15)(rollup@2.80.0)(sass@1.99.0)(terser@5.46.1)(vue-router@4.6.4(vue@3.5.32))(vue@3.5.32)(workbox-build@7.4.0)
+        version: 2.6.0(@quasar/extras@1.18.0)(@types/node@25.6.0)(bare-buffer@3.6.0)(pinia@3.0.4(vue@3.5.32))(quasar@2.33.2)(rolldown@1.0.0-rc.15)(rollup@2.80.0)(sass@1.99.0)(terser@5.46.1)(vue-router@4.6.4(vue@3.5.32))(vue@3.5.32)(workbox-build@7.4.0)
       autoprefixer:
         specifier: ^10.4.2
         version: 10.5.0(postcss@8.5.15)
@@ -738,8 +738,8 @@ packages:
   '@bitcoinerlab/miniscript@2.0.0':
     resolution: {integrity: sha512-P8yyubPf6lphmIZfyD/ZbhT/umJX7zH1mKjGql7z0Qt+xuffnz2AueQqq2/01VE2rTIq80VM0oRFdJClGBYx/g==}
 
-  '@branta-ops/branta@4.3.0':
-    resolution: {integrity: sha512-xijIfesGAUot/2m/O7Jsz3+rprih2HtP3r7NPveeKX8Vs1Xapu//2CkvVk9tZkRGuvHVs/cphakTqeWNUj3TfQ==}
+  '@branta-ops/branta@4.4.0':
+    resolution: {integrity: sha512-KkYzyEFFWSvu9yX7/x/NKn2U0M5Tzt5FQnBSynGCJMEfQwpeq1T5hPdyq0H/3zT84EJ6z9JYIP64kmK55Yj3kg==}
 
   '@breeztech/breez-sdk-spark@0.26.1':
     resolution: {integrity: sha512-mPHW7N+OZMay1uJ0ARAkczgiXB+iJGvuTsVxVsHLyP/S8OdidoxZVfLQm4ItOgyFaJAVFqKvQdsf7G40+3o1FA==}
@@ -768,8 +768,8 @@ packages:
     peerDependencies:
       '@capacitor/core': '>=8.0.0'
 
-  '@capacitor/core@8.3.1':
-    resolution: {integrity: sha512-UF8ItlHguU1Z6GXfPTeT2gakf+ctNI8pAS1kwSBQlsJMlfD4OPoto/SmKnOxKCQvnF4WRcdWeg6C0zREUNaAQg==}
+  '@capacitor/core@8.6.3':
+    resolution: {integrity: sha512-WJ/DM2OTriEED5sI4jUyJU0NL3QJ/YenS2+SepW/nghMA5ixFJhm8NqGWdqDYYg+eRtJkjD8PcXtIxy4zTP0PA==}
 
   '@capacitor/filesystem@8.1.2':
     resolution: {integrity: sha512-doaaMfGoFR2hWU6aV6u83I+5ZsGyJVq+Gz4r9lMpJzUKMm1eMu0hLnFdV1aXZlU9FlK/RndFrVD8oRZfNOqWgQ==}
@@ -786,10 +786,10 @@ packages:
     peerDependencies:
       '@capacitor/core': '>=8.0.0'
 
-  '@capacitor/ios@8.3.1':
-    resolution: {integrity: sha512-BEhLyYYHWJLib4mpaPMaaylbC8meqgxbNYwQJH2svsSLW7yo/hFie+Zoo66a44XnqcMd2tvmAuzimWunXZi/xA==}
+  '@capacitor/ios@8.6.3':
+    resolution: {integrity: sha512-6J51zrE2pjH5SuQJ7n8WfffDGKeK1N504cydhxiuY5R0gfndyIajnhmhPlyA6BYKXObVC3ylwXPBdwFiInGvTA==}
     peerDependencies:
-      '@capacitor/core': ^8.3.0
+      '@capacitor/core': ^8.6.0
 
   '@capacitor/local-notifications@8.3.1':
     resolution: {integrity: sha512-F7zu/+p/mIR958YP4axOkeI5hBKRaXDyYjbNPrAil2wWfd7OxScPSTvP9t85NpQ0eULVRu0/sntoxOg6ck477A==}
@@ -3412,9 +3412,9 @@ packages:
     resolution: {integrity: sha512-V/yCWTTF7VJ9hIh18Ugr2zhJMP01MY7c5kh4J870L7imm6/DIzBsNLTXzMwUA3yZ5b/KBqLx8Kp3uRvd7xSe3Q==}
     engines: {node: '>=0.6'}
 
-  quasar@2.19.3:
-    resolution: {integrity: sha512-z9uEiZfpkkwUGedgVfARRoF7h30qWSZwUfUTLOo/jXCiGL5KYQt5N39XpKVOW0Y7lGF9kSAZuFHvYoPZoMUpfg==}
-    engines: {node: '>= 10.18.1', npm: '>= 6.13.4', yarn: '>= 1.21.1'}
+  quasar@2.33.2:
+    resolution: {integrity: sha512-ZzskDpI34A7qo00VQuCo+zg6xyKzAIoTFDjYAdbY5R0udYl7KzwtojEDLRcrsybEcwe46GK0mPIA4oQWByKLiQ==}
+    engines: {node: '>= 22.0.0'}
 
   quickselect@3.0.0:
     resolution: {integrity: sha512-XdjUArbK4Bm5fLLvlm5KpTFOiOThgfWWI4axAZDWg4E/0mKdZyI9tNEfds27qCi1ze/vwTR16kvmmGhRra3c2g==}
@@ -5043,7 +5043,7 @@ snapshots:
     dependencies:
       bip68: 1.0.4
 
-  '@branta-ops/branta@4.3.0': {}
+  '@branta-ops/branta@4.4.0': {}
 
   '@breeztech/breez-sdk-spark@0.26.1':
     optionalDependencies:
@@ -5054,57 +5054,57 @@ snapshots:
 
   '@bufbuild/protobuf@2.11.0': {}
 
-  '@capacitor-mlkit/barcode-scanning@8.0.1(@capacitor/core@8.3.1)':
+  '@capacitor-mlkit/barcode-scanning@8.0.1(@capacitor/core@8.6.3)':
     dependencies:
-      '@capacitor/core': 8.3.1
+      '@capacitor/core': 8.6.3
 
-  '@capacitor/app@8.1.0(@capacitor/core@8.3.1)':
+  '@capacitor/app@8.1.0(@capacitor/core@8.6.3)':
     dependencies:
-      '@capacitor/core': 8.3.1
+      '@capacitor/core': 8.6.3
 
-  '@capacitor/browser@8.0.3(@capacitor/core@8.3.1)':
+  '@capacitor/browser@8.0.3(@capacitor/core@8.6.3)':
     dependencies:
-      '@capacitor/core': 8.3.1
+      '@capacitor/core': 8.6.3
 
-  '@capacitor/clipboard@8.0.1(@capacitor/core@8.3.1)':
+  '@capacitor/clipboard@8.0.1(@capacitor/core@8.6.3)':
     dependencies:
-      '@capacitor/core': 8.3.1
+      '@capacitor/core': 8.6.3
 
-  '@capacitor/core@8.3.1':
+  '@capacitor/core@8.6.3':
     dependencies:
       tslib: 2.8.1
 
-  '@capacitor/filesystem@8.1.2(@capacitor/core@8.3.1)':
+  '@capacitor/filesystem@8.1.2(@capacitor/core@8.6.3)':
     dependencies:
-      '@capacitor/core': 8.3.1
+      '@capacitor/core': 8.6.3
       '@capacitor/synapse': 1.0.4
 
-  '@capacitor/geolocation@8.2.0(@capacitor/core@8.3.1)':
+  '@capacitor/geolocation@8.2.0(@capacitor/core@8.6.3)':
     dependencies:
-      '@capacitor/core': 8.3.1
+      '@capacitor/core': 8.6.3
       '@capacitor/synapse': 1.0.4
 
-  '@capacitor/haptics@8.0.2(@capacitor/core@8.3.1)':
+  '@capacitor/haptics@8.0.2(@capacitor/core@8.6.3)':
     dependencies:
-      '@capacitor/core': 8.3.1
+      '@capacitor/core': 8.6.3
 
-  '@capacitor/ios@8.3.1(@capacitor/core@8.3.1)':
+  '@capacitor/ios@8.6.3(@capacitor/core@8.6.3)':
     dependencies:
-      '@capacitor/core': 8.3.1
+      '@capacitor/core': 8.6.3
 
-  '@capacitor/local-notifications@8.3.1(@capacitor/core@8.3.1)':
+  '@capacitor/local-notifications@8.3.1(@capacitor/core@8.6.3)':
     dependencies:
-      '@capacitor/core': 8.3.1
+      '@capacitor/core': 8.6.3
 
-  '@capacitor/share@8.0.1(@capacitor/core@8.3.1)':
+  '@capacitor/share@8.0.1(@capacitor/core@8.6.3)':
     dependencies:
-      '@capacitor/core': 8.3.1
+      '@capacitor/core': 8.6.3
 
   '@capacitor/synapse@1.0.4': {}
 
-  '@capgo/capacitor-native-biometric@8.4.2(@capacitor/core@8.3.1)':
+  '@capgo/capacitor-native-biometric@8.4.2(@capacitor/core@8.6.3)':
     dependencies:
-      '@capacitor/core': 8.3.1
+      '@capacitor/core': 8.6.3
 
   '@cashu/cashu-ts@4.13.1':
     dependencies:
@@ -5653,11 +5653,11 @@ snapshots:
     dependencies:
       playwright: 1.59.1
 
-  '@quasar/app-vite@2.6.0(@quasar/extras@1.18.0)(@types/node@25.6.0)(bare-buffer@3.6.0)(pinia@3.0.4(vue@3.5.32))(quasar@2.19.3)(rolldown@1.0.0-rc.15)(rollup@2.80.0)(sass@1.99.0)(terser@5.46.1)(vue-router@4.6.4(vue@3.5.32))(vue@3.5.32)(workbox-build@7.4.0)':
+  '@quasar/app-vite@2.6.0(@quasar/extras@1.18.0)(@types/node@25.6.0)(bare-buffer@3.6.0)(pinia@3.0.4(vue@3.5.32))(quasar@2.33.2)(rolldown@1.0.0-rc.15)(rollup@2.80.0)(sass@1.99.0)(terser@5.46.1)(vue-router@4.6.4(vue@3.5.32))(vue@3.5.32)(workbox-build@7.4.0)':
     dependencies:
       '@quasar/render-ssr-error': 1.0.4
       '@quasar/ssl-certificate': 2.0.0
-      '@quasar/vite-plugin': 1.11.0(@vitejs/plugin-vue@6.0.6(vite@8.0.8(@types/node@25.6.0)(esbuild@0.27.7)(sass-embedded@1.99.0)(sass@1.99.0)(terser@5.46.1))(vue@3.5.32))(quasar@2.19.3)(vite@8.0.8(@types/node@25.6.0)(esbuild@0.27.7)(sass-embedded@1.99.0)(sass@1.99.0)(terser@5.46.1))(vue@3.5.32)
+      '@quasar/vite-plugin': 1.11.0(@vitejs/plugin-vue@6.0.6(vite@8.0.8(@types/node@25.6.0)(esbuild@0.27.7)(sass-embedded@1.99.0)(sass@1.99.0)(terser@5.46.1))(vue@3.5.32))(quasar@2.33.2)(vite@8.0.8(@types/node@25.6.0)(esbuild@0.27.7)(sass-embedded@1.99.0)(sass@1.99.0)(terser@5.46.1))(vue@3.5.32)
       '@types/chrome': 0.1.40
       '@types/compression': 1.8.1
       '@types/cordova': 11.0.3
@@ -5684,7 +5684,7 @@ snapshots:
       minimist: 1.2.8
       mlly: 1.8.2
       open: 11.0.0
-      quasar: 2.19.3
+      quasar: 2.33.2
       rollup-plugin-visualizer: 7.0.1(rolldown@1.0.0-rc.15)(rollup@2.80.0)
       sass-embedded: 1.99.0
       semver: 7.7.4
@@ -5728,10 +5728,10 @@ snapshots:
       fs-extra: 11.3.4
       selfsigned: 5.5.0
 
-  '@quasar/vite-plugin@1.11.0(@vitejs/plugin-vue@6.0.6(vite@8.0.8(@types/node@25.6.0)(esbuild@0.27.7)(sass-embedded@1.99.0)(sass@1.99.0)(terser@5.46.1))(vue@3.5.32))(quasar@2.19.3)(vite@8.0.8(@types/node@25.6.0)(esbuild@0.27.7)(sass-embedded@1.99.0)(sass@1.99.0)(terser@5.46.1))(vue@3.5.32)':
+  '@quasar/vite-plugin@1.11.0(@vitejs/plugin-vue@6.0.6(vite@8.0.8(@types/node@25.6.0)(esbuild@0.27.7)(sass-embedded@1.99.0)(sass@1.99.0)(terser@5.46.1))(vue@3.5.32))(quasar@2.33.2)(vite@8.0.8(@types/node@25.6.0)(esbuild@0.27.7)(sass-embedded@1.99.0)(sass@1.99.0)(terser@5.46.1))(vue@3.5.32)':
     dependencies:
       '@vitejs/plugin-vue': 6.0.6(vite@8.0.8(@types/node@25.6.0)(esbuild@0.27.7)(sass-embedded@1.99.0)(sass@1.99.0)(terser@5.46.1))(vue@3.5.32)
-      quasar: 2.19.3
+      quasar: 2.33.2
       vite: 8.0.8(@types/node@25.6.0)(esbuild@0.27.7)(sass-embedded@1.99.0)(sass@1.99.0)(terser@5.46.1)
       vue: 3.5.32
 
@@ -7773,7 +7773,7 @@ snapshots:
     dependencies:
       side-channel: 1.1.0
 
-  quasar@2.19.3: {}
+  quasar@2.33.2: {}
 
   quickselect@3.0.0: {}
 

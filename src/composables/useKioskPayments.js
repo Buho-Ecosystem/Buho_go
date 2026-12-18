@@ -6,7 +6,7 @@ import { kioskWalletBlocker } from '../utils/walletCapabilities.js';
 import { KIOSK_LATE_PAYMENT_GRACE_MS, kioskDraftHasValue, kioskError } from '../utils/kioskMerchant.js';
 
 const runtimes = new WeakMap();
-const safeProblem = code => ({ code });
+const safeProblem = (code, limitSats = null) => ({ code, ...(Number.isSafeInteger(limitSats) ? { limitSats } : {}) });
 
 /** Public request data only. Never retain provider credentials or payment preimages. */
 export function validateKioskInvoice(raw, { walletId, amountSats }, decode = readInvoice) {
@@ -106,7 +106,7 @@ export function createKioskPaymentRuntime({ merchant, walletStore, onPaid,
     return problem.value ? 'error' : 'preparing';
   });
   const pendingOrders = computed(() => merchant.orders.filter(order => order.status !== 'paid' && order.attempts.some(a => a.status !== 'paid' && a.status !== 'failed')));
-  function setProblem(orderId, code) { problems.value = { ...problems.value, [orderId || 'register']: code ? safeProblem(code) : null }; }
+  function setProblem(orderId, code, limitSats = null) { problems.value = { ...problems.value, [orderId || 'register']: code ? safeProblem(code, limitSats) : null }; }
   function storageFailure(orderId) { setProblem(orderId, 'KIOSK_STORAGE_FAILED'); }
   /** The wallet answered: its sale has no problem, and a connection problem on the register is over. */
   function answered(orderId) {
@@ -188,7 +188,12 @@ export function createKioskPaymentRuntime({ merchant, walletStore, onPaid,
           const invoice = validateKioskInvoice(raw, { walletId: snapshot.walletId, amountSats: snapshot.totalSats }, decodeInvoice);
           return await attachReturned(order.id, attempt.id, invoice);
         } catch (error) {
-          await closeUnreturned(order.id, attempt.id, error?.code === 'KIOSK_INVOICE_MISMATCH' ? 'INVOICE_MISMATCH' : 'CREATION_FAILED');
+          // A node that cannot take this much right now refused before any request existed.
+          const overLimit = error?.code === 'NODE_RECEIVE_LIMIT';
+          await closeUnreturned(order.id, attempt.id,
+            error?.code === 'KIOSK_INVOICE_MISMATCH' ? 'INVOICE_MISMATCH' : overLimit ? 'RECEIVE_LIMIT' : 'CREATION_FAILED');
+          // Said once the attempt is closed (closing clears an earlier problem); a storage failure stays first.
+          if (overLimit && problem.value?.code !== 'KIOSK_STORAGE_FAILED') setProblem(order.id, 'KIOSK_RECEIVE_LIMIT', error.limitSats);
           return null;
         } finally {
           clearTimeout(timeout);

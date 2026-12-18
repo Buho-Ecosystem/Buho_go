@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
 import * as rules from '../../utils/autoTransfer.js';
+import * as payingWallets from '../../utils/payingWallets.js';
 import { settleRulesForWallets } from '../../utils/autoWithdrawKeys.js';
 import { PAY_REQUEST, invoiceFor, lnurlPayWith } from '../../utils/__tests__/lnurlPayFixtures.js';
 import * as openSendRules from '../../utils/openSends.js';
@@ -42,7 +43,7 @@ function load({ rates = { USD: 50_000 }, rateAge = 2, deps: extra = {}, openSend
         setLabelForTransaction: async (...args) => stamps.push(['label', ...args]),
       }),
     },
-    '../providers/WalletFactory': { WALLET_TYPES: { SPARK: 'spark', ARKADE: 'arkade', NWC: 'nwc', LNBITS: 'lnbits' } },
+    '../providers/WalletFactory': { WALLET_TYPES: { SPARK: 'spark', ARKADE: 'arkade', NWC: 'nwc', LNBITS: 'lnbits', LND: 'lnd' } },
     '../utils/autoWithdrawKeys.js': { migratePocketConfigKeys: (configs) => ({ configs, moved: [], dropped: [] }), settleRulesForWallets },
     '../utils/paymentOutcome.js': paymentOutcome,
     // The real ledger of payments whose answer is still out (stores/openSends.js).
@@ -57,6 +58,7 @@ function load({ rates = { USD: 50_000 }, rateAge = 2, deps: extra = {}, openSend
       },
     },
     '../utils/autoTransfer.js': rules,
+    '../utils/payingWallets.js': payingWallets,
     // The address answers with a typical pay request: the engine reads its limits before a transfer.
     '../utils/lnurlPay.js': lnurlPayWith(async () => ({ ok: true, status: 200, data: PAY_REQUEST })),
     ...extra,
@@ -470,4 +472,17 @@ test('an amount outside what the address takes: below its minimum the rule waits
     assert.equal(aw.configs[id].failureStreak, 1);
     assert.equal(moved().length, before);
   }
+});
+
+
+test('an automatic node payment forwards the rule amount to the invoice check', async () => {
+  const aw = load();
+  const invoice = invoiceFor(310);
+  const payments = [];
+  const walletStore = {ensureLndConnected: async () => ({
+    payInvoice: async values => { payments.push(values); return {id: 'out-' + 'ab'.repeat(32), paymentHash: 'ab'.repeat(32)}; },
+  })};
+  const receipt = await aw._payLightningAddress(walletStore, 'node', 'lnd', invoice, 310);
+  assert.deepEqual(payments, [{invoice, amountSats: 310, feeLimitSats: 4}]);
+  assert.equal(receipt.id, 'out-' + 'ab'.repeat(32), 'stamped under the id its history row has');
 });

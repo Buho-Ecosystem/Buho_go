@@ -140,7 +140,7 @@
         @click="openWalletManagement"
       >
         <!-- Spark mark -->
-        <WalletBrandMark v-if="activeWallet.type === 'spark'" type="spark" :size="12" color="currentColor" class="wallet-chip-icon" />
+        <WalletBrandMark v-if="['spark','lnd'].includes(activeWallet.type)" :type="activeWallet.type" :size="12" color="currentColor" class="wallet-chip-icon" />
         <!-- NWC Logo -->
         <svg v-else-if="activeWallet.type === 'nwc'" width="12" height="12" viewBox="0 0 257 256" fill="none" xmlns="http://www.w3.org/2000/svg" class="wallet-chip-icon">
           <path d="M110.938 31.0639C100.704 20.8691 84.0846 20.9782 73.8873 31.2091L7.91341 97.4141C-2.28517 107.646 -2.15541 123.974 8.07554 134.17L116.246 242.34C126.479 252.534 143.066 252.449 153.263 242.218L185.415 210.066C176.038 219.443 168.322 212.701 159.178 203.595L141.244 185.662C127.63 191.051 111.718 188.374 100.688 177.365L87.0221 163.699C86.5623 163.243 86.2075 162.767 85.9582 162.17C85.7089 161.572 85.5803 160.931 85.5797 160.284C85.5792 159.637 85.7067 158.995 85.955 158.398C86.2033 157.8 86.5923 157.293 87.0513 156.837L94.7848 149.103L77.9497 132.268C75.3144 129.638 74.8841 125.391 77.2407 122.522C79.9345 119.228 84.8188 119.053 87.7741 122.002L104.837 139.051L116.394 127.494L99.5187 110.661C96.8822 108.03 96.4531 103.784 98.8298 100.895C99.4602 100.128 100.244 99.5006 101.131 99.0542C102.019 98.6077 102.989 98.3518 103.981 98.3028C104.973 98.2538 105.964 98.4129 106.891 98.7697C107.818 99.1266 108.66 99.6733 109.363 100.375L126.495 117.393L133.755 110.132C134.211 109.673 134.66 109.259 135.258 109.01C135.855 108.761 136.496 108.632 137.144 108.632C137.791 108.631 138.432 108.758 139.03 109.006C139.628 109.254 140.171 109.618 140.628 110.077L154.316 123.738C165.208 134.609 168.056 150.431 162.964 163.943L180.901 181.88C190.045 190.985 197.696 197.785 207.074 188.408L247.645 147.836C237.893 157.588 229.881 150.075 220.244 140.446L110.938 31.0639Z" fill="currentColor"/>
@@ -270,6 +270,7 @@
              card, and never the emergency exit on Home. -->
         <!-- The wallet in view has an emergency exit under way: sending
              from it is off, said before a payment is started. -->
+        <LndAttentionLine v-if="activeWallet?.type === 'lnd' && !walletStore.isKioskRestricted" :wallet="activeWallet" />
         <ExitStatusLine v-if="!walletStore.isKioskRestricted" :wallet-id="walletStore.activeWalletId" />
         <SparkStatusLine
           v-if="walletStore.isActiveWalletSpark && !walletStore.isKioskRestricted"
@@ -526,7 +527,7 @@
       <template #takeover>
         <WithdrawAuthorization
           ref="withdrawAuthorization"
-          :destination="walletDisplayName ? $t('Into {wallet}', { wallet: walletDisplayName }) : ''"
+          :destination="withdrawWalletName ? $t('Into {wallet}', { wallet: withdrawWalletName }) : ''"
           @update:active="withdrawPinActive = $event"
           @update:checking="withdrawPinChecking = $event"
         />
@@ -537,9 +538,9 @@
           <button type="button" class="withdraw-card-done" @click="onWithdrawSheetCancel">{{ $t('Done') }}</button>
         </div>
       </template>
-      <template v-if="!withdrawSheetProps?.card" #extras>
-        <p v-if="walletDisplayName" class="withdraw-review-context">
-          {{ $t('Receiving wallet: {wallet}', { wallet: walletDisplayName }) }}
+      <template #extras>
+        <p v-if="!withdrawSheetProps?.card && withdrawWalletName" class="withdraw-review-context">
+          {{ $t('Receiving wallet: {wallet}', { wallet: withdrawWalletName }) }}
         </p>
         <p v-if="withdrawUnavailableMessage" class="withdraw-review-context" role="status">
           {{ withdrawUnavailableMessage }}
@@ -759,6 +760,7 @@ import { createLatestTransactionPreview } from '../services/latestTransactionPre
 import { readLatestTransactionHistory } from '../services/latestTransactionHistory.js';
 import balanceUpdating from '../directives/balanceUpdating.js';
 import {createPaymentMonitor, PaymentStatus} from '../utils/paymentMonitor.js';
+import { supportsWalletType } from '../utils/walletKinds.js';
 import PaymentConfirmation from '../components/PaymentConfirmation.vue';
 import WithdrawAuthorization from '../components/WithdrawAuthorization.vue';
 import CardFace from '../components/CardFace.vue';
@@ -784,6 +786,9 @@ import {parseBip21, bip21AmountToSats} from '../utils/bip21.js';
 import InternalTransferModal from '../components/InternalTransferModal.vue';
 import MenuOverlay from '../components/MenuOverlay.vue';
 import ArkadeLogo from '../components/ArkadeLogo.vue';
+import { maxNodePayment } from '../utils/nodeChannels.js';
+import { lndAttention } from '../utils/lndAttention.js';
+import LndAttentionLine from '../components/lnd/LndAttentionLine.vue';
 import WalletBrandMark from '../components/WalletBrandMark.vue';
 import WalletSwitcherSheet from '../components/wallets/WalletSwitcherSheet.vue';
 import PaymentConfirmSheet from '../components/PaymentConfirmSheet.vue';
@@ -863,6 +868,7 @@ export default {
     PaymentMark,
     DefaultPaymentWalletDialog,
     WalletBrandMark,
+    LndAttentionLine,
     WalletSwitcherSheet,
     ReceiveModal,
     RequestMoneyFlow,
@@ -970,7 +976,7 @@ export default {
       // resolving with no sheet up: the strip itself shows the wait, and
       // the confirm sheet is the next surface the user sees.
       clipboardResolving: false,
-      // Prevent a late voucher check from overwriting a newer receipt.
+      // Invalidate pending withdrawal work when the sheet resets or a receipt is confirmed.
       withdrawReceiptVersion: 0,
       // One line on the withdraw success screen when the sweep came from a
       // saved voucher: what is left, and where to find it.
@@ -1058,6 +1064,9 @@ export default {
       // cost (updateServerFeeLimit); null while it has stated none.
       serverFeeLimitSats: null,
       // Why the fee check reached no server, said before the slide.
+      nodeSendLimit: null,
+      // The node the limit was read for: a new amount for the same payer keeps it.
+      nodeLimitWalletId: null,
       connectionNotice: '',
       isEstimatingFee: false,
       arkadeFeeQuote: null,
@@ -1244,7 +1253,7 @@ export default {
       const owner = walletId ? this.walletStore.getProvider(walletId) : null;
       const epoch = walletId ? this.walletStore.walletEpoch(walletId) : 0;
       return {
-        walletId, wallet, walletType: wallet?.type || 'nwc', owner,
+        walletId, wallet, walletType: wallet?.type, owner,
         epoch,
         isCurrent: () => this.walletStore.activeWalletId === walletId
           && this.walletStore.wallets.includes(wallet)
@@ -1599,7 +1608,13 @@ export default {
       }
       return Math.floor(val);
     },
+    nodeLimitNotice() {
+      if (this.getSendingWalletType() !== 'lnd' || this.nodeSendLimit == null) return '';
+      return this.payingAmountSats > this.nodeSendLimit
+        ? this.$t('Your node can send up to {amount}', {amount:formatAmount(this.nodeSendLimit, this.walletStore.useBip177Format)}) : '';
+    },
     canConfirmPayment() {
+      if (this.nodeLimitNotice) return false;
       if (!this.pendingPayment) return false;
       if (this.brantaConfirming || this.pendingPayment.brantaMismatch || this.pendingPayment.branta?.status === BRANTA_STATUS.TAMPERED) return false;
       if (this.isEstimatingFee) return false;
@@ -1933,7 +1948,15 @@ export default {
       // "Up to" is said only of a wallet something holds to that limit.
       const appHeld = feeLimitHolder(payerType) === FEE_LIMIT_HOLDER.APP;
       const serverHeld = feeLimitHolder(payerType) === FEE_LIMIT_HOLDER.SERVER && !!p.invoice;
-      if ((canQuote || serverHeld) && this.isEstimatingFee) {
+      if (payerType === 'lnd' && this.payingAmountSats > 0) {
+        // The node is held to 1% of the invoice it pays. Typed in the recipient's
+        // currency, that invoice may reach payoutCeilingSats, and so may its limit.
+        const ceiling = payoutCeilingSats(this.payingAmountSats);
+        feeEstimate = {
+          sats: unquotedFeeLimitSats(this.payingAmountSats, payerType), isEstimating: false, isLimit: true,
+          ...((p.lightningAddress || p.lnurl) && { payoutSats: ceiling - this.payingAmountSats + unquotedFeeLimitSats(ceiling, payerType) }),
+        };
+      } else if ((canQuote || serverHeld) && this.isEstimatingFee) {
         feeEstimate = { sats: null, isEstimating: true };
       } else if (serverHeld && Number.isSafeInteger(this.serverFeeLimitSats)) {
         // A limit of nothing is a payment that cannot cost anything.
@@ -1997,7 +2020,7 @@ export default {
           : null,
         zarAmount: p.zarAmount || null,
         ratesStale: !!(p.merchant && this.ratesStale),
-        connectionNotice: this.connectionNotice,
+        connectionNotice: this.nodeLimitNotice || this.connectionNotice,
         reviewNotice: this.reviewNotice,
         feeEstimate,
         payoutCurrency,
@@ -2362,9 +2385,14 @@ export default {
     withdrawSheetStatus() {
       return this.withdrawSheetIsBusy ? this.withdrawStatusMessage : '';
     },
+    withdrawWalletName() {
+      if (!this.lnurlWithdrawInvoice || this.lnurlWithdrawStatus === 'idle') return this.walletDisplayName;
+      return this.getWalletById(this.lnurlWithdrawInvoice.walletId)?.name || '';
+    },
     withdrawUnavailableMessage() {
       const p = this.pendingPayment;
       if (!p || p.type !== 'lnurl_withdraw') return '';
+      if (this.lnurlWithdrawStatus === 'error') return this.lnurlWithdrawError;
       if (p.maxWithdrawable === 0) return this.$t('There are no funds to redeem from this request.');
       if (p.minSats > p.maxSats) return this.$t('This request cannot be redeemed in whole sats. Ask the service for a new one.');
       return '';
@@ -2755,6 +2783,17 @@ export default {
      * via `paymentSheetProps.feeEstimate` and renders the row from there.
      */
     pendingPayment: [
+      {
+        flush: 'sync',
+        handler(next, previous) {
+          // Another payment reads its node's limit afresh; a new amount on the same one does not.
+          if (next !== previous) this.nodeLimitWalletId = null;
+          if (previous?.type === 'lnurl_withdraw' && next !== previous && this.withdrawSheetIsBusy) {
+            this.resetWithdrawState();
+            if (next?.type !== 'lnurl_withdraw') this.showWithdrawSheet = false;
+          }
+        },
+      },
       {
         handler: 'updateFeeEstimate',
         immediate: true,
@@ -4148,12 +4187,6 @@ export default {
       }
     },
 
-    // Payment processing methods
-
-    getActiveWallet() {
-      return this.activeWallet;
-    },
-
     // ========================================================================
     // "Pay with": the wallet that pays
     //
@@ -4190,7 +4223,7 @@ export default {
     walletTypeOf(walletId) {
       const wallet = this.getWalletById(walletId);
       if (!wallet || wallet.id === this.walletStore.activeWalletId) return this.walletStore.activeWalletType;
-      return wallet.type || 'nwc';
+      return wallet.type;
     },
 
     /** A wallet's known balance in sats (the canonical balance state); null while unknown. */
@@ -4382,6 +4415,12 @@ export default {
 
     /** The amount for what the paying wallet holds, by what that wallet can stand by: `{ amountSats }`, or null for none. */
     async useAllAmount(how, balance, payment, walletId) {
+      if (this.getWalletById?.(walletId)?.type === 'lnd') {
+        const provider = await this.walletStore.ensureLndConnected(walletId);
+        const limits = await provider.channelLimits();
+        const available = limits ? Math.min(balance, limits.send) : balance;
+        return { amountSats: maxNodePayment(available) };
+      }
       if (how === USE_ALL.ALL) return { amountSats: balance };
       if (how === USE_ALL.KEEP) return { amountSats: useAllKeepingAllowance(balance) };
       if (how === USE_ALL.RESERVE) {
@@ -4396,7 +4435,8 @@ export default {
           return reserve == null ? null : { feeSats: reserve };
         });
       }
-      if (this.getSendingWalletType() === 'arkade') {
+      const walletType = this.getWalletById(walletId)?.type;
+      if (walletType === 'arkade') {
         const provider = await this.walletStore.ensureArkadeConnected(walletId);
         const found = await useAllByQuote(balance, async (sats) => {
           const quote = await provider.getBitcoinSendFeeEstimate({ bitcoinAddress: payment.bitcoinAddress, amount: sats });
@@ -4405,6 +4445,7 @@ export default {
         // Less than the address can be sent is nothing to send: the fee takes it.
         return found && found.amountSats < bitcoinDustLimit(payment.bitcoinAddress) ? { amountSats: 0 } : found;
       }
+      if (walletType !== 'spark') return null;
       // A Spark wallet and an invoice that names no amount.
       const provider = await this.walletStore.ensureSparkConnected(walletId);
       return useAllByQuote(balance, async (sats) => {
@@ -4519,7 +4560,8 @@ export default {
     // ========================================================================
 
     async executeWithdraw() {
-      if (!this.pendingPayment || this.pendingPayment.type !== 'lnurl_withdraw') return;
+      const request = this.pendingPayment;
+      if (request?.type !== 'lnurl_withdraw') return;
       if (!this.canConfirmWithdraw) return;
 
       const amountSats = this.withdrawAmountSats;
@@ -4532,18 +4574,23 @@ export default {
         });
         return;
       }
-      const description = this.pendingPayment.defaultDescription || 'Withdrawal';
+      const version = this.withdrawReceiptVersion;
+      const current = () => !this._paymentDisposed && this.pendingPayment === request && this.withdrawReceiptVersion === version;
+      const description = request.defaultDescription || 'Withdrawal';
 
       try {
         // Step 1: Create invoice
         this.lnurlWithdrawStatus = 'creating';
+        this.lnurlWithdrawInvoice = null;
         const invoice = await this.createInvoiceForWithdraw(amountSats, description);
+        if (!current()) return;
         this.lnurlWithdrawInvoice = invoice;
 
         this.lnurlWithdrawStatus = 'submitting';
         await this.$refs.withdrawAuthorization.submit(
-          this.pendingPayment, invoice.payment_request, amountSats,
+          request, invoice.payment_request, amountSats,
         );
+        if (!current()) return;
 
         // Step 3: Monitor for incoming payment — the existing
         // PaymentConfirmation surface (SuccessCheckmark + amount)
@@ -4552,6 +4599,7 @@ export default {
         await this.startWithdrawPaymentMonitor(invoice, amountSats);
 
       } catch (error) {
+        if (!current()) return;
         // Sanitize the error before anything reads `.message` — the PIN
         // could be in there via a platform-level network error stringifying
         // the callback URL, and we don't want it landing in console output
@@ -4585,7 +4633,7 @@ export default {
         });
         // Reset to idle after showing error briefly
         setTimeout(() => {
-          if (this.lnurlWithdrawStatus === 'error') {
+          if (current() && this.lnurlWithdrawStatus === 'error') {
             this.lnurlWithdrawStatus = 'idle';
             this.lnurlWithdrawError = null;
           }
@@ -4684,9 +4732,7 @@ export default {
       return {
         payment_request: result.paymentRequest,
         payment_hash: result.paymentHash,
-        // Spark-specific receive request ID (UUID). Required by
-        // getLightningReceiveRequest() — the payment hash is NOT a valid
-        // ID for that endpoint. Other backends won't populate this.
+        // Spark can look up a receive request by its native ID.
         invoice_id: result.id || null,
         walletId,
         amount: amountSats,
@@ -4695,130 +4741,73 @@ export default {
     },
 
     async startWithdrawPaymentMonitor(invoice, amountSats) {
-      const walletType = this.walletStore.activeWalletType;
-
-      if (walletType === 'spark') {
-        // Spark: event-based monitoring as a wake-up signal, verified
-        // against the specific invoice. The raw `onPaymentReceived`
-        // callback fires for ANY incoming payment (the SDK doesn't
-        // expose which invoice was settled), so without this filter an
-        // unrelated wallet credit — or even a stale cached event — would
-        // close the sheet before the user's withdraw actually settles.
-        // We confirm via `lookupInvoice` and fall through silently if
-        // the event doesn't correspond to our payment hash.
-        try {
-          // Pinned to the wallet that minted the invoice: a switch while the
-          // withdraw is in flight must not move the watch to another account.
-          const provider = await this.walletStore.ensureSparkConnected(invoice.walletId || this.walletStore.activeWalletId);
-          // Prefer the Spark receive request ID for getLightningReceiveRequest;
-          // fall back to the payment hash, which lookupInvoice resolves via
-          // the transfer-list scan.
-          const lookupKey = invoice.invoice_id || invoice.payment_hash;
-          this.withdrawSparkUnsubscribe = provider.onPaymentReceived(async () => {
-            if (this.lnurlWithdrawStatus !== 'monitoring') return;
-            if (!lookupKey || typeof provider.lookupInvoice !== 'function') return;
-            try {
-              const result = await provider.lookupInvoice(lookupKey);
-              if (result?.paid) {
-                this.handleWithdrawConfirmed(result.amount || amountSats);
-              }
-            } catch (e) {
-              console.warn('lookupInvoice failed during Spark withdraw monitoring:', e);
-            }
-          });
-          // Belt-and-braces: also run polling as a safety net so that if
-          // the event never fires (cold session, dropped subscription)
-          // the withdraw still settles. The polling monitor filters by
-          // payment_hash and stops itself once confirmed.
-          this.startWithdrawPollingMonitor(invoice, amountSats);
-        } catch (error) {
-          console.warn('Spark event monitoring failed, falling back to polling:', error);
-          this.startWithdrawPollingMonitor(invoice, amountSats);
-        }
-      } else if (walletType === 'lnbits' || walletType === 'arkade') {
-        // Both expose a provider `lookupInvoice(hash)`; the generic polling
-        // monitor confirms the reverse-swap / invoice settling into the wallet.
-        this.startWithdrawPollingMonitor(invoice, amountSats);
-      } else {
-        // NWC
-        this.startWithdrawNWCPollingMonitor(invoice, amountSats);
-      }
-    },
-
-    startWithdrawPollingMonitor(invoice, amountSats) {
-      const provider = this.walletStore.getActiveProvider();
-      if (!provider) {
+      this.stopWithdrawMonitor();
+      const { walletId } = invoice;
+      const wallet = this.getWalletById(walletId);
+      if (!supportsWalletType(wallet?.type) || (wallet.type === 'lnd' && !capabilitiesOf(wallet).lookup) || !invoice.payment_hash) {
         this.lnurlWithdrawStatus = 'error';
         this.lnurlWithdrawError = this.$t('Could not check payment status. Please check again.');
         return;
       }
 
-      this.withdrawPaymentMonitor = createPaymentMonitor();
-      this.withdrawPaymentMonitor.start({
-        invoice,
-        provider: {
-          lookupInvoice: async (hash) => {
-            const result = await provider.lookupInvoice(hash);
-            return result;
-          }
-        },
+      const monitor = createPaymentMonitor({ expiryBuffer: 0 });
+      const request = this.pendingPayment;
+      const invoiceId = wallet.type === 'spark' ? invoice.invoice_id : null;
+      const lookupInvoice = key => this.walletStore.lookupInvoiceOnWallet(walletId, key, { strict: true });
+      this.withdrawPaymentMonitor = monitor;
+      await monitor.start({
+        invoice: { ...invoice, invoice_id: invoiceId },
+        provider: { lookupInvoice },
         onStatusChange: (status, data) => {
           if (status === PaymentStatus.CONFIRMED) {
-            this.handleWithdrawConfirmed(data.amount || amountSats);
+            this.handleWithdrawConfirmed(data.amount || amountSats, walletId, request);
           } else if (status === PaymentStatus.EXPIRED || status === PaymentStatus.ERROR) {
+            this.stopWithdrawMonitor();
             this.lnurlWithdrawStatus = 'error';
-            this.lnurlWithdrawError = this.$t(status === PaymentStatus.EXPIRED ? 'Payment expired' : 'Could not check payment status. Please check again.');
+            // Spark and NWC can miss an older receipt in a bounded history lookup.
+            const expired = status === PaymentStatus.EXPIRED && wallet.type === 'lnbits';
+            this.lnurlWithdrawError = this.$t(expired ? 'Payment expired' : 'Could not check payment status. Please check again.');
           }
         }
       });
-    },
 
-    startWithdrawNWCPollingMonitor(invoice, amountSats) {
-      const activeWallet = this.getActiveWallet();
-      if (!activeWallet?.nwcString) {
-        this.lnurlWithdrawStatus = 'error';
-        this.lnurlWithdrawError = 'No active wallet found';
-        return;
+      if (wallet.type === 'spark') {
+        try {
+          const provider = await this.walletStore.ensureSparkConnected(walletId);
+          if (!monitor.isActive()) return;
+          // Any receipt can wake a lookup. Keep the scheduled poll budget for the timer.
+          let checkingReceipt = false;
+          this.withdrawSparkUnsubscribe = provider.onPaymentReceived(async () => {
+            if (!monitor.isActive() || checkingReceipt) return;
+            checkingReceipt = true;
+            try {
+              const result = await lookupInvoice(invoiceId || invoice.payment_hash);
+              if (result.paid && monitor.isActive()) {
+                this.handleWithdrawConfirmed(result.amount || amountSats, walletId, request);
+              }
+            } catch {
+              // Scheduled checks retry and report persistent lookup failures.
+            } finally {
+              checkingReceipt = false;
+            }
+          });
+        } catch (error) {
+          console.warn('Spark event monitoring unavailable, continuing to poll:', error);
+        }
       }
-
-      // The store's one way to see an invoice paid (services/nwcReceive for
-      // NWC): it reconnects the wallet when needed and believes only a
-      // settled record. A check that fails is "not paid yet", as before.
-      const walletId = this.walletStore.activeWalletId;
-      const wrappedProvider = {
-        lookupInvoice: (hash) => this.walletStore.lookupInvoiceOnWallet(walletId, hash).catch(() => ({ paid: false })),
-      };
-
-      this.withdrawPaymentMonitor = createPaymentMonitor();
-      this.withdrawPaymentMonitor.start({
-        invoice,
-        provider: wrappedProvider,
-        onStatusChange: (status, data) => {
-          if (status === PaymentStatus.CONFIRMED) {
-            this.handleWithdrawConfirmed(data.amount || amountSats);
-          } else if (status === PaymentStatus.EXPIRED || status === PaymentStatus.ERROR) {
-            this.lnurlWithdrawStatus = 'error';
-            this.lnurlWithdrawError = this.$t(status === PaymentStatus.EXPIRED ? 'Payment expired' : 'Could not check payment status. Please check again.');
-          }
-        }
-      });
     },
 
-    async handleWithdrawConfirmed(amount) {
-      // Idempotency guard — both the Spark event listener and the
-      // polling monitor can race to confirm the same payment. The
-      // first one wins; subsequent calls are silently ignored so we
-      // don't double-fire the success modal or thrash status.
-      if (this.lnurlWithdrawStatus === 'confirmed') return;
+    async handleWithdrawConfirmed(amount, walletId, request) {
+      if (this.pendingPayment !== request || this.lnurlWithdrawStatus === 'confirmed') return;
 
       this.stopWithdrawMonitor();
       this.lnurlWithdrawStatus = 'confirmed';
 
       this.withdrawConfirmedAmount = amount;
 
-      const voucher = this.pendingPayment?.voucherId
-        ? this.withdrawVouchersStore.byId(this.pendingPayment.voucherId)
-        : this.withdrawVouchersStore.byUrl(this.pendingPayment?.balanceCheck);
+      const voucher = request?.voucherId
+        ? this.withdrawVouchersStore.byId(request.voucherId)
+        : this.withdrawVouchersStore.byUrl(request?.balanceCheck);
       const receiptVersion = ++this.withdrawReceiptVersion;
       // Until a fresh service response arrives, do not present an estimate as fact.
       this.withdrawSuccessNote = voucher ? this.$t('Find your voucher under Receive.') : '';
@@ -4838,14 +4827,14 @@ export default {
       try {
         const currency = this.walletStore.preferredFiatCurrency || 'USD';
         const fiatAmount = await fiatRatesService.convertSatsToFiat(amount, currency);
-        if (fiatAmount !== null) {
+        if (fiatAmount !== null && this.withdrawReceiptVersion === receiptVersion) {
           this.withdrawConfirmedFiat = approximately(formatFiatAmount(fiatAmount, currency));
         }
       } catch (e) {
         // Fiat conversion optional
       }
 
-      await this.updateWalletBalance();
+      await this.refreshPayerBalance(walletId);
     },
 
     stopWithdrawMonitor() {
@@ -4860,6 +4849,8 @@ export default {
     },
 
     resetWithdrawState() {
+      this.withdrawReceiptVersion++;
+      if (this.lnurlWithdrawStatus === 'submitting') this.$refs.withdrawAuthorization?.cancel();
       this.stopWithdrawMonitor();
       this.lnurlWithdrawStatus = 'idle';
       this.lnurlWithdrawError = null;
@@ -4967,6 +4958,8 @@ export default {
      * or sent, so the payment on screen is always the one that is paid.
      */
     async onPaymentDetected(paymentData, lookup = null) {
+      // Once the service has the invoice, finish checking the receipt before replacing its sheet.
+      if (this.lnurlWithdrawStatus === 'monitoring' || this.withdrawPinChecking) return;
       const attempt = this._preparationAttempt;
       if (!this.paymentOnly) lookup ??= this._paymentLookup = (this._paymentLookup || 0) + 1;
       const alive = () => this.paymentOnly
@@ -4980,6 +4973,11 @@ export default {
         this.showReceiveModal = false;
         this.showRedeemScanner = false;
         return;
+      }
+
+      // Retire an unsubmitted withdrawal before waiting for the new link's terms.
+      if (this.lnurlWithdrawStatus === 'creating' || (this.withdrawPinActive && !this.withdrawPinChecking)) {
+        this.onWithdrawSheetCancel();
       }
 
       // Drive the Send sheet's loading CTA + inline error only when the request
@@ -5714,8 +5712,9 @@ export default {
         result = await this.walletStore.trackedSend(openSend, (hand) => {
           if (walletType === 'spark') return this.sendSparkPayment(amount, comment, payout, sendingWalletId, payerData, payment, hand);
           if (walletType === 'arkade') return this.sendArkadePayment(amount, comment, payout, sendingWalletId, payerData, payment);
-          if (walletType === 'lnbits') return this.sendLNBitsPayment(amount, comment, payout, sendingWalletId, payerData, payment, hand);
-          return this.sendNWCPayment(amount, comment, sendingWalletId, payerData, payment, hand);
+          if (walletType === 'lnbits' || walletType === 'lnd') return this.sendLNBitsPayment(amount, comment, payout, sendingWalletId, payerData, payment, hand);
+          if (walletType === 'nwc') return this.sendNWCPayment(amount, comment, sendingWalletId, payerData, payment, hand);
+          throw new Error('Unsupported wallet type');
         });
         // How the send ended, read once (utils/paymentOutcome.js). A wallet
         // that hands back a failed payment has said it was not made.
@@ -6315,9 +6314,11 @@ export default {
      * sheet open so the user can retry without re-entering anything.
      */
     async onWithdrawSheetConfirm({ amountSats }) {
+      const request = this.pendingPayment;
       this.paymentAmount = String(amountSats);
 
       await this.executeWithdraw();
+      if (this.pendingPayment !== request) return;
 
       // executeWithdraw transitions lnurlWithdrawStatus through stages.
       // 'confirmed' closes the sheet via handleWithdrawConfirmed.
@@ -6535,13 +6536,19 @@ export default {
       // Route through ensureLNBitsConnected so a stale `isConnected` flag
       // (e.g. cleared by a prior 401) self-heals before the send rather than
       // failing with "wallet is not connected" until app restart.
-      const provider = await beforePaymentLeaves(this.walletStore.ensureLNBitsConnected(walletId));
+      const node = this.getWalletById(walletId)?.type === 'lnd';
+      const provider = await beforePaymentLeaves(node
+        ? this.walletStore.ensureLndConnected(walletId) : this.walletStore.ensureLNBitsConnected(walletId));
+      // A node is held to the limit of the invoice it pays. That invoice is the
+      // reviewed amount, or for a payout at most payoutCeilingSats of it (checked
+      // when it is fetched), whose limit the review showed.
+      const pay = (invoice, invoiceAmount) => provider.payInvoice({
+        invoice, ...(node && { amountSats: invoiceAmount, feeLimitSats: unquotedFeeLimitSats(invoiceAmount, 'lnd') }),
+      });
 
       // Lightning invoice payment
       if (payment.invoice) {
-        return await provider.payInvoice({
-          invoice: payment.invoice
-        });
+        return pay(payment.invoice, amount);
       }
 
       // Lightning address - fetch invoice first then pay
@@ -6554,8 +6561,8 @@ export default {
           payerData
         );
         // The invoice about to be paid: what the payment is looked up by later.
-        hand.noteInvoice?.(openSendFactsOf(pr));
-        const result = await provider.payInvoice({ invoice: pr });
+        hand.noteInvoice?.({...openSendFactsOf(pr), ...(node && {invoiceAmountSats:invoiceSats ?? amount})});
+        const result = await pay(pr, invoiceSats ?? amount);
         return { ...result, invoiceSats, successAction, verify, payerData: shared };
       }
 
@@ -6563,12 +6570,12 @@ export default {
       if (payment.lnurl) {
         const { pr, invoiceSats, successAction, verify, payLink, serviceMeta, payerData: shared } = await this.fetchLNURLInvoice(payment.lnurl, amount, payout, comment, payerData);
         // The invoice about to be paid: what the payment is looked up by later.
-        hand.noteInvoice?.(openSendFactsOf(pr));
-        const result = await provider.payInvoice({ invoice: pr });
+        hand.noteInvoice?.({...openSendFactsOf(pr), ...(node && {invoiceAmountSats:invoiceSats ?? amount})});
+        const result = await pay(pr, invoiceSats ?? amount);
         return { ...result, invoiceSats, successAction, verify, payLink, serviceMeta, payerData: shared };
       }
 
-      throw new Error('Unsupported payment type for LNbits wallet');
+      throw new Error('Unsupported Lightning payment type');
     },
 
     isLightningInvoice(input) { return isLightningInvoiceShared(input); },
@@ -6702,7 +6709,7 @@ export default {
       // that went out from the automatic pick shows no interest in a default.
       this.defaultWalletCandidate = this.paymentOnly && isCompleted && !this.paymentIntent?.walletId && this.sendingWalletPicked
         && this.paymentPreferences.shouldPrompt && this.walletStore.wallets.length > 1 && this.isPaymentIdentityCurrent()
-        && payer ? { id: payer.id, name: payer.name || this.$t('Wallet'), type: payer.type || 'nwc' } : null;
+        && payer ? { id: payer.id, name: payer.name || this.$t('Wallet'), type: payer.type } : null;
       // Money left: felt once the payment completed, never while it routes.
       if (isCompleted) haptics.success();
 
@@ -7285,6 +7292,12 @@ export default {
       // still in flight for the previous payment or paying wallet: the last
       // call wins.
       this._feeEstimateRun = (this._feeEstimateRun || 0) + 1;
+      // A node's limit is read once per payer and payment, not on every keystroke.
+      const payerId = this.pendingPayment ? this.getSendingWallet()?.id : null;
+      if (this.nodeLimitWalletId !== payerId) {
+        this.nodeSendLimit = null;
+        this.nodeLimitWalletId = null;
+      }
       this.estimatedFee = null;
       this.estimatedFeeIsGuess = false;
       this.serverFeeLimitSats = null;
@@ -7299,6 +7312,22 @@ export default {
       // The wallet that pays decides who can estimate: the active wallet,
       // unless "Pay with" chose another.
       const walletType = this.getSendingWalletType();
+
+      if (walletType === 'lnd') {
+        const run = this._feeEstimateRun, id = this.getSendingWallet()?.id;
+        if (this.nodeLimitWalletId === id) return;
+        try {
+          const provider = await this.walletStore.ensureLndConnected(id);
+          const limits = await provider.channelLimits();
+          if (run === this._feeEstimateRun && limits) {
+            this.nodeSendLimit = maxNodePayment(limits.send);
+            this.nodeLimitWalletId = id;
+          }
+        } catch (error) {
+          if (run === this._feeEstimateRun) this.connectionNotice = this.$t(lndAttention(error));
+        }
+        return;
+      }
 
       if (walletType === 'arkade' && this.pendingPayment.bitcoinAddress) {
         const run = this._feeEstimateRun;

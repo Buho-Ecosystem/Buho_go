@@ -970,6 +970,7 @@
 </template>
 
 <script>
+import { supportsWalletType } from '../utils/walletKinds.js'
 import {useWalletStore} from '../stores/wallet'
 import {useUnseenReceiptsStore} from '../stores/unseenReceipts.js'
 import {useAutoWithdrawStore} from '../stores/autoWithdraw'
@@ -2038,7 +2039,7 @@ export default {
     isWalletLive(wallet) {
       if (!this.connectionStates[wallet.id]?.connected) return false;
       if (this.walletStore.connectionEnded[wallet.id]) return false;
-      if ((wallet.type || 'nwc') !== 'nwc') return true;
+      if (wallet.type !== 'nwc') return supportsWalletType(wallet.type);
       return !['no-answer', 'relay', 'ended'].includes(this.walletStore.nwcStatus[wallet.id]);
     },
 
@@ -2072,7 +2073,7 @@ export default {
           await this.connectWallet(walletId)
           // NWC: connecting only sets the connection up. Ask the wallet, and
           // only call it reconnected when it answered.
-          if ((wallet?.type || 'nwc') === 'nwc') {
+          if (wallet?.type === 'nwc') {
             const status = await this.walletStore.refreshNwcDetails(walletId)
             if (status === 'ended') throw nwcError('UNAUTHORIZED')
             if (status !== 'answering') {

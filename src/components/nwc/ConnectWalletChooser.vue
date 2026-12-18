@@ -24,7 +24,7 @@
         <span class="iform-line-tile connect-choice__tile" aria-hidden="true">
           <ConnectWalletMark :wallet="wallet" />
         </span>
-        <span class="iform-line-label">{{ nameOf(wallet) }}<small>{{ offers[wallet.id]?.subtitle || $t(wallet.subtitle) }}</small></span>
+        <span class="iform-line-label"><span>{{ nameOf(wallet) }} <span v-if="wallet.beta" class="iform-beta">{{ $t('Beta') }}</span></span><small>{{ offers[wallet.id]?.subtitle || $t(wallet.subtitle) }}</small></span>
         <Icon icon="tabler:chevron-right" width="18" height="18" class="iform-line-chevron" />
       </button>
     </div>

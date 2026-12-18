@@ -283,7 +283,7 @@
 import { ref, reactive, computed, watch, nextTick, h, getCurrentInstance } from 'vue';
 import { parsePaymentAmount } from '../utils/paymentAmountInput.js';
 import { formatPaymentAmount, formatPercent } from '../utils/amountFormatting.js';
-import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, feeReserveSats, paymentFeeText, paymentTotalText } from '../utils/payingWallets.js';
+import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, paymentFeeText, paymentTotalText } from '../utils/payingWallets.js';
 import { useQuasar } from 'quasar';
 import { useWalletStore } from '../stores/wallet';
 import { haptics } from '../utils/haptics';
@@ -338,6 +338,7 @@ const WalletAvatar = {
         })
       ]),
       // LNbits - pink fill
+      props.type === 'lnd' && h('img', { src:'/LND/lnd-logo.png', alt:'', width:18, height:18, style:'background:white;border-radius:4px' }),
       props.type === 'lnbits' && h('svg', { width: '18', height: '18', viewBox: '0 0 502 902', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' }, [
         h('path', {
           d: 'M158.566 493.857L1 901L450.49 355.202H264.831L501.791 1H187.881L36.4218 493.857H158.566Z',
@@ -347,7 +348,7 @@ const WalletAvatar = {
       // Arkade brand mark: follows the theme (purple light, red dark)
       props.type === 'arkade' && h(ArkadeLogo, { variant: 'mark', size: 20 }),
       // Default wallet icon
-      !['spark', 'nwc', 'lnbits', 'arkade'].includes(props.type) && h('svg', { width: '18', height: '18', viewBox: '0 0 24 24', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' }, [
+      !['spark', 'nwc', 'lnbits', 'arkade','lnd'].includes(props.type) && h('svg', { width: '18', height: '18', viewBox: '0 0 24 24', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' }, [
         h('path', {
           d: 'M19 7h-1V6a3 3 0 0 0-3-3H5a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-8a3 3 0 0 0-3-3zm-4 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2z',
           fill: 'white'
@@ -419,7 +420,10 @@ const state = reactive({
   // moved and cost (the fee only when the paying wallet reported one).
   maxKeptSats: 0,
   movedSats: 0,
-  feePaidSats: 0
+  feePaidSats: 0,
+  // What a node source can send and a node destination can receive (null: no limit known).
+  sendLimit: null,
+  receiveLimit: null
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -435,7 +439,6 @@ const detailsRoute = computed(() => internalTransferDetailsRoute(state.transacti
 const wallets = computed(() => store.getTransferableWallets());
 const sameWalletSelected = computed(() => state.fromWallet && state.toWallet && state.fromWallet.id === state.toWallet.id);
 
-const walletKind = (wallet) => (wallet?.type || 'nwc').toLowerCase();
 const bitcoinUnit = computed(() => (store.useBip177Format ? '₿' : 'sats'));
 
 /**
@@ -451,7 +454,7 @@ const bitcoinUnit = computed(() => (store.useBip177Format ? '₿' : 'sats'));
  */
 const transferCost = computed(() => {
   const amount = amountSats() || 0;
-  const from = walletKind(state.fromWallet);
+  const from = state.fromWallet?.type;
   if (feeLimitHolder(from) !== FEE_LIMIT_HOLDER.APP) {
     return {
       kind: 'unknown', feeText: '',
@@ -459,8 +462,8 @@ const transferCost = computed(() => {
       totalText: paymentTotalText(amount, null, false, fmt, t),
     };
   }
-  const free = walletKind(state.toWallet) === 'spark';
-  const feeSats = free ? 0 : unquotedFeeLimitSats(amount);
+  const free = from === 'spark' && state.toWallet?.type === 'spark';
+  const feeSats = free ? 0 : unquotedFeeLimitSats(amount, from);
   // Worded by the payment review's own functions (payingWallets).
   return {
     kind: free ? 'free' : 'limit', feeNote: '',
@@ -574,16 +577,35 @@ function maxTransferable(balance) {
   let high = balance;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (mid + feeReserveSats(mid) <= balance) low = mid;
+    if (mid + unquotedFeeLimitSats(mid, state.fromWallet?.type) <= balance) low = mid;
     else high = mid - 1;
   }
   return low;
 }
 
-function setMax() {
+// Load what the chosen node wallets can move now (stores/wallet nodePaymentLimits).
+// A newer choice wins: an answer for a wallet no longer chosen is dropped.
+async function loadNodeLimits() {
+  const fromId = state.fromWallet?.id, toId = state.toWallet?.id;
+  state.sendLimit = null;
+  state.receiveLimit = null;
+  const [from, to] = await Promise.all([
+    fromId ? store.nodePaymentLimits(fromId) : null,
+    toId ? store.nodePaymentLimits(toId) : null,
+  ]);
+  if (state.fromWallet?.id !== fromId || state.toWallet?.id !== toId) return;
+  state.sendLimit = from?.send ?? null;
+  state.receiveLimit = to?.receive ?? null;
+  validateAmount();
+}
+watch(() => [state.fromWallet?.id, state.toWallet?.id], loadNodeLimits);
+
+async function setMax() {
   if (!state.fromWallet) return;
   const balance = Math.max(0, Math.floor(state.fromWallet.balance || 0));
-  const maxAmount = maxTransferable(balance);
+  // The node's send limit already leaves room for its fee limit.
+  const nodeMax = state.sendLimit ?? Infinity;
+  const maxAmount = Math.min(maxTransferable(balance), nodeMax, state.receiveLimit ?? Infinity);
   state.amount = maxAmount.toString();
   state.maxKeptSats = balance - maxAmount;
   state.isMaxAmount = true;
@@ -597,6 +619,8 @@ function validateAmount() {
   if (n === null) state.amountError = t('Check the amount format.');
   else if (n <= 0) state.amountError = t('Amount must be greater than 0');
   else if (n > (state.fromWallet?.balance || 0)) state.amountError = t('Insufficient balance');
+  else if (state.sendLimit != null && n > state.sendLimit) state.amountError = t('Your node can send up to {amount}', { amount: fmt(state.sendLimit) });
+  else if (state.receiveLimit != null && n > state.receiveLimit) state.amountError = t('Your node can receive up to {amount}', { amount: fmt(state.receiveLimit) });
 }
 
 function onAmountInput() {

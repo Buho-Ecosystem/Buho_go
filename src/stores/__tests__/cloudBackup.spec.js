@@ -1,3 +1,4 @@
+import {nodeBackupRecord} from '../../utils/lndConnect.js';
 /**
  * The Drive backup store: what the payload carries for Spark, how a restore
  * applies it, and when the backup refreshes itself after wallet changes.
@@ -33,6 +34,7 @@ function harness({ wallets = [], meta = null, remote = null, platform = true, re
     async addWallet() { throw new Error('relay offline'); },
   };
   const deps = {
+    '../utils/lndConnect.js': {nodeBackupRecord},
     pinia: { defineStore: (_, options) => options },
     '../utils/backupCrypto.js': { encryptBackup: async (payload) => ({ createdAt: new Date().toISOString(), payload }), decryptBackup: async (json) => JSON.parse(json).payload },
     '../services/cloudStorage.js': {
@@ -269,4 +271,18 @@ test('a change noticed during a restore that ends incomplete never uploads', asy
   await flush();
   assert.equal(h.store.autoBackupBlocked, 'restore_incomplete');
   assert.equal(h.drive.uploads.length, 0);
+});
+
+test('the backup writer explicitly allows only public node settings', async () => {
+  const secret = 'ba'.repeat(65), pin = 'ab'.repeat(32);
+  const wallet = {id:'node',type:'lnd',name:'Register',connectionData:{
+    host:'node.test',port:8080,permissions:['invoices:read'],trust:{mode:'pin',sha256:pin},macaroon:secret,
+    keyRevision:'test-revision',code:'lndconnect://node.test?macaroon='+secret,
+  }};
+  const {store,drive} = harness({wallets:[wallet]});
+  await store.backup();
+  const payload = drive.uploads[0];
+  assert.deepEqual(payload.lnd,[{name:'Register',host:'node.test',port:8080,permissions:['invoices:read']}]);
+  for (const hidden of [secret,pin,'test-revision','lndconnect://']) assert.ok(!JSON.stringify(payload).includes(hidden));
+  assert.deepEqual(backupSecrets.payloadSecrets(payload), []);
 });

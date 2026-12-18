@@ -707,13 +707,18 @@ export default defineComponent({
     const interruption = computed(() => {
       const status = payments.status.value
       const expired = { icon: 'schedule', title: t('Payment request expired') }
-      if (status === 'not-charged')
+      if (status === 'not-charged') {
+        // The receiving node named how much it can take now: say it, so the sale can be split.
+        const limit = payments.problem.value?.code === 'KIOSK_RECEIVE_LIMIT' ? payments.problem.value.limitSats : null
         return {
           icon: 'info_outline',
           title: t('Nothing was charged'),
-          text: t('The payment request could not be created.'),
+          text: limit != null
+            ? t('This register can receive up to {amount} right now.', { amount: displaySats(limit) })
+            : t('The payment request could not be created.'),
           retry: t('Try again')
         }
+      }
       if (status === 'unpaid')
         return { ...expired, text: t('No payment arrived for this code.'), retry: t('Create a new payment request') }
       if (status === 'expired' && !paymentProblem.value)
