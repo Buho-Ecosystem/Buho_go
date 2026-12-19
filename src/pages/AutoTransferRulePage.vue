@@ -36,7 +36,8 @@
           <q-spinner v-if="trying" size="18px" />
           <template v-else>{{ $t('Try again') }}</template>
         </button>
-        <button type="button" class="btn-ghost" @click="editOpen = true">{{ $t('Change Destination') }}</button>
+        <button v-if="attention.sendId" type="button" class="btn-primary" @click="showReceipt(attention.sendId)">{{ $t('View transfer') }}</button>
+        <button v-else type="button" class="btn-ghost" @click="editOpen = true">{{ $t('Change Destination') }}</button>
       </section>
 
       <section v-else-if="rule.enabled && meter" class="at-card" :aria-label="$t('Progress')">
@@ -62,10 +63,10 @@
           v-for="event in events"
           :key="event.key"
           :label="event.title"
-          :interactive="!!event.txId"
-          :chevron="!!event.txId"
+          :interactive="!!(event.txId || event.sendId)"
+          :chevron="!!(event.txId || event.sendId)"
           wrap
-          @click="openTransaction(event.txId)"
+          @click="event.sendId ? showReceipt(event.sendId) : openTransaction(event.txId)"
         >
           <template #caption>{{ event.detail }}</template>
           <template #trailing><span v-if="event.value" class="at-event-value" :class="`at-tone-${event.tone}`">{{ event.value }}</span></template>
@@ -91,6 +92,7 @@ import SettingsHubNav from '../components/settings/SettingsHubNav.vue';
 import WalletBrandMark from '../components/WalletBrandMark.vue';
 import AutoTransferSheet from '../components/autoTransfer/AutoTransferSheet.vue';
 import { useWalletStore } from '../stores/wallet';
+import { useOpenSendsStore } from '../stores/openSends';
 import { useAutoWithdrawStore } from '../stores/autoWithdraw';
 import { DESTINATION_KIND, OUTCOME, amountSats } from '../utils/autoTransfer.js';
 import { attentionCopy, destinationLabel, eventRow, formatRuleAmount, formatSats, pausedText, ruleSentence } from '../utils/autoTransferCopy.js';
@@ -156,7 +158,12 @@ export default {
     },
     events() {
       const names = { wallet: this.wallet.name, destination: this.destinationName };
-      return (this.rule.events || []).map((event, index) => ({ key: `${event.at}-${index}`, txId: event.outcome === OUTCOME.SENT ? event.txId : null, ...eventRow(event, this.ctx, names) }));
+      return (this.rule.events || []).map((event, index) => ({
+        key: `${event.at}-${index}`,
+        sendId: event.outcome === OUTCOME.UNKNOWN ? event.sendId : null,
+        txId: event.outcome === OUTCOME.SENT ? event.txId : null,
+        ...eventRow(event, this.ctx, names),
+      }));
     },
   },
   watch: {
@@ -184,6 +191,9 @@ export default {
       } finally {
         this.trying = false;
       }
+    },
+    showReceipt(id) {
+      useOpenSendsStore().showReceipt(id);
     },
     openTransaction(txId) {
       if (txId) this.$router.push(`/transaction/${txId}?wallet=${encodeURIComponent(this.walletId)}`);

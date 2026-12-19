@@ -4,8 +4,8 @@
  * being closed or ended mid-send (the ledger idiom of stores/emergencyExit).
  * The rules are pure (utils/openSends); the flow is services/trackedSend.
  *
- * Holds no invoice, address book name, note or key: only what recognises the
- * payment again and what it can be looked up by.
+ * Only open records are persisted. Completed receipts stay in memory while
+ * the wallet refreshes its own history.
  */
 import { defineStore } from 'pinia';
 import { OPEN_SEND_STATE, findOpenSend, liveOpenSends, newOpenSend, newSendId } from '../utils/openSends.js';
@@ -20,16 +20,19 @@ function storage() {
 function load() {
   try {
     const parsed = JSON.parse(storage()?.getItem(OPEN_SENDS_STORAGE_KEY) || 'null');
-    return Array.isArray(parsed?.sends) ? liveOpenSends(parsed.sends) : [];
+    // A handover interrupted by shutdown has no known outcome either.
+    return Array.isArray(parsed?.sends) ? liveOpenSends(parsed.sends).map(record =>
+      record.state === OPEN_SEND_STATE.SENDING ? { ...record, state: OPEN_SEND_STATE.UNKNOWN } : record) : [];
   } catch {
     return [];
   }
 }
 
 export const useOpenSendsStore = defineStore('openSends', {
-  state: () => ({ sends: load() }),
+  state: () => ({ sends: load(), resolved: [], presentation: null }),
 
   getters: {
+    receipt: (state) => (id) => state.sends.find(item => item.id === id) || state.resolved.find(item => item.id === id),
     /** Records that still stand, oldest first. */
     live: (state) => liveOpenSends(state.sends),
     /** The live record of exactly this payment, left by an earlier try. */
@@ -40,6 +43,32 @@ export const useOpenSendsStore = defineStore('openSends', {
   },
 
   actions: {
+    showReceipt(id) {
+      if (!this.receipt(id) || this.presentation?.decide) return false;
+      this.presentation = { id };
+      return true;
+    },
+
+    // One decision for this handover only. No permission is saved with the record.
+    review(record, draft) {
+      if (this.presentation) return false;
+      return new Promise(decide => { this.presentation = { id: record.id, draft, decide }; });
+    },
+
+    dismiss(approved = false) {
+      const active = this.presentation;
+      this.presentation = null;
+      active?.decide?.(approved === true);
+    },
+
+    forget(walletId) {
+      const discard = record => !walletId || record?.walletId === walletId || (record?.target.kind === 'wallet' && record.target.value === walletId);
+      if (this.presentation && (discard(this.receipt(this.presentation.id)) || discard(this.presentation.draft))) this.dismiss();
+      this.resolved = this.resolved.filter(record => !discard(record));
+      this.sends = this.sends.filter(record => walletId && record.walletId !== walletId);
+      this._persist();
+    },
+
     /**
      * Write a payment down, before its wallet is asked. Saved before this
      * returns. Where it cannot be saved the record still stands for as long
@@ -79,9 +108,13 @@ export const useOpenSendsStore = defineStore('openSends', {
     },
 
     /** The outcome is known: the record goes. */
-    close(id) {
+    close(id, state) {
+      const record = this.sends.find(entry => entry.id === id);
+      if (!record) return false;
+      if (state) this.resolved = [{ ...record, state }, ...this.resolved].slice(0, 20);
       this.sends = this.sends.filter((entry) => entry.id !== id);
       this._persist();
+      return true;
     },
 
     _persist() {

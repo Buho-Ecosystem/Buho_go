@@ -37,14 +37,14 @@ function sparkWallet() {
 
 const toAnn = (over = {}) => describeSend({ payment: { lightningAddress: 'Ann@Example.com' }, walletId: 'w1', walletType: 'spark', amountSats: 1000, ...over });
 /** A running app: a ledger over `storage`, and the tracked send wired to the real lookups. */
-function app(storage, wallets) {
+function app(storage, wallets, review) {
   const ledger = loadOpenSends(storage);
   const walletStore = {
     ensureSparkConnected: async () => wallets.spark,
     ensureLNBitsConnected: async () => wallets.lnbits,
     nwcConnection: async () => wallets.nwc,
   };
-  return { ledger, ...createTrackedSend({ ledger, lookup: createOpenSendLookup(walletStore, { waitMs: 200 }) }) };
+  return { ledger, ...createTrackedSend({ ledger, review, lookup: createOpenSendLookup(walletStore, { waitMs: 200 }) }) };
 }
 
 test('the payment is written down before the wallet is asked, under a key the wallet accepts', async () => {
@@ -94,9 +94,18 @@ test('Spark: the same happens with no relaunch, when the answer simply never cam
 
 test('a key is only ever reused for exactly the same payment', async () => {
   const spark = sparkWallet();
-  const { trackedSend } = app(new Map(), { spark });
-  const keyOf = async (send, options) => { let used; await trackedSend(send, ({ key }) => { used = key; return spark.send(key, send.amountSats, options); }).catch(() => {}); return used; };
+  const { trackedSend } = app(new Map(), { spark }, async () => true);
+  // A deliberately different payment is allowed only after confirmation and
+  // a last check that the original is still unresolved.
+  spark.sendStatusByKey = async () => null;
+  const keyOf = async (send, options) => {
+    let used;
+    await trackedSend(send, ({ key }) => { used = key; return spark.send(key, send.amountSats, options); }).catch(() => {});
+    assert.ok(used);
+    return used;
+  };
   const open = await keyOf(toAnn(), { drop: true });
+  assert.ok(open);
   // The wallet would return the old payment for the old key: another amount, recipient, payout or wallet is another payment.
   assert.notEqual(await keyOf(toAnn({ amountSats: 2000 })), open);
   assert.notEqual(await keyOf(toAnn({ payment: { lightningAddress: 'bob@example.com' } })), open);
@@ -205,7 +214,7 @@ test('Arkade has nothing to be asked with: an open payment is never sent again w
   assert.equal(paid, 0);
 });
 
-test('a record stands until its request expires, or for an hour; then the wallet\'s history is the word', async (t) => {
+test('only a refusal expires by time alone, including after relaunch', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
   const spark = sparkWallet();
   const { ledger, trackedSend } = app(new Map(), { spark });
@@ -218,8 +227,13 @@ test('a record stands until its request expires, or for an hour; then the wallet
   t.mock.timers.tick(OPEN_SEND_WINDOW_MS - 1);
   assert.equal(ledger.live.length, 2);
   t.mock.timers.tick(2);
-  assert.deepEqual(ledger.live.map((record) => record.target.kind), ['invoice']);
-  assert.equal(ledger.find(toAnn()), null);
+  t.mock.timers.tick(24 * 3600_000);
+  assert.deepEqual(ledger.live.map((record) => record.target.kind), ['address', 'invoice']);
+  assert.equal(ledger.find(toAnn()).state, 'unknown');
+  const refused = ledger.begin(toAnn({ walletId: 'refused' }));
+  ledger.refuse(refused.id);
+  t.mock.timers.tick(OPEN_SEND_WINDOW_MS);
+  assert.equal(ledger.find(refused), null);
 });
 
 test('the quiet check closes what the wallet answers and never sends', async () => {
@@ -227,7 +241,7 @@ test('the quiet check closes what the wallet answers and never sends', async () 
   const spark = sparkWallet();
   const first = app(storage, { spark });
   await first.trackedSend(toAnn(), ({ key }) => spark.send(key, 1000, { drop: true })).catch(() => {});
-  await first.trackedSend(toAnn({ amountSats: 7 }), async () => { throw unconfirmedPayment('never reached the wallet'); }).catch(() => {});
+  await first.trackedSend(toAnn({ payment: { lightningAddress: 'bob@example.com' }, amountSats: 7 }), async () => { throw unconfirmedPayment('never reached the wallet'); }).catch(() => {});
 
   const relaunched = app(storage, { spark });
   const seen = [];
@@ -279,4 +293,100 @@ test('what names a payment, and the id it is written down under', () => {
   let untracked;
   trackedSendsFor().trackedSend(null, (hand) => { untracked = hand.key; return Promise.resolve(); });
   assert.equal(untracked, null);
+});
+
+test('a different attempt asks about the original across wallets, amounts, payouts and equivalent LNURLs', async () => {
+  const { canonicalLnurl } = await import('../../utils/addressUtils.js');
+  const link = canonicalLnurl('https://example.com/.well-known/lnurlp/ann');
+  for (const walletType of ['spark', 'nwc', 'lnbits', 'arkade']) {
+    const recipient = walletType === 'arkade' ? { arkadeAddress: 'ark1abc' } : { lightningAddress: 'Ann@example.com' };
+    const storage = new Map();
+    const first = app(storage, {});
+    const original = toAnn({ walletType, payment: recipient });
+    await assert.rejects(first.trackedSend(original, async () => { throw unconfirmedPayment('no reply'); }));
+    const ledger = loadOpenSends(storage);
+    const [prior] = ledger.live;
+    const { trackedSend } = createTrackedSend({
+      ledger, lookup: async () => ({ state: SEEN.UNKNOWN }),
+      review: (item, send) => ledger.review(item, send),
+    });
+    let calls = 0;
+    const pay = async () => { calls++; return { status: 'completed' }; };
+    for (const delta of [{ amountSats: 1001 }, { walletId: 'other' }, { payout: { code: 'KES', amount: 40 } },
+      ...(walletType === 'arkade' ? [] : [{ payment: { lnurl: link } }])]) {
+      const draft = toAnn({ payment: recipient, walletType, ...delta });
+      const attempt = trackedSend(draft, pay);
+      assert.equal(ledger.presentation.id, prior.id);
+      assert.equal(ledger.presentation.draft.amountSats, draft.amountSats);
+      assert.equal(calls, 0);
+      ledger.dismiss();
+      await assert.rejects(attempt, { code: 'PAYMENT_REVIEW_CLOSED', neverSent: true });
+    }
+    await assert.rejects(trackedSend({ ...original, amountSats: 999, context: 'auto-transfer' }, pay), { neverSent: true });
+    assert.equal(ledger.presentation, null);
+    assert.equal(calls, 0);
+    const approved = trackedSend({ ...original, amountSats: 1001 }, pay);
+    ledger.dismiss(true);
+    await approved;
+    assert.equal(calls, 1);
+    assert.deepEqual(ledger.live, [prior]);
+  }
+});
+
+test('the last check stops an approved draft if the wallet has answered or a new handover intervened', async () => {
+  for (const state of [SEEN.SETTLED, SEEN.FAILED, SEEN.UNKNOWN]) {
+    const ledger = loadOpenSends();
+    const prior = ledger.begin(toAnn());
+    ledger.keep(prior.id);
+    let paid = 0;
+    const { trackedSend } = createTrackedSend({
+      ledger, review: async () => true,
+      lookup: async () => {
+        if (state === SEEN.UNKNOWN) ledger.begin(toAnn({ walletId: 'w3' }));
+        return { state };
+      },
+    });
+    await assert.rejects(trackedSend(toAnn({ walletId: 'w2' }), async () => { paid++; }), { neverSent: true });
+    assert.equal(paid, 0);
+    assert.equal(ledger.receipt(prior.id).state, state);
+  }
+});
+
+test('a saved pay link also protects its own advertised address, never an address on another host', async () => {
+  for (const host of ['example.com', 'other.example']) {
+    const { ledger, trackedSend } = app(new Map(), {});
+    const link = toAnn({ payment: { lnurl: 'lnurlp://' + host + '/pay/8a', serviceMeta: { identifier: 'ann@example.com' } } });
+    ledger.keep(ledger.begin(link).id);
+    let paid = 0;
+    const job = trackedSend(toAnn(), async () => { paid++; });
+    if (host === 'example.com') await assert.rejects(job, { neverSent: true });
+    else await job;
+    assert.equal(paid, host === 'example.com' ? 0 : 1);
+  }
+});
+
+test('links preserve path case and unrelated recipients at one service do not block one another', async () => {
+  const { ledger, trackedSend } = app(new Map(), {});
+  const link = name => toAnn({ payment: { lnurl: 'lnurlp://example.com/pay/' + name } });
+  await assert.rejects(trackedSend(link('Mia'), async () => { throw unconfirmedPayment('offline'); }));
+  let paid = 0;
+  await trackedSend(link('mia'), async () => { paid++; });
+  await trackedSend(toAnn(), async () => { paid++; });
+  assert.equal(paid, 2);
+  assert.equal(ledger.live.length, 1);
+});
+
+test('an interrupted handover survives relaunch and a simultaneous settlement is delivered once', async () => {
+  const storage = new Map();
+  const prior = loadOpenSends(storage).begin(toAnn());
+  const ledger = loadOpenSends(storage);
+  assert.equal(ledger.receipt(prior.id).state, 'unknown');
+  let updates = 0;
+  const { settle } = createTrackedSend({
+    ledger, lookup: async () => ({ state: SEEN.SETTLED }), onResolved: () => { updates++; },
+  });
+  await Promise.all([settle(), settle()]);
+  assert.equal(updates, 1);
+  assert.equal(ledger.receipt(prior.id).state, 'settled');
+  assert.equal(loadOpenSends(storage).live.length, 0);
 });

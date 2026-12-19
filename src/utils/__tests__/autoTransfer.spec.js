@@ -244,3 +244,15 @@ test('a rule stuck on its balance check is a warning with Try Again (#430)', () 
   assert.equal(copy.canRetry, true);
   assert.match(copy.text, /^Checking the balance took too long\. 15,962\u00a0sats stays in Shop\.$/);
 });
+
+test('Home and Recent describe an unknown run without promising a balance or inviting a retry', () => {
+  const event = { at: ctx.now, outcome: OUTCOME.UNKNOWN, amount: 1000, sendId: 'run' };
+  const rule = { enabled: true, events: [event], destination: { kind: 'wallet', walletId: 'savings' } };
+  const copy = attentionCopy(rule, { walletName: 'Shop', balanceSats: 15962 }, ctx);
+  assert.equal(copy.canRetry, false);
+  assert.equal(copy.sendId, 'run');
+  assert.match(copy.text, /Check History/);
+  assert.doesNotMatch(JSON.stringify(copy), /failed|stays|15,962|couldn.t/i);
+  assert.equal(statusText(rule, ctx).text, 'Transfer not confirmed');
+  assert.equal(eventRow(event, ctx).value, 'Not confirmed');
+});

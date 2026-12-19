@@ -46,8 +46,8 @@ export function loadOpenSends(storage = new Map()) {
  * `settleOpenSends` over a real ledger. `lookup` answers how an earlier try
  * ended (unknown unless a spec says otherwise).
  */
-export function trackedSendsFor(ledger = loadOpenSends(), lookup = async () => ({ state: SEEN.UNKNOWN })) {
-  const tracked = createTrackedSend({ ledger, lookup: (record) => lookup(record) });
+export function trackedSendsFor(ledger = loadOpenSends(), lookup = async () => ({ state: SEEN.UNKNOWN }), onResolved) {
+  const tracked = createTrackedSend({ ledger, onResolved, lookup: (record) => lookup(record) });
   return {
     ledger,
     trackedSend: (send, pay) => (send?.walletId && send.target ? tracked.trackedSend(send, pay) : pay({ key: null, noteInvoice() {} })),

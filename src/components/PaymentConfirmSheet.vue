@@ -1965,6 +1965,7 @@ export default {
         const amount = Number(parseFloat(this.displayAmount).toFixed(decimals))
         payload.payout = { code: this.payoutCurrency.code, amount }
       }
+      if (this.payment?.feeEstimate) payload.fee = this.payment.feeEstimate
       this.$emit('confirm', payload)
     },
 

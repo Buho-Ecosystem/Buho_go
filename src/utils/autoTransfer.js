@@ -71,7 +71,7 @@ export const PAUSED = Object.freeze({
   DESTINATION_REMOVED: 'destination_removed',
 });
 
-export const OUTCOME = Object.freeze({ SENT: 'sent', SKIPPED: 'skipped', FAILED: 'failed' });
+export const OUTCOME = Object.freeze({ UNKNOWN: 'unknown', SENT: 'sent', SKIPPED: 'skipped', FAILED: 'failed' });
 
 /** Why a destination cannot be used for a wallet's rule. */
 export const DESTINATION_PROBLEM = Object.freeze({
@@ -388,6 +388,7 @@ export function ruleStatus(rule, { now = Date.now() } = {}) {
   if (!rule?.enabled) return { kind: 'paused', reason: rule?.pausedReason || null };
   if (events[0]?.outcome === OUTCOME.SKIPPED && BLOCKING.has(events[0].reason)) return { kind: 'attention', event: events[0] };
   if (isStuckWait(events[0], now)) return { kind: 'attention', event: events[0] };
+  if (newest?.outcome === OUTCOME.UNKNOWN) return { kind: 'attention', event: newest };
   if (newest?.outcome === OUTCOME.FAILED) return { kind: 'attention', event: newest };
   if (newest?.outcome === OUTCOME.SENT) return { kind: 'sent', event: newest };
   return { kind: 'waiting' };

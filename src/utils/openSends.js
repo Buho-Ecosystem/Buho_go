@@ -14,7 +14,9 @@
  * services/trackedSend.js. Pure and free of stores: tested on its own.
  */
 
-/** A record without an expiry of its own is kept this long. */
+import { canonicalLnurl, isLightningAddress, lnurlDomain, lnurlToUrl } from './addressUtils.js';
+
+/** Only a refusal is safe to forget by time alone. */
 export const OPEN_SEND_WINDOW_MS = 60 * 60 * 1000;
 
 /**
@@ -66,9 +68,50 @@ export function sendTargetOf(payment) {
     ['bitcoin', payment.bitcoinAddress],
   ].find(([, value]) => text(value));
   if (!named) return null;
-  // Everything here is written without case, except a Bitcoin address,
-  // which may be one whose capitals carry its checksum.
-  return { kind: named[0], value: named[0] === 'bitcoin' ? text(named[1]) : text(named[1]).toLowerCase() };
+  const [kind, raw] = named;
+  const value = text(raw);
+  // Preserve case-sensitive URL paths and Base58 checksums.
+  if (kind === 'link') {
+    const target = { kind, value: canonicalLnurl(value) || value.toLowerCase() };
+    // A service may also publish its own address for a reusable pay link.
+    // It cannot assert an alias belonging to a different service.
+    const address = text(payment.serviceMeta?.identifier).toLowerCase();
+    if (isLightningAddress(address) && address.split('@')[1] === lnurlDomain(value)) target.alias = address;
+    return target;
+  }
+  return { kind, value: kind === 'bitcoin' ? value : value.toLowerCase() };
+}
+
+// Only for deciding whether to warn. Never use an alias to reuse a payment key.
+export function recipientOf(target) {
+  if (!target?.value) return '';
+  const { kind, value } = target;
+  if (kind === 'link') {
+    const url = lnurlToUrl(value);
+    if (url) {
+      const { protocol, host, pathname, search } = new URL(url);
+      const handle = /^\/\.well-known\/lnurlp\/([^/]+)$/.exec(pathname);
+      if (protocol === 'https:' && handle && !search) {
+        try {
+          const name = decodeURIComponent(handle[1]);
+          if (!/[/@]/.test(name)) return 'address:' + name.toLowerCase() + '@' + host;
+        } catch { /* malformed escapes do not name a Lightning address */ }
+      }
+      return 'link:' + (canonicalLnurl(url) || url);
+    }
+  }
+  if (kind === 'bitcoin' && /^(bc1|tb1|bcrt1)/i.test(value)) return kind + ':' + value.toLowerCase();
+  return kind + ':' + value;
+}
+
+/** All unresolved sends to this destination, including sends from other wallets. */
+export function recipientSends(records, send) {
+  const keys = target => [recipientOf(target), target?.alias && 'address:' + target.alias].filter(Boolean);
+  const recipients = new Set(keys(send.target));
+  return records.filter(record => record.state !== OPEN_SEND_STATE.REFUSED && (
+    keys(record.target).some(key => recipients.has(key))
+    || (send.paymentHash && record.paymentHash === send.paymentHash)
+  ));
 }
 
 /** The recipient's own currency and amount ("KES:5000"), or '' for none: part of what makes a payment the same. */
@@ -134,7 +177,7 @@ export function newOpenSend(send, { id, now = Date.now() }) {
     id,
     walletId: send.walletId,
     walletType: send.walletType,
-    target: { kind: send.target.kind, value: send.target.value },
+    target: { ...send.target },
     amountSats: Math.max(0, Math.floor(Number(send.amountSats) || 0)),
     payoutKey: send.payoutKey || '',
     paymentHash: send.paymentHash || null,
@@ -147,13 +190,12 @@ export function newOpenSend(send, { id, now = Date.now() }) {
 }
 
 /**
- * Whether a record still stands for its payment: until its request expires,
- * or for an hour when the request names no expiry. After that the wallet's
- * own history is the word on it.
+ * Expiry prevents paying an old invoice. It cannot prove the wallet did
+ * not pay it earlier. An unresolved send survives time and restarts.
  */
 export function isOpenSendLive(record, now = Date.now()) {
   if (!record || !record.createdAt) return false;
-  return now < (record.expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
+  return record.state !== OPEN_SEND_STATE.REFUSED || now < (record.expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
 }
 
 /** The live record of exactly this payment, if an earlier try left one. */

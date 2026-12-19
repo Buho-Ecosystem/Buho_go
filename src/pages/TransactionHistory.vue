@@ -362,6 +362,19 @@
       @closed="onClaimSuccessClosed"
     />
 
+    <!-- Unanswered sends can be absent from the provider's list entirely. -->
+    <div v-if="receipts.length" class="receipt-list">
+      <button v-for="item in receipts" :key="item.id" type="button" class="receipt-item" @click="showReceipt(item.id)">
+        <Icon :icon="item.state === 'settled' ? 'tabler:check' : item.state === 'failed' ? 'tabler:x' : 'tabler:clock'" width="20" />
+        <span>
+          <strong>{{ item.title }}</strong>
+          <small>{{ item.source }} · {{ item.time }}</small>
+        </span>
+        <HiddenAmount>{{ item.amount }}</HiddenAmount>
+        <Icon icon="tabler:chevron-right" width="16" />
+      </button>
+    </div>
+
     <!-- Skeleton loading state — wraps in .tx-groups > .tx-group > .tx-rows
          so it inherits the same horizontal padding (16px) and inter-row
          gap (8px) as the live list, giving a seamless hand-off when real
@@ -717,7 +730,7 @@
     </q-scroll-area>
 
     <!-- Empty State -->
-    <div v-else-if="filteredTransactions.length === 0"
+    <div v-else-if="!receipts.length && filteredTransactions.length === 0"
          :class="$q.dark.isActive ? 'empty_state_dark' : 'empty_state_light'">
       <img
         src="/Onboarding wizard spark/storyset-receipt-bro.svg"
@@ -754,7 +767,8 @@ import ContactAvatar from '../components/AddressBook/ContactAvatar.vue';
 import { brantaAvatar } from '../utils/branta.js';
 import HiddenAmount from '../components/HiddenAmount.vue';
 import { fiatRatesService } from '../utils/fiatRates.js';
-import { approximately, formatAmount as formatAmountUtil, formatAmountWithPrefix, formatFiatAmount, formatPercent } from '../utils/amountFormatting.js';
+import { approximately, formatSatoshis, formatAmount as formatAmountUtil, formatAmountWithPrefix, formatFiatAmount, formatPercent } from '../utils/amountFormatting.js';
+import { useOpenSendsStore } from '../stores/openSends';
 import { useWalletStore } from '../stores/wallet';
 import { useBitcoinDepositsStore } from '../stores/bitcoinDeposits';
 import { BITCOIN_DEPOSIT_POLL_MS, AUTO_CLAIM_THRESHOLDS } from '../stores/bitcoinPreferences';
@@ -892,6 +906,25 @@ export default {
      */
     historyWalletId() {
       return this.walletState?.activeWalletId || null;
+    },
+
+    // Keep an explicitly opened receipt visible even when Pay with chose
+    // a different wallet. Never silently change the active wallet.
+    receipts() {
+      if (!this.walletStore || this.walletStore.isKioskRestricted || this.activeFilter !== 'all') return [];
+      const ledger = useOpenSendsStore();
+      const selected = ledger.receipt(this.$route.query.receipt);
+      const open = ledger.live.filter(item => item.state === 'unknown' && item.walletId === this.historyWalletId && item.id !== selected?.id);
+      if (selected) open.unshift(selected);
+      return open.map(item => ({
+        id: item.id,
+        state: item.state,
+        title: item.state === 'settled' ? this.$t('Payment sent') : item.state === 'failed' ? this.$t('Payment failed')
+          : item.context === 'auto-transfer' ? this.$t('Transfer not confirmed') : this.$t('Payment not confirmed'),
+        source: this.walletStore.wallets.find(w => w.id === item.walletId)?.name || this.$t('Wallet'),
+        time: new Date(item.createdAt).toLocaleString(this.$i18n.locale, { dateStyle: 'short', timeStyle: 'short' }),
+        amount: formatSatoshis(item.amountSats, this.walletStore.useBip177Format),
+      }));
     },
 
     /** Per row: what Pay again would pay (utils/payAgain), for the rows that offer it. */
@@ -1128,6 +1161,9 @@ export default {
     }
   },
   methods: {
+    showReceipt(id) {
+      useOpenSendsStore().showReceipt(id);
+    },
     manualClaimAllowed(deposit) {
       return !!this.bitcoinDepositsStore?.needsManual(deposit);
     },
@@ -2786,6 +2822,17 @@ export default {
    sticky header slid over the filter tabs) and left a blank gap above the
    title. The header now owns the top inset (see .page_header_*), so the global
    .q-page top padding is cancelled here; the bottom inset clears the nav bar. */
+.receipt-list { max-height: 28vh; overflow: auto; margin: 0 16px 8px; flex-shrink: 0; }
+.receipt-item {
+  display: flex; align-items: center; gap: 10px; text-align: left;
+  background: var(--bg-card); border: 1px solid var(--border-card);
+  color: var(--text-primary); font: 600 14px/1.4 'Manrope', sans-serif;
+  width: 100%; padding: 14px; border-radius: 16px; cursor: pointer;
+}
+.receipt-item + .receipt-item { margin-top: 6px; }
+.receipt-item > span:first-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.receipt-item small { display: block; color: var(--text-secondary); font-size: 12px; }
+
 .transaction-history-page-dark {
   background: #171717;
   height: 100vh;
