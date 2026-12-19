@@ -1117,10 +1117,8 @@ export default {
         this.$emit('payment-detected', {
           data: cleanData,
           type: paymentType,
-          // Original, un-normalized input. Branta needs this for on-chain
-          // verification because the ZK params (branta_id / branta_secret)
-          // live in the bitcoin: URI query string, which normalization
-          // strips out of `data`.
+          // Retain every original instruction and any Branta proof when a
+          // combined request selects Bitcoin, Lightning, Arkade or Spark.
           rawInput: trimmedData,
           ...(bip21 ? { bip21 } : {})
         });

@@ -38,6 +38,7 @@ import { capabilitiesOf } from './nwcWallet.js'
 const KIND_BY_TYPE = {
   spark: 'spark',
   spark_address: 'spark',
+  spark_invoice: 'spark',
   arkade: 'arkade',
   arkade_address: 'arkade',
   bitcoin: 'bitcoin',

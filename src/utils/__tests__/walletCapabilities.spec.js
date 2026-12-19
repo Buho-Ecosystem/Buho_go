@@ -61,6 +61,7 @@ test('lightning is the permissive default rail', () => {
 test('wallet × rail matrix', () => {
   const WALLETS = ['spark', 'arkade', 'lnbits', 'nwc'];
   const expectations = {
+    spark_invoice: { spark: true, arkade: false, lnbits: false, nwc: false },
     spark_address: { spark: true, arkade: false, lnbits: false, nwc: false },
     arkade_address: { spark: false, arkade: true, lnbits: false, nwc: false },
     bitcoin_address: { spark: true, arkade: true, lnbits: false, nwc: false },

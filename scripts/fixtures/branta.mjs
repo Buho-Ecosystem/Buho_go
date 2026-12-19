@@ -1,4 +1,4 @@
-// Local Guardrail wire fixtures encrypted by the public Branta 4.3 API; SDK 4.4 must read the same wire.
+// Local Guardrail wire fixtures encrypted by the public Branta SDK 4.8.
 // Publishing is intercepted in-memory; no service, API key or funds are used.
 import assert from 'node:assert/strict';
 import { BrantaService } from '@branta-ops/branta';
@@ -17,11 +17,11 @@ export function proofUri(address = ADDRESS, { encoded = false, amount = '0.00002
 }
 
 /** Generate encrypted API records and independently check real SDK decrypts them. */
-export async function brantaFixture({ destinations, name = MERCHANT, description = 'Flat white and cake', logo = LOGO, childName = '', ttl = 3600 } = {}) {
+export async function brantaFixture({ environment = 'Production', destinations, name = MERCHANT, description = 'Flat white and cake', logo = LOGO, childName = '', ttl = 3600 } = {}) {
   let wire;
   const requests = [];
   const client = new BrantaService({
-    environment: 'Production', apiKey: 'in-memory-fixture-only',
+    environment, apiKey: 'in-memory-fixture-only',
     fetchImpl: async (input, options = {}) => {
       requests.push({ url: String(input), method: options.method || 'GET' });
       if (options.method === 'POST') {

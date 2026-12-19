@@ -1,8 +1,10 @@
+import { FIXED_SPARK_INVOICE, OPEN_SPARK_INVOICE, SPARK_RECEIVER } from '../../../scripts/fixtures/sparkRequests.mjs';
 import * as paymentDestination from '../../utils/paymentDestination.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
+import * as sparkPayment from '../../utils/sparkPayment.js';
 import * as bip21Helpers from '../../utils/bip21.js';
 import * as addresses from '../../utils/addressUtils.js';
 import * as metadata from '../../utils/lnurlMetadata.js';
@@ -2214,6 +2216,54 @@ test('the Home strip pays a copied phone number it can place, and hands one vali
   assert.deepEqual(payload('tel:0751234567;phone-context=+260')?.data, '260751234567@bitzed.xyz', 'the link names the country');
 });
 
+
+test('Spark invoice handoffs keep the signed request, amount, payer and final route check', async () => {
+  const fixed = FIXED_SPARK_INVOICE;
+  const free = OPEN_SPARK_INVOICE;
+  for (const [type, invoice, requested] of [['spark_invoice', fixed, 500], ['spark_address', free, 750]]) {
+    const { vm, store } = payingHarness({ active: 'hub', deps: {
+      '../utils/sparkPayment.js': sparkPayment, '../utils/bip21.js': bip21Helpers,
+    } });
+    const data = type === 'spark_invoice' ? { sparkInvoice: invoice } : { data: invoice, bip21: bip21Helpers.parseBip21('bitcoin:?amount=0.0000075&spark=' + invoice) };
+    await vm.onPaymentDetected({ type, ...data, sendingWalletId: 'biz' });
+    assert.equal(vm.pendingPayment.sparkInvoice, invoice);
+    assert.equal(vm.pendingPayment.sparkAddress, SPARK_RECEIVER);
+    assert.equal(vm.getFixedPaymentSats(), requested);
+    assert.equal(vm.sendingWalletId, 'biz');
+    assert.equal(store.activeWalletId, 'hub');
+    const seen = [];
+    vm.brantaReview = () => ({ assertPrepared: (payment, route) => seen.push([payment, route]) });
+    store.ensureSparkConnected = async id => ({
+      getSparkAddress: async () => null,
+      fulfillSparkInvoice: async (value, args) => {
+        assert.equal(id, 'biz');
+        assert.equal(value, invoice);
+        assert.equal(args.amountSats, invoice === fixed ? null : requested);
+        assert.equal(args.idempotencyKey, 'attempt');
+        args.onPreparedRoute({ kind: 'sparkInvoice', value });
+        return { status: 'completed' };
+      },
+    });
+    await vm.sendSparkPayment(requested, null, null, 'biz', null, vm.pendingPayment, { key: 'attempt' });
+    assert.deepEqual(seen, [[vm.pendingPayment, { kind: 'sparkInvoice', value: invoice }]]);
+  }
+});
+
+test('a Spark request cannot fall back to an address or override an incompatible QR amount', async () => {
+  for (const data of [
+    { type: 'spark_invoice', data: SPARK_RECEIVER },
+    { type: 'spark_invoice', data: FIXED_SPARK_INVOICE, bip21: bip21Helpers.parseBip21('bitcoin:?amount=0.0000075&spark=' + FIXED_SPARK_INVOICE) },
+  ]) {
+    const { vm } = payingHarness({ deps: {
+      '../utils/sparkPayment.js': sparkPayment, '../utils/bip21.js': bip21Helpers,
+    } });
+    vm.showSendModal = true;
+    await vm.onPaymentDetected(data);
+    assert.ok(vm.sendResolveError);
+    assert.equal(vm.pendingPayment, null);
+    assert.equal(vm.showSendSheet, false);
+  }
+});
 
 test('payment details preserve the signed Spark invoice while the main card stays simple', () => {
   const { vm, options } = payingHarness();

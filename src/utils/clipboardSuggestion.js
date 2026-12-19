@@ -1,3 +1,4 @@
+import { isSparkPaymentRequest } from './sparkPayment.js';
 import { isAddressRequest } from './lud23.js';
 /**
  * What the clipboard can offer.
@@ -78,7 +79,7 @@ export function classifyDestination(input, walletType) {
   if (isAddressRequest(cleaned)) return 'address_request';
 
   if (isSilentPaymentAddress(cleaned)) return 'silent_payment';
-  if (isSparkAddress(cleaned)) return 'spark_address';
+  if (isSparkAddress(cleaned)) return isSparkPaymentRequest(cleaned) ? 'spark_invoice' : 'spark_address';
   if (isArkadeAddress(cleaned)) return 'arkade_address';
   if (isBolt12Offer(cleaned)) return 'bolt12_offer';
   if (isLightningInvoice(cleaned)) return 'lightning_invoice';
@@ -132,6 +133,7 @@ export function offerLabelKey(text, walletType) {
     case 'spark_address':
     case 'arkade_address':
       return 'Copied payment address';
+    case 'spark_invoice':
     case 'lightning_invoice': return 'Copied payment request';
     case 'unknown':
       break;

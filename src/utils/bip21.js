@@ -14,6 +14,7 @@
  * Values are URL-decoded; `+` is treated as a space for form-encoded labels.
  */
 
+import { isSparkPaymentRequest } from './sparkPayment.js';
 import { isValidBolt12Offer } from './bolt12.js';
 
 const SCHEME = 'bitcoin:';
@@ -104,6 +105,7 @@ export function parseBip21(input) {
  *
  * @param {ReturnType<typeof parseBip21>} parsed
  * @returns {({ kind: 'lightning_invoice', value: string, bip21: object })
+ *         | ({ kind: 'spark_invoice',   value: string, bip21: object })
  *         | ({ kind: 'bolt12_offer',      value: string, bip21: object })
  *         | ({ kind: 'bitcoin_address',   value: string, bip21: object })
  *         | null}
@@ -115,6 +117,11 @@ export function selectBip21Destination(parsed) {
   }
   if (parsed.lno && isValidBolt12Offer(parsed.lno)) {
     return { kind: 'bolt12_offer', value: parsed.lno, bip21: parsed };
+  }
+  // A Spark-only request has no on-chain fallback. Keep the existing
+  // wallet-specific route choice when several methods are available.
+  if (!parsed.address && parsed.params?.spark && isSparkPaymentRequest(parsed.params.spark)) {
+    return { kind: 'spark_invoice', value: parsed.params.spark.trim(), bip21: parsed };
   }
   if (parsed.address) {
     return { kind: 'bitcoin_address', value: parsed.address, bip21: parsed };

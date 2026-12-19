@@ -12,8 +12,8 @@ importers:
         specifier: 0.4.79
         version: 0.4.79
       '@branta-ops/branta':
-        specifier: 4.3.0
-        version: 4.3.0
+        specifier: ~4.8.0
+        version: 4.8.0
       '@breeztech/breez-sdk-spark':
         specifier: 0.26.1
         version: 0.26.1
@@ -738,8 +738,8 @@ packages:
   '@bitcoinerlab/miniscript@2.0.0':
     resolution: {integrity: sha512-P8yyubPf6lphmIZfyD/ZbhT/umJX7zH1mKjGql7z0Qt+xuffnz2AueQqq2/01VE2rTIq80VM0oRFdJClGBYx/g==}
 
-  '@branta-ops/branta@4.3.0':
-    resolution: {integrity: sha512-xijIfesGAUot/2m/O7Jsz3+rprih2HtP3r7NPveeKX8Vs1Xapu//2CkvVk9tZkRGuvHVs/cphakTqeWNUj3TfQ==}
+  '@branta-ops/branta@4.8.0':
+    resolution: {integrity: sha512-x7AFMLIJM+uymfeJxqTpPJwVwhptMqEvnISOqHjqOjl6IcykSfGdcOncZyZgs8kwhOX2M0Vwi0uv1uEQ8nXThQ==}
 
   '@breeztech/breez-sdk-spark@0.26.1':
     resolution: {integrity: sha512-mPHW7N+OZMay1uJ0ARAkczgiXB+iJGvuTsVxVsHLyP/S8OdidoxZVfLQm4ItOgyFaJAVFqKvQdsf7G40+3o1FA==}
@@ -5043,7 +5043,7 @@ snapshots:
     dependencies:
       bip68: 1.0.4
 
-  '@branta-ops/branta@4.3.0': {}
+  '@branta-ops/branta@4.8.0': {}
 
   '@breeztech/breez-sdk-spark@0.26.1':
     optionalDependencies:

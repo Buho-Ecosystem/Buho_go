@@ -1,3 +1,4 @@
+import { isSparkPaymentRequest } from '../utils/sparkPayment.js';
 import { isAddressRequest } from '../utils/lud23.js';
 import { lightningAddressCase } from '../utils/merchantQR.js';
 /**
@@ -193,6 +194,9 @@ export function parsePaymentDestination(input) {
   }
 
   if (isSparkAddress(cleaned)) {
+    if (isSparkPaymentRequest(cleaned)) {
+      return withBip21({ type: 'spark_invoice', invoice: cleaned, isZeroFee: true, valid: true });
+    }
     return withBip21({
       type: 'spark_address',
       address: cleaned,
@@ -286,6 +290,7 @@ export const WALLET_TYPE_LABELS = {
  */
 export const PAYMENT_TYPES = {
   SPARK_ADDRESS: 'spark_address',
+  SPARK_INVOICE: 'spark_invoice',
   ARKADE_ADDRESS: 'arkade_address',
   LIGHTNING_INVOICE: 'lightning_invoice',
   LIGHTNING_ADDRESS: 'lightning_address',

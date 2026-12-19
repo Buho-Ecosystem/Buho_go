@@ -1,3 +1,4 @@
+import { FIXED_SPARK_INVOICE as sparkInvoice } from '../../../scripts/fixtures/sparkRequests.mjs';
 import { strict as assert } from 'node:assert';
 import { canonicalLnurl } from '../addressUtils.js';
 import {
@@ -12,6 +13,16 @@ import {
 } from '../clipboardSuggestion.js';
 
 const npub = 'npub1az708q3kd9zy6z6f44zav5ygvdwelkzspf6mtusttx47lft2z38sghk0w7';
+
+// Standalone and Bitcoin QR invoices can reach the Spark wallet even if
+// a different wallet is currently active. Keep the signed value verbatim.
+for (const input of [sparkInvoice, 'spark:' + sparkInvoice, 'lightning:' + sparkInvoice, 'bitcoin:?spark=' + sparkInvoice]) {
+  assert.equal(normalizeDestination(input, 'nwc').cleaned, sparkInvoice);
+  assert.equal(classifyDestination(input, 'nwc'), 'spark_invoice');
+  assert.equal(offerLabelKey(input, 'spark'), 'Copied payment request');
+  assert.equal(isSuggestibleDestination(input, 'nwc', type => type === 'spark_invoice'), true);
+}
+assert.equal(classifyDestination('spark:alice@example.com', 'spark'), 'unknown');
 
 // Wrappers come off before classification, for every wallet type.
 assert.equal(classifyDestination('lightning:alice@example.com', 'spark'), 'lightning_address');

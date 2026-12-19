@@ -1,3 +1,4 @@
+import { FIXED_SPARK_INVOICE } from '../../../scripts/fixtures/sparkRequests.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { counterpartyError } from '../errorOrigin.js';
@@ -60,6 +61,7 @@ test('pasted or scanned text becomes a destination only when a rule can send to 
   assert.deepEqual(readDestination(`lightning:${LN}`, 'nwc'), { kind: 'lightning', address: LN });
   assert.deepEqual(readDestination(`bitcoin:${BTC}?amount=0.1`, 'spark'), { kind: 'bitcoin', address: BTC });
   assert.equal(readDestination('lnbc10u1pj0example', 'spark'), null, 'an invoice expires: not a destination');
+  assert.equal(readDestination(FIXED_SPARK_INVOICE, 'spark'), null, 'a one-time Spark invoice cannot become a recurring payout');
   assert.equal(readDestination('hello', 'spark'), null);
 });
 

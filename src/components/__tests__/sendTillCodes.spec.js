@@ -4,6 +4,7 @@
  *
  * Run: node --test src/components/__tests__/sendTillCodes.spec.js
  */
+import { FIXED_SPARK_INVOICE, OPEN_SPARK_INVOICE } from '../../../scripts/fixtures/sparkRequests.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -113,6 +114,20 @@ const payments = [
   ['a Spark-only unified link', `bitcoin:?spark=${SPARK_ADDRESS}&label=EasyPay`, 'spark_address'],
   ['a public code', NPUB_WITH_RETAILER_WORD, 'lightning_address'],
 ];
+
+test('scanning and pasting a Spark request preserve the invoice and original QR for verification', async () => {
+  for (const invoice of [FIXED_SPARK_INVOICE, OPEN_SPARK_INVOICE]) {
+    for (const raw of [invoice, 'spark:' + invoice, 'bitcoin:?spark=' + invoice + '&amount=0.000005']) {
+      const { emitted, notices } = await scan(raw, 'spark');
+      assert.deepEqual(notices, []);
+      for (const [payment] of [emitted, await typed(raw)]) {
+        assert.equal(payment.type, 'spark_invoice');
+        assert.equal(payment.data, invoice);
+        assert.equal(payment.rawInput, raw);
+      }
+    }
+  }
+});
 
 for (const [name, text, type] of payments) {
   test(`${name} stays a payment`, async () => {

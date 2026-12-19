@@ -90,6 +90,27 @@ function preparedRouteOf(method, input, useSpark = false) {
   };
 }
 
+// Breez returns the parsed Spark invoice and the final amount separately.
+// This wallet only reviews sats. A token amount must never be treated as sats,
+// even if the request text happens to match a verified merchant.
+function assertSparkInvoicePreparation(prep, invoice, expectedSats) {
+  const method = prep?.paymentMethod;
+  const details = method?.sparkInvoiceDetails;
+  const amount = prep?.amount;
+  const matches = method?.type === 'sparkInvoice'
+    && typeof details?.invoice === 'string' && details.invoice.toLowerCase() === invoice.toLowerCase()
+    && !prep.tokenIdentifier && !method.tokenIdentifier && !details.tokenIdentifier && !prep.conversionEstimate
+    && (method.fee === '0' || method.fee === 0 || method.fee === 0n)
+    && Number.isSafeInteger(expectedSats) && expectedSats > 0
+    && (amount === BigInt(expectedSats) || amount === expectedSats)
+    && (details.amount == null || details.amount === '0' || details.amount === String(expectedSats));
+  if (!matches) {
+    throw Object.assign(new Error('Review the payment request again'), {
+      code: 'PAYMENT_REVIEW_REQUIRED', reason: 'spark_request',
+    });
+  }
+}
+
 /**
  * True when the SDK stopped a send before anything left the wallet: it
  * holds too little for it, or it will not take the input. Every other
@@ -1346,6 +1367,9 @@ export class BreezSparkWalletProvider extends WalletProvider {
     const fee = numeric ? Number(rawFee) : NaN;
     if (!Number.isSafeInteger(fee) || fee < 0) throw new Error('No Spark fee quote available');
     this._assertZeroSparkFee(method);
+    if (expectedType === 'sparkInvoice') {
+      assertSparkInvoicePreparation(prep, request, destination.amountSats ?? amountSats);
+    }
     return { estimatedFeeSats: fee, isEstimated: false, request, preparedRoute: preparedRouteOf(method, request) };
   }
 
@@ -1419,19 +1443,25 @@ export class BreezSparkWalletProvider extends WalletProvider {
     };
   }
 
-  async fulfillSparkInvoice(invoice, { amountSats = null, idempotencyKey = null } = {}) {
+  async fulfillSparkInvoice(invoice, { amountSats = null, idempotencyKey = null, onPreparedRoute = null } = {}) {
     this._ensureConnected();
+
+    const request = decodeSparkDestination(invoice);
+    const expectedSats = request.amountSats ?? amountSats;
+    if (request.kind !== 'sats_invoice' || request.isExpired || !Number.isSafeInteger(expectedSats)
+      || expectedSats <= 0 || (amountSats != null && amountSats !== expectedSats)) {
+      throw new Error('Invalid Spark invoice or amount');
+    }
 
     try {
       const prep = await this._prepareSend(invoice, {
-        amountSats: amountSats != null ? Number(amountSats) : null,
+        amountSats: request.amountSats == null ? expectedSats : null,
         fresh: true,
       });
       const pm = prep?.paymentMethod;
-      if (pm?.type !== 'sparkInvoice') {
-        throw new Error('Not a valid Spark invoice');
-      }
       this._assertZeroSparkFee(pm);
+      assertSparkInvoicePreparation(prep, invoice, expectedSats);
+      if (onPreparedRoute) await onPreparedRoute(preparedRouteOf(pm, invoice));
       // WASM serde round-trip quirk: an absent optional amount comes back as
       // a missing key, but re-submitting the prepare response requires the
       // key to exist (null = none). Harmless once fixed upstream.
@@ -1458,7 +1488,8 @@ export class BreezSparkWalletProvider extends WalletProvider {
         status: payment.status || PAYMENT_STATUS.COMPLETED
       };
     } catch (error) {
-      this.setError(error);
+      if (error?.code === 'PAYMENT_REVIEW_REQUIRED') this._consumePrepared(invoice);
+      else this.setError(error);
       throw error;
     }
   }

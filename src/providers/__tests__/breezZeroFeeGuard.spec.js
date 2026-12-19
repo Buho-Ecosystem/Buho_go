@@ -12,6 +12,7 @@
  *   node src/providers/__tests__/breezZeroFeeGuard.spec.js
  */
 
+import { FIXED_SPARK_INVOICE as SPARK_INVOICE } from '../../../scripts/fixtures/sparkRequests.mjs';
 import { strict as assert } from 'node:assert';
 
 // The provider's import graph touches browser storage at module scope
@@ -46,7 +47,7 @@ function sdkQuoting({ type, fee, extra = {} }) {
   const sdk = {
     sends: 0,
     async prepareSendPayment() {
-      return { paymentMethod: { type, fee, ...extra } };
+      return { amount: 500n, paymentMethod: { type, fee, ...extra } };
     },
     async sendPayment() {
       sdk.sends += 1;
@@ -92,17 +93,17 @@ await test('spark-address send proceeds on a zero or absent fee', async () => {
 });
 
 await test('spark-invoice send refuses a nonzero quoted fee before sending', async () => {
-  const sdk = sdkQuoting({ type: 'sparkInvoice', fee: '7', extra: { sparkInvoiceDetails: {} } });
+  const sdk = sdkQuoting({ type: 'sparkInvoice', fee: '7', extra: { sparkInvoiceDetails: { invoice: SPARK_INVOICE, amount: '500' } } });
   await assert.rejects(
-    () => providerWith(sdk).fulfillSparkInvoice('sparkinvoice-under-test'),
+    () => providerWith(sdk).fulfillSparkInvoice(SPARK_INVOICE),
     /7 sat fee.*fee-free/,
   );
   assert.equal(sdk.sends, 0);
 });
 
 await test('spark-invoice send proceeds on a zero fee', async () => {
-  const sdk = sdkQuoting({ type: 'sparkInvoice', fee: '0', extra: { sparkInvoiceDetails: {} } });
-  const result = await providerWith(sdk).fulfillSparkInvoice('sparkinvoice-under-test');
+  const sdk = sdkQuoting({ type: 'sparkInvoice', fee: '0', extra: { sparkInvoiceDetails: { invoice: SPARK_INVOICE, amount: '500' } } });
+  const result = await providerWith(sdk).fulfillSparkInvoice(SPARK_INVOICE);
   assert.deepEqual(result, { id: 'p-1', status: 'completed' });
   assert.equal(sdk.sends, 1);
 });
