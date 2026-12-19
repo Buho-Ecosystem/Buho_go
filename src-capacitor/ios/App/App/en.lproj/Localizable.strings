@@ -8,3 +8,29 @@
 "Open Contacts" = "Open Contacts";
 "Screen" = "Screen";
 "Open BuhoGO" = "Open BuhoGO";
+
+/* In-app guide */
+"Quick access is off while kiosk mode is on." = "Quick access is off while kiosk mode is on.";
+"Set up a wallet to use Quick access." = "Set up a wallet to use Quick access.";
+"Quick access" = "Quick access";
+"Done" = "Done";
+"Touch and hold the BuhoGO icon for Scan QR, Receive and Send." = "Touch and hold the BuhoGO icon for Scan QR, Receive and Send.";
+"App lock hides the last person you paid." = "App lock hides the last person you paid.";
+"The last contact you paid can appear here. Turn on App lock to hide their name." = "The last contact you paid can appear here. Turn on App lock to hide their name.";
+"App icon" = "App icon";
+"Try saying one of these phrases in your Siri language." = "Try saying one of these phrases in your Siri language.";
+"Scan a QR code with BuhoGO" = "Scan a QR code with BuhoGO";
+"Open Send in BuhoGO" = "Open Send in BuhoGO";
+"Open Receive in BuhoGO" = "Open Receive in BuhoGO";
+"Open contacts in BuhoGO" = "Open contacts in BuhoGO";
+"Siri" = "Siri";
+"In Shortcuts, create a shortcut using Scan QR, Send, Receive or Contacts from BuhoGO. Open its details and choose Add to Home Screen." = "In Shortcuts, create a shortcut using Scan QR, Send, Receive or Contacts from BuhoGO. Open its details and choose Add to Home Screen.";
+"Home Screen" = "Home Screen";
+"Open Control Center. Touch and hold an empty space, tap Add a Control and search for BuhoGO. Choose Scan QR, Send or Receive." = "Open Control Center. Touch and hold an empty space, tap Add a Control and search for BuhoGO. Choose Scan QR, Send or Receive.";
+"Control Center" = "Control Center";
+"Touch and hold the Lock Screen. Tap Customize, then Lock Screen. Remove a bottom control, tap the plus and search for BuhoGO." = "Touch and hold the Lock Screen. Tap Customize, then Lock Screen. Remove a bottom control, tap the plus and search for BuhoGO.";
+"Lock Screen" = "Lock Screen";
+"If your iPhone has an Action button, open Settings and choose Action Button. Select Shortcut, then choose a BuhoGO action." = "If your iPhone has an Action button, open Settings and choose Action Button. Select Shortcut, then choose a BuhoGO action.";
+"Action button" = "Action button";
+"Where would you like to start?" = "Where would you like to start?";
+"Shortcuts open a screen. You still review and confirm payments in BuhoGO." = "Shortcuts open a screen. You still review and confirm payments in BuhoGO.";

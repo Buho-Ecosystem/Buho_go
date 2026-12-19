@@ -1,5 +1,6 @@
 import Capacitor
 import UIKit
+import SwiftUI
 
 /// A cold start can deliver a shortcut before the bridge or JS listener exists.
 /// Keep only the newest tap in memory. The web view drains it after activation.
@@ -25,6 +26,7 @@ enum QuickAccessInbox {
     static func take() -> JSObject {
         guard UIApplication.shared.applicationState == .active, let action = pending else { return [:] }
         pending = nil
+        plugin?.dismissGuide()
         return ["url": action.url, "receivedAt": action.date.timeIntervalSince1970 * 1000]
     }
 
@@ -65,8 +67,34 @@ public final class QuickAccessPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "QuickAccess"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "applyShortcuts", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "takeAction", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "takeAction", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "showGuide", returnType: CAPPluginReturnPromise)
     ]
+
+    @MainActor private weak var guide: UIViewController?
+
+    @MainActor func dismissGuide() {
+        guide?.dismiss(animated: false)
+    }
+
+    @objc func showGuide(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let host = self.bridge?.viewController, host.presentedViewController == nil else {
+                call.reject("Cannot present Quick access")
+                return
+            }
+            let locale = Locale(identifier: call.getString("locale") ?? "en")
+            let guide = QuickAccessGuide(hasWallet: call.getBool("hasWallet") == true,
+                                         kiosk: call.getBool("kiosk") == true,
+                                         appLock: call.getBool("appLock") == true)
+                .environment(\.locale, locale)
+            let controller = UIHostingController(rootView: guide)
+            controller.overrideUserInterfaceStyle = call.getBool("dark") == true ? .dark : .light
+            controller.sheetPresentationController?.prefersGrabberVisible = true
+            self.guide = controller
+            host.present(controller, animated: true) { call.resolve() }
+        }
+    }
 
     public override func load() {
         DispatchQueue.main.async { QuickAccessInbox.plugin = self }

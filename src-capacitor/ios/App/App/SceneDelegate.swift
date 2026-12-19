@@ -18,6 +18,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         completionHandler(QuickAccessInbox.offer(shortcutItem))
     }
 
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        // Keep the native guide from covering the web view's App lock.
+        QuickAccessInbox.plugin?.dismissGuide()
+    }
+
     func sceneDidBecomeActive(_ scene: UIScene) {
         QuickAccessInbox.plugin?.notifyListeners("actionAvailable", data: [:])
     }

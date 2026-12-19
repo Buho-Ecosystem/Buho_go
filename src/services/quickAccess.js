@@ -19,6 +19,10 @@ export function iosQuickAccessSupported() {
   return Capacitor.getPlatform() === 'ios';
 }
 
+export async function showIOSQuickAccess(options) {
+  if (iosQuickAccessSupported()) await QuickAccessPlugin.showGuide(options);
+}
+
 // Register before the initial drain. Activation and listener installation
 // can race one another, but native takeAction consumes a tap only once.
 export async function listenForQuickActions(open) {
