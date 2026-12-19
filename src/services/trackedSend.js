@@ -158,13 +158,13 @@ export function createTrackedSend({ ledger, lookup, review, canProceed, onResolv
       } else if (retry) {
         resolve(record, outcome === PAYMENT_OUTCOME.FAILED ? SEEN.FAILED : SEEN.SETTLED);
       } else {
-        ledger.close(record.id);
+        ledger.close(record.id, outcome, { remember: false });
       }
       return result;
     } catch (error) {
       if (isUnconfirmedPayment(error)) {
         error.sendId = record.id;
-        ledger.keep(record.id, { paymentHash: error.paymentHash || null });
+        ledger.keep(record.id, { paymentHash: error.paymentHash || null, code: error.code });
       } else if (retry) {
         // A refusal of a replay says nothing about the original payment.
         if (error?.code === PAYMENT_FAILED) resolve(record, SEEN.FAILED);
@@ -173,11 +173,11 @@ export function createTrackedSend({ ledger, lookup, review, canProceed, onResolv
         // Turned down before it left, as far as the wording tells. The same
         // payment keeps its key: should it have left after all, the wallet
         // returns it instead of paying again.
-        ledger.refuse(record.id);
+        ledger.refuse(record.id, { code: error?.code });
       } else {
         // The wallet said it failed (a failed payment's key would only ever
         // return that failure), or a wallet without keys turned it down.
-        ledger.close(record.id);
+        ledger.close(record.id, SEEN.FAILED, { remember: false, code: error?.code });
       }
       throw error;
     } finally {

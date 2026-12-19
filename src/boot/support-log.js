@@ -13,9 +13,9 @@
  */
 import { boot } from 'quasar/wrappers';
 import { Capacitor } from '@capacitor/core';
-import { logSupport, supportLog } from '../services/supportLog.js';
+import { logSupport, initializeSupportLog } from '../services/supportLog.js';
 import { cleanLogValues } from '../utils/supportLogCleaning.js';
-import { sdkLine, sparkEvent } from '../utils/supportLogEvents.js';
+import { consoleSource, sdkLine, sparkEvent } from '../utils/supportLogEvents.js';
 import { setSdkLogSink } from '../services/breezSdk.js';
 import { setSparkEventSink } from '../services/sparkLifecycleApp.js';
 
@@ -28,23 +28,30 @@ function tapConsole() {
     console[method] = (...values) => {
       original(...values);
       try {
-        logSupport('app', level, cleanLogValues(values));
+        logSupport(consoleSource(values[0]), level, cleanLogValues(values));
       } catch { /* a log line must never break its caller */ }
     };
   }
 }
 
-export default boot(() => {
+export default boot(async ({ router }) => {
   if (typeof window === 'undefined' || window.__AUDIT__) return;
-  const log = supportLog();
+  const log = await initializeSupportLog();
+  // Only fixed action labels are recorded. Routes, queries and form fields
+  // can contain payment requests or personal data.
+  router.afterEach((to, from, failure) => {
+    if (!failure && to.path === '/transactions' && from.path !== to.path) logSupport('action', 'info', 'History opened');
+  });
+  setInterval(() => log.prune(), 3600000);
 
   let version = '';
   try { version = process.env.APP_VERSION || ''; } catch { /* not defined outside the bundler */ }
   logSupport('app', 'info', `started${version ? ` ${version}` : ''} on ${Capacitor.getPlatform()}`);
 
+  log.flush();
   tapConsole();
-  window.addEventListener('error', (event) => logSupport('app', 'error', cleanLogValues(['uncaught', event?.error || event?.message || 'error'])));
-  window.addEventListener('unhandledrejection', (event) => logSupport('app', 'error', cleanLogValues(['unhandled', event?.reason || 'rejection'])));
+  window.addEventListener('error', (event) => logSupport('app', 'critical', cleanLogValues(['uncaught', event?.error || event?.message || 'error'])));
+  window.addEventListener('unhandledrejection', (event) => logSupport('app', 'critical', cleanLogValues(['unhandled', event?.reason || 'rejection'])));
 
   // Written before the system may end the app.
   window.addEventListener('pagehide', () => log.flush());

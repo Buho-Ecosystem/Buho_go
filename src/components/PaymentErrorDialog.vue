@@ -91,7 +91,15 @@
       <!-- Actions -->
       <q-card-actions class="error-dialog-actions">
         <q-btn
-          v-if="hasTechnical"
+          v-if="!walletStore.isKioskRestricted"
+          flat
+          no-caps
+          class="error-secondary-btn"
+          :label="$t('Report a problem')"
+          @click="$emit('support')"
+        />
+        <q-btn
+          v-if="hasTechnical && detailsOpen"
           flat
           no-caps
           class="error-secondary-btn"
@@ -140,6 +148,7 @@ async function writeClipboardCrossPlatform(text) {
 
 export default {
   name: 'PaymentErrorDialog',
+  emits: ['support'],
 
   setup() {
     return { walletStore: useWalletStore() };

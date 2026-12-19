@@ -8,7 +8,6 @@ import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 
 const base = process.env.SUPPORT_LOG_BASE_URL || 'http://localhost:9551';
-const PREFIX = 'buhoGO_support_log_v1';
 const PHRASE = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
 const INVOICE = 'lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgq';
 
@@ -20,7 +19,21 @@ await context.routeWebSocket(/.*/, (socket) => (new URL(socket.url()).host === n
 await context.addInitScript(() => { localStorage.setItem('buhoGO_language', 'en-US'); });
 const page = await context.newPage();
 
-const stored = () => page.evaluate((prefix) => Object.keys(localStorage).filter((key) => key.startsWith(`${prefix}:`) && !key.endsWith(':index')).map((key) => localStorage.getItem(key)).join('\n'), PREFIX);
+const stored = () => page.evaluate(async () => {
+  const { supportLog } = await import('/src/services/supportLog.js');
+  await supportLog().flush();
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('buhoGO-support');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('segments');
+      const values = tx.objectStore('segments').getAll();
+      tx.oncomplete = () => { db.close(); resolve(values.result.join('\n')); };
+      tx.onabort = () => reject(tx.error);
+    };
+  });
+});
 
 try {
   await page.goto(`${base}/#/`, { timeout: 180000 });
@@ -38,7 +51,7 @@ try {
   assert.match(before, /\tinfo\tapp\tstarted /, 'the launch is recorded');
   assert.match(before, /\twarn\tapp\trestore failed for \[removed words\]/, 'the warning is there, written at once');
   assert.match(before, /\terror\tapp\tcould not pay lnbc…\(\d+ chars\) \{code=NO_ROUTE\}/, 'the error is there, with its code');
-  assert.match(before, /\terror\tapp\tunhandled Error: unhandled with lnbc…/, 'and what nothing caught');
+  assert.match(before, /\tcritical\tapp\tunhandled Error: unhandled with lnbc…/, 'and what nothing caught');
   for (const secret of ['sausage', 'winner thank', INVOICE.slice(0, 30), INVOICE.slice(-30), 'Anna', 'Rent']) {
     assert.equal(before.includes(secret), false, `"${secret}" reached the storage`);
   }
@@ -47,7 +60,11 @@ try {
   await page.reload();
   await page.waitForSelector('#q-app .q-page', { timeout: 180000 });
   await page.waitForTimeout(300);
-  const after = await stored();
+  // The protected snapshot intentionally duplicates some physical rows.
+  const after = await page.evaluate(async () => {
+    const { supportLog } = await import('/src/services/supportLog.js');
+    return supportLog().read().map(e => ['' , e.level, e.source, e.text].join('\t')).join('\n');
+  });
   assert.ok(after.includes('restore failed for [removed words]'), 'the log is still there after a restart');
   assert.equal((after.match(/\tinfo\tapp\tstarted /g) || []).length, 2, 'and the second launch was added to it');
 

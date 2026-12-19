@@ -333,6 +333,7 @@
       v-model="showReceiveModal"
       :vouchers="withdrawVouchersStore.active"
       :total-voucher-sats="withdrawVouchersStore.activeTotalSats"
+      @invoice-created="onReceiveInvoiceCreated"
       @bitcoin-deposits-updated="handleBitcoinDepositsUpdated"
       @scan-withdraw="handleScanWithdraw"
       :voucher-checking="withdrawVouchersStore.checking"
@@ -696,6 +697,7 @@
 </template>
 
 <script>
+import { logSupport } from '../services/supportLog.js';
 import { boundedPaymentMax } from '../utils/paymentMax.js';
 import { offerAddressRequest } from '../services/addressRequestIntake.js';
 import { assertPaymentInput } from '../utils/lud23.js';
@@ -2630,6 +2632,9 @@ export default {
     this.cancelBrantaLookup();
   },
   watch: {
+    showReceiveModal(open) {
+      if (open) logSupport('action', 'info', 'Receive screen opened');
+    },
     brantaBindingKey: {
       handler() { void this.brantaReview().run(this.pendingPayment); },
       flush: 'sync',
@@ -2736,6 +2741,7 @@ export default {
      * shared confirm sheet rather than the legacy dialog.
      */
     showSendSheet(open) {
+      if (open) logSupport('action', 'info', 'Send screen opened');
       if (open && this.pendingPayment?.merchant) {
         this.startMerchantCountdown();
       } else {
@@ -2824,6 +2830,10 @@ export default {
     },
   },
   methods: {
+    onReceiveInvoiceCreated() {
+      logSupport('receive', 'info', 'Invoice created');
+    },
+
     async applyKioskWithdrawalMax() {
       if (this.isSendingPayment || this.paymentIntent?.context !== 'kiosk-withdraw') return;
       const walletId = this.getSendingWallet()?.id;
