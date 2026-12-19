@@ -7,14 +7,31 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
  * decided in utils/quickAccessPlan.js and kept up to date by
  * composables/useQuickAccessSync.js; this module only carries it across.
  *
- * Android only. Elsewhere every call resolves to "nothing there", so shared
- * code can call it without asking first.
+ * iOS shares the long-press menu. Pin requests and tiles are Android-only.
  */
 
 // Must match @CapacitorPlugin(name = "QuickAccess") in Java.
 const QuickAccessPlugin = registerPlugin('QuickAccess');
 
 export const TILE_KINDS = Object.freeze(['scan', 'send', 'receive']);
+
+export function iosQuickAccessSupported() {
+  return Capacitor.getPlatform() === 'ios';
+}
+
+// Register before the initial drain. Activation and listener installation
+// can race one another, but native takeAction consumes a tap only once.
+export async function listenForQuickActions(open) {
+  if (!iosQuickAccessSupported()) return;
+  const drain = async () => {
+    const { url, receivedAt } = await QuickAccessPlugin.takeAction();
+    if (url) open(url, receivedAt);
+  };
+  await QuickAccessPlugin.addListener('actionAvailable', () => {
+    drain().catch(() => console.warn('[quick-access] Could not read the shortcut'));
+  });
+  await drain();
+}
 
 export function quickAccessSupported() {
   return Capacitor.getPlatform() === 'android';
@@ -41,8 +58,13 @@ export async function getPinnedShortcuts() {
  * @param {{ menu: object[], pinned: object[], disabled: Array<{ ids: string[], message: string }> }} shortcuts
  */
 export async function applyShortcuts(shortcuts) {
-  if (!quickAccessSupported()) return;
-  await QuickAccessPlugin.applyShortcuts(shortcuts);
+  if (iosQuickAccessSupported()) {
+    // No avatar URLs, full names, pinned shortcuts or address book on iOS.
+    const menu = shortcuts.menu.map(({ action, shortLabel, contactId }) => ({ action, shortLabel, contactId }));
+    await QuickAccessPlugin.applyShortcuts({ menu });
+  } else if (quickAccessSupported()) {
+    await QuickAccessPlugin.applyShortcuts(shortcuts);
+  }
 }
 
 /**

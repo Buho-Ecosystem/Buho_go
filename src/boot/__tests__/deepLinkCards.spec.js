@@ -42,7 +42,7 @@ function harness({ activeWallet = null, kiosk = false, paymentActive = false, la
     '../services/addressRequestIntake.js': { offerAddressRequest: () => false },
     '../services/nwcConnectionIntake.js': nwcIntake,
     '../services/openActionIntake.js': openActionIntake,
-    '../services/quickAccess.js': { reportShortcutUsed: (id) => shortcutsUsed.push(id) },
+    '../services/quickAccess.js': { listenForQuickActions: async fn => { listeners.quickAction = fn; }, reportShortcutUsed: (id) => shortcutsUsed.push(id) },
     '../providers/WalletFactory': {
       parsePaymentDestination: (input) => (input.startsWith('lightning:')
         ? { valid: true, type: input.startsWith('lightning:ln') ? 'lightning_invoice' : 'lightning_address', data: input.slice('lightning:'.length) }
@@ -75,6 +75,7 @@ function harness({ activeWallet = null, kiosk = false, paymentActive = false, la
     pushes, notices, walletStore, shortcutsUsed,
     start: () => module.exports.default({ router }),
     open: (url) => listeners.appUrlOpen({ url }),
+    quickAction: (url, time) => listeners.quickAction(url, time),
     advance: (ms) => { clock += ms; },
   };
 }
@@ -287,4 +288,27 @@ test('a locked kiosk never pays from a payment link', async () => {
   h.open(PAY_LINK);
   assert.equal(h.walletStore.pendingDeepLink, null);
   assert.deepEqual(h.pushes, []);
+});
+
+test('iOS shortcuts keep their original tap time and wait for unlock', async () => {
+  const h = harness({ activeWallet: { id: 'w' } });
+  setAppLocked(true);
+  try {
+    await h.start();
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    const time = Date.now();
+    h.quickAction('buhogo://open/contacts?src=shortcut', time);
+    await settle();
+    assert.deepEqual(h.pushes, []);
+    setAppLocked(false);
+    await settle();
+    assert.deepEqual(h.pushes, ['/wallet']);
+    assert.equal(h.walletStore.pendingOpenAction.receivedAt, time);
+    h.quickAction('buhogo://open/scan?src=shortcut', time - 121000);
+    await settle();
+    assert.equal(h.walletStore.pendingOpenAction.kind, 'contacts');
+    assert.equal(h.pushes.length, 1);
+  } finally {
+    resetAppLock();
+  }
 });

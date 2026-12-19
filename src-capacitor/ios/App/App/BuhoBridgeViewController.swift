@@ -8,6 +8,7 @@ class BuhoBridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(FileExportPlugin())
         bridge?.registerPluginInstance(WalletAppsPlugin())
+        bridge?.registerPluginInstance(QuickAccessPlugin())
 
         // Until the page draws its first frame, the web view shows its own
         // background (Capacitor's default is systemBackground: white, or

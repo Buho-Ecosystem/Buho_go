@@ -8,6 +8,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                options connectionOptions: UIScene.ConnectionOptions) {
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+        if let item = connectionOptions.shortcutItem {
+            _ = QuickAccessInbox.offer(item)
+        }
+    }
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(QuickAccessInbox.offer(shortcutItem))
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        QuickAccessInbox.plugin?.notifyListeners("actionAvailable", data: [:])
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {

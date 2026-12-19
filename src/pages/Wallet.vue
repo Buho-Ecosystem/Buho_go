@@ -3906,7 +3906,10 @@ export default {
 
       if (action.kind === 'pay') {
         const contact = findShortcutContact(this.addressBookStore.entries, action.contactId);
-        if (!contact) {
+        // A cached iOS menu item may outlive App lock or a contact edit.
+        const ios = Capacitor.getPlatform() === 'ios';
+        if (ios && this.walletStore.biometricsEnabled) return;
+        if (!contact || (ios && !this.addressBookStore.isEntryPayable(contact))) {
           this.$q.notify({ type: 'info', message: this.$t('This contact was removed'), timeout: 3000 });
           return;
         }

@@ -24,10 +24,10 @@ let latest = 0;
  * @param {string} url
  * @param {object} store  the wallet store
  * @param {{ currentRoute: object, push: Function }} router
- * @param {{ now?: () => number, reportShortcutUsed?: (id: string) => void, unlocked?: () => Promise<void>, busy?: () => boolean }} [options]
+ * @param {{ now?: () => number, receivedAt?: number, reportShortcutUsed?: (id: string) => void, unlocked?: () => Promise<void>, busy?: () => boolean }} [options]
  * @returns {boolean} true when the link was an open link
  */
-export function offerOpenAction(url, store, router, { now = Date.now, reportShortcutUsed, unlocked = whenAppUnlocked, busy = () => false } = {}) {
+export function offerOpenAction(url, store, router, { now = Date.now, receivedAt, reportShortcutUsed, unlocked = whenAppUnlocked, busy = () => false } = {}) {
   if (!isOpenActionUrl(url)) return false;
 
   const parsed = parseOpenAction(url);
@@ -42,7 +42,7 @@ export function offerOpenAction(url, store, router, { now = Date.now, reportShor
     if (id) reportShortcutUsed(id);
   }
 
-  const action = { ...parsed, receivedAt: now(), seq: ++latest };
+  const action = { ...parsed, receivedAt: receivedAt ?? now(), seq: ++latest };
   deliver(action, store, router, { now, unlocked, busy })
     .catch((err) => console.warn('[open-action] Could not open the screen:', err?.message || err));
   return true;
