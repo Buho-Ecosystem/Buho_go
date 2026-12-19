@@ -19,6 +19,7 @@ import * as nwcWalletUtils from '../../utils/nwcWallet.js'
 import * as paymentAmountInput from '../../utils/paymentAmountInput.js'
 import * as payingWallets from '../../utils/payingWallets.js'
 import * as paymentOutcome from '../../utils/paymentOutcome.js'
+import * as contactDisplay from '../../utils/contactDisplay.js'
 import * as walletCapabilities from '../../utils/walletCapabilities.js'
 
 const file = readFileSync(new URL('../BatchSendModal.vue', import.meta.url), 'utf8')
@@ -99,6 +100,9 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store 
     '../utils/inAppBrowser.js': { openInAppBrowser() {} },
     '../utils/userErrors': { buildPaymentError: (error) => ({ reason: error.message }), formatInsufficientBalanceBreakdown: () => 'short' },
     './AddressBook/ContactAvatar.vue': {},
+    './AddressBook/ContactPaymentBadge.vue': {},
+    './PaymentAddressSheet.vue': {},
+    '../utils/contactDisplay.js': contactDisplay,
     './SuccessCheckmark.vue': {},
     '../utils/haptics.js': { haptics: { success() {}, warning() {}, error() {} } },
   }
@@ -186,3 +190,18 @@ test('the review shows the real on-chain quote and the limit each address paymen
   assert.equal(other.state.batchCost.feeNote, 'Fee calculated when sending.')
   assert.equal(other.state.batchCost.totalText, `${btc(1000)} + fees`)
 })
+
+test('duplicate contact names keep independent selection and routine progress icons get spoken labels', (ctx) => {
+  const { state } = harness(ctx);
+  const first = { ...contact('first', 'lightning'), name: 'Maya' };
+  const second = { ...contact('second', 'lightning'), name: ' MAYA ' };
+  state.addressBookStore.entries = [first, second];
+  assert.deepEqual([...state.duplicateIds].sort(), ['first', 'second']);
+  state.toggleContact(first);
+  state.toggleContact(second);
+  state.toggleContact(first);
+  assert.deepEqual(state.selectedContacts.map(c => c.id), ['second']);
+  assert.equal(state.selectedContacts[0].address, second.address);
+  assert.deepEqual(['pending', 'sending', 'success'].map(state.progressLabel), ['Waiting…', 'Sending…', 'Sent']);
+  for (const status of ['failed', 'skipped', 'unconfirmed']) assert.equal(state.progressLabel(status), null);
+});

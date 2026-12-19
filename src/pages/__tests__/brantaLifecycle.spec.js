@@ -1,3 +1,4 @@
+import * as paymentDestination from '../../utils/paymentDestination.js';
 /** Production Wallet verification/commit boundaries with real request ownership. */
 import assert from 'node:assert/strict'
 import { beforeEach, afterEach, test } from 'node:test'
@@ -16,6 +17,7 @@ const source = readFileSync(new URL('../Wallet.vue', import.meta.url), 'utf8').m
 const { code } = transformSync(source, { format: 'cjs', supported: { 'dynamic-import': false } })
 const module = { exports: {} }
 const dependencies = {
+  '../utils/paymentDestination.js': paymentDestination,
   '../utils/branta.js': branta, '../utils/bip21.js': bip21,
   '../utils/merchantQR.js': { SA_RETAIL_SOURCE: 'sa_retail' },
   // What a payment is written down as before its wallet is asked (services/trackedSend).

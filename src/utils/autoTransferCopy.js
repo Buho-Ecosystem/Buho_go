@@ -2,14 +2,10 @@
  * The words Auto-Transfer uses, in one place, so every screen says the same
  * thing the same short way. Pure: callers pass `t` (vue-i18n), the locale,
  * the wallets and the app's sats format.
- *
- * Copy rules: a rule explains itself as a sentence; a status is a few words;
- * a reason is one short sentence. No routes (Lightning, Spark, on-chain) and
- * no "withdrawal" for what is a transfer.
  */
 
 import { formatFiatAmount, formatSatoshis } from './amountFormatting.js';
-import { abbreviateDestination } from './clipboardSuggestion.js';
+import { isRawPaymentIdentifier } from './paymentDestination.js';
 import { DESTINATION_KIND, OUTCOME, PAUSED, isStuckWait, ruleStatus } from './autoTransfer.js';
 
 /**
@@ -31,13 +27,32 @@ export function formatSats(sats, { bip177 = true } = {}) {
   return formatSatoshis(Math.max(0, Math.floor(Number(sats) || 0)), bip177);
 }
 
-/** What the destination is called, short enough for one line. */
-export function destinationLabel(destination, { wallets = [] } = {}) {
+/** Destination identifiers are for comparison and copying, never for a rule's name. */
+export function destinationLabel(destination, { wallets = [], t = key => key, kiosk = false } = {}) {
   if (!destination) return '';
   if (destination.kind === DESTINATION_KIND.WALLET) return wallets.find((w) => w.id === destination.walletId)?.name || '';
-  if (destination.name) return destination.name;
-  if (destination.kind === DESTINATION_KIND.LIGHTNING) return destination.address;
-  return abbreviateDestination(destination.address, { head: 8, tail: 6 });
+  if (destination.name && !isRawPaymentIdentifier(destination.name)) return destination.name;
+  if (destination.kind === DESTINATION_KIND.LIGHTNING && !isRawPaymentIdentifier(destination.address)) return destination.address;
+  return kiosk ? t('External Bitcoin address') : t('Bitcoin address');
+}
+
+/** Wallet settings keep a small cue beside unnamed destinations. */
+export function transferSummary(destination, ctx) {
+  const name = destinationLabel(destination, ctx) || ctx.t('the destination');
+  const label = ctx.t('To {name}', { name });
+  return destination?.address && isRawPaymentIdentifier(destination.address) && (!destination.name || isRawPaymentIdentifier(destination.name))
+    ? label + ' · …' + destination.address.slice(-6)
+    : label;
+}
+
+/** Use the result's recorded destination, even if the rule has since been edited. */
+export function transferCaption({ walletId, destinationName }, { t, wallets }) {
+  const wallet = wallets.find(w => w.id === walletId)?.name;
+  const anonymous = isRawPaymentIdentifier(destinationName);
+  if (!wallet) return anonymous ? t('To a Bitcoin address') : t('To {name}', { name: destinationName });
+  return anonymous
+    ? t('From {wallet} to a Bitcoin address', { wallet })
+    : t('From {wallet} to {name}', { wallet, name: destinationName });
 }
 
 /** "3 hours ago", "yesterday", in the person's language. */
@@ -97,29 +112,15 @@ function balanceUnverifiedText(detail, { t, wallet }) {
 }
 
 /**
- * The rule as one sentence: "When Shop holds more than ₿ 500,000, move
- * everything above ₿ 100,000 to Savings."
- */
-export function ruleSentence(rule, walletName, ctx) {
-  const values = {
-    wallet: walletName,
-    threshold: formatRuleAmount(rule.threshold, ctx),
-    keep: formatRuleAmount(rule.keep, ctx),
-    destination: destinationLabel(rule.destination, ctx),
-  };
-  return rule.keep
-    ? ctx.t('When {wallet} holds more than {threshold}, move everything above {keep} to {destination}.', values)
-    : ctx.t('When {wallet} holds more than {threshold}, move everything to {destination}.', values);
-}
-
-/**
  * The status under a rule in the list, and on Home's line:
  * { text, tone: 'good' | 'warn' | 'muted' | '' }.
  */
 export function statusText(rule, ctx) {
   const status = ruleStatus(rule);
   if (status.kind === 'attention') {
-    if (status.event?.outcome === OUTCOME.UNKNOWN) return { text: ctx.t('Transfer not confirmed'), tone: 'warn' };
+    if (status.event?.outcome === OUTCOME.UNKNOWN || status.event?.reason === 'unconfirmed') {
+      return { text: ctx.t('Transfer not confirmed'), tone: 'warn' };
+    }
     if (rule.pausedReason === PAUSED.FAILURES) return { text: ctx.t('Paused after failed tries'), tone: 'warn' };
     if (isStuckWait(status.event)) return { text: ctx.t("Can't check the balance"), tone: 'warn' };
     return { text: status.event?.outcome === OUTCOME.FAILED ? ctx.t('Couldn\'t send') : ctx.t('Can\'t send'), tone: 'warn' };
@@ -154,6 +155,7 @@ export function eventRow(event, ctx, names = {}) {
     return { title: formatSats(event.amount, ctx), detail: when, value: ctx.t('Sent'), tone: 'good' };
   }
   const reason = reasonText(event.reason, { t: ctx.t, ...names, detail: event.detail ?? null, bip177: ctx.bip177 });
+  if (event.reason === 'unconfirmed') return { title: ctx.t('Transfer not confirmed'), detail: `${when} · ${reason}`, value: '', tone: 'warn' };
   if (event.outcome === OUTCOME.FAILED) return { title: ctx.t('Couldn\'t send'), detail: `${when} · ${reason}`, value: '', tone: 'warn' };
   return { title: ctx.t('Waited'), detail: `${when} · ${reason}`, value: '', tone: 'muted' };
 }
@@ -167,13 +169,16 @@ export function attentionCopy(rule, { walletName, balanceSats = 0 }, ctx) {
   if (status.kind !== 'attention') return null;
   const destination = destinationLabel(rule.destination, ctx) || ctx.t('the destination');
   const reason = reasonText(status.event?.reason, { t: ctx.t, wallet: walletName, destination, detail: status.event?.detail ?? null, bip177: ctx.bip177 });
-  if (status.event?.outcome === OUTCOME.UNKNOWN) {
+  if (status.event?.outcome === OUTCOME.UNKNOWN || status.event?.reason === 'unconfirmed') {
+    const tracked = status.event.outcome === OUTCOME.UNKNOWN;
     return {
-      line: ctx.t('Auto-Transfer · {amount} not confirmed', { amount: formatSats(status.event.amount, ctx) }),
+      line: ctx.t('Auto-Transfer not confirmed · {name}', { name: walletName }),
       title: ctx.t('Transfer not confirmed'),
-      text: ctx.t('The money may have moved. Check History before sending it yourself. This rule will wait for confirmation.'),
+      text: tracked
+        ? ctx.t('The money may have moved. Check History before sending it yourself. This rule will wait for confirmation.')
+        : reason,
       canRetry: false,
-      sendId: status.event.sendId,
+      sendId: tracked ? status.event.sendId : null,
     };
   }
   if (isStuckWait(status.event)) {
@@ -194,8 +199,8 @@ export function attentionCopy(rule, { walletName, balanceSats = 0 }, ctx) {
   }
   if (status.event?.outcome === OUTCOME.FAILED) {
     return {
-      line: ctx.t("Auto-Transfer couldn't send to {name}", { name: destination }),
-      title: ctx.t("Couldn't send to {name}", { name: destination }),
+      line: ctx.t("Auto-Transfer failed · {name}", { name: walletName }),
+      title: ctx.t('Transfer failed'),
       text: `${reason} ${ctx.t('{amount} stays in {name}.', { amount: formatSats(balanceSats, ctx), name: walletName })}`,
       canRetry: true,
     };

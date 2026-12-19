@@ -10,6 +10,7 @@ import * as lud23 from '../../utils/lud23.js';
 import * as merchantQR from '../../utils/merchantQR.js';
 import * as bip21 from '../../utils/bip21.js';
 import * as addressUtils from '../../utils/addressUtils.js';
+import * as contactDisplay from '../../utils/contactDisplay.js';
 import * as phoneNumbers from '../../services/lnAddressServices/phoneNumbers.js';
 import { PAYOUT_COUNTRIES } from '../../services/lnAddressServices/countries.js';
 import * as telUri from '../../utils/telUri.js';
@@ -55,6 +56,7 @@ function loadSheet() {
     '../utils/merchantQR': merchantQR,
     '../utils/bip21': bip21,
     '../utils/addressUtils': addressUtils,
+    '../utils/contactDisplay.js': contactDisplay,
     '../services/lnAddressServices': lnAddressServices,
     '../utils/payoutCountryPreference': { getPreferredPayoutCountry: () => null, rememberPayoutCountry() {} },
     '../utils/telUri.js': telUri,

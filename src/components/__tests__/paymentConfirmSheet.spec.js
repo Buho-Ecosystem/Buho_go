@@ -23,6 +23,7 @@ import * as paymentAmountInput from '../../utils/paymentAmountInput.js'
 import * as amountSwitch from '../../utils/amountSwitch.js'
 import * as payingWallets from '../../utils/payingWallets.js'
 import * as firstCharacter from '../../utils/firstCharacter.js'
+import * as paymentDestination from '../../utils/paymentDestination.js'
 import { safeBrantaUrl, brantaAvatar } from '../../utils/branta.js'
 import '../../__tests__/memoryStorage.js'
 
@@ -63,6 +64,7 @@ const HiddenAmount = { render() { return Vue.h('span', {}, this.$slots.default?.
 const baseDeps = {
   '@iconify/vue': { Icon },
   './WalletBrandMark.vue': WalletBrandMark,
+  './PaymentMark.vue': { props: ['addressType'], render() { return Vue.h('i', { 'data-method': this.addressType }) } },
   './HiddenAmount.vue': HiddenAmount,
   '../directives/balanceUpdating.js': {},
   // mapState(store, keys) -> { key() { ... } } computeds, read from walletState
@@ -74,6 +76,7 @@ const baseDeps = {
   '../utils/amountSwitch.js': amountSwitch,
   '../utils/payingWallets.js': payingWallets,
   '../utils/firstCharacter.js': firstCharacter,
+  '../utils/paymentDestination.js': paymentDestination,
 }
 
 function run(code, extra = {}, deps = {}) {
@@ -504,7 +507,8 @@ test('payment details are a dedicated child view with exact destination and usef
   })
   assert.match(details, /class="stage payment-details-view"/)
   assert.ok(details.includes(address), 'exact destination is available for verification and copy')
-  assert.match(details, /Network<\/dt><dd>Bitcoin/)
+  assert.match(details, /Network<\/dt><dd class="payment-details-network">\s*<!--v-if-->\s*Bitcoin/)
+  assert.doesNotMatch(details, /data-method=/, 'never pair a conflicting network label with an inferred mark')
   assert.match(details, /Description<\/dt><dd>Lunch/)
   assert.match(details, /Expires<\/dt><dd>Tomorrow/)
   assert.match(details, /payment-details-copy/)
@@ -660,22 +664,30 @@ test('with the keyboard up the send review takes its compact form; redeem and a 
   assert.equal(compact({ verb: 'redeem', visualViewportHeight: 460, visualViewportBottom: 384 }), false)
 })
 
-test('a pasted address shows its start and end under the name; an encoded request stays in details', async () => {
+test('anonymous payments share one review and the full destination belongs to the correct network in details', async () => {
   const bitcoin = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu'
   for (const [addressType, address] of [['bitcoin', bitcoin], ['spark', 'spark1pgssy7d7vel0nh9m4326qc54e6rskpczn07dktww9rv4nu5ptvt0s9uc489gg2'], ['arkade', 'ark1qq4hfssprtcgnjzf8qlw2f78yvjau5kldfugg29k34y7j96q2w4t567uy9ukgfl2ntulzvlzj7swsprfxwy584hksedkc6t']]) {
     const payment = { recipient: { name: 'Bitcoin payment', addressType, address }, amount: { mode: 'fixed', fixedSats: 1000 } }
-    const html = await render(ConfirmSheet, sheetProps({ payment, payingWallets: [] }), { directives: sheetDirectives })
-    assert.match(html, /class="recipient-name">Bitcoin payment/)
-    assert.ok(html.includes(`class="recipient-addr">${address.slice(0, 10)}…${address.slice(-8)}<`), `${addressType}: first and last characters`)
-    assert.ok(!html.includes(address), 'the whole address is one tap away, not in the row')
+    const props = sheetProps({ payment })
+    const html = await render(ConfirmSheet, props, { directives: sheetDirectives })
+    assert.match(html, /amount-destination[^]*?bitcoin\.svg[^]*?aria-label="Payment details"[^]*?class="amount-input"/)
+    assert.doesNotMatch(html, /class="recipient-cell|class="recipient-addr"/)
+    assert.ok(!html.includes(address.slice(0, 8)), 'no address fragment on the review')
+    const details = await render(ConfirmSheet, props, { data: { detailsOpen: true }, directives: sheetDirectives })
+    assert.ok(details.includes('data-method="' + addressType + '"'), 'the network mark follows the destination')
+    assert.ok(details.includes('class="payment-details-address">' + address + '<'))
+    assert.match(details, /class="payment-details-copy"/)
   }
-  // The same address under a saved contact's name.
-  const contact = await render(ConfirmSheet, sheetProps({ payment: { recipient: { name: 'Anna', matchedContact: true, addressType: 'bitcoin', address: bitcoin }, amount: { mode: 'fixed', fixedSats: 1000 } }, payingWallets: [] }), { directives: sheetDirectives })
-  assert.match(contact, /class="recipient-name">Anna/)
-  assert.ok(contact.includes('class="recipient-addr">bc1qcr8te4…8z306fyu<'))
-  // A short address is shown whole.
-  assert.equal(ConfirmSheet.computed.compactRecipientIdentifier.call({ recipientAddressLabel: 'bc1qshort', recipientIsRawAddress: true }), 'bc1qshort')
-  // Redeem keeps its own wording and never takes the send row.
+  const rawName = { name: bitcoin, matchedContact: true, addressType: 'bitcoin', address: bitcoin }
+  const imported = await render(ConfirmSheet, sheetProps({ payment: { recipient: rawName, amount: { mode: 'free' } } }), { directives: sheetDirectives })
+  assert.doesNotMatch(imported, /bc1qcr8/)
+  assert.match(imported, /class="recipient-name">Bitcoin payment/)
+  for (const matchedContact of [true, false]) {
+    const recipient = { name: 'Anna', initial: '₿', matchedContact, addressType: 'bitcoin', address: bitcoin }
+    const contact = await render(ConfirmSheet, sheetProps({ payment: { recipient, amount: { mode: 'fixed', fixedSats: 1000 } } }), { directives: sheetDirectives })
+    assert.match(contact, /class="recipient-name">Anna/)
+    assert.doesNotMatch(contact, /recipient-addr|amount-destination|bc1qcr8/)
+  }
   assert.equal(ConfirmSheet.computed.recipientIsRawAddress.call({ verb: 'redeem', payment: { recipient: { addressType: 'bitcoin' } }, recipientAddress: bitcoin }), false)
 })
 

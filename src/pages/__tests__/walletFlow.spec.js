@@ -1,3 +1,4 @@
+import * as paymentDestination from '../../utils/paymentDestination.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -50,6 +51,7 @@ const deferred = () => {
   return { promise, resolve };
 };
 const component = (dependencies = {}) => evaluate('../Wallet.vue', {
+  '../utils/paymentDestination.js': paymentDestination,
   '../utils/addressUtils.js': addresses,
   '../utils/lnurlMetadata.js': metadata,
   '../utils/lnurlWithdraw.js': lnurlWithdraw,
@@ -2495,4 +2497,62 @@ test('"Use all": each kind of wallet gives the amount it can stand by, and a tap
   assert.equal(sheet({ ...spark, pendingDestinationType: 'lightning', pendingPayment: { invoice: 'lnbc1' }, paymentSheetProps: { amount: { mode: 'fixed', fixedSats: 2400 } } }).sendUseAll, null);
   assert.equal(sheet({ ...spark, pendingDestinationType: 'lightning_address', pendingPayment: { lightningAddress: 'a@b.c' }, paymentIntent: { context: 'kiosk-withdraw' } }).sendUseAll, null);
   assert.equal(sheet({ ...spark, pendingDestinationType: 'bitcoin', pendingPayment: { bitcoinAddress: 'bc1q' } }).sendUseAll, null, 'the Bitcoin-address panel brings its own');
+});
+
+test('activity keeps human messages and handles, never a receiving address or encoded memo', () => {
+  const { activityTitle, isRawPaymentIdentifier } = paymentDestination;
+  for (const address of ['To bc1qcr8te4…8z306fyu', 'spark1pgss…uc489gg2', 'ark1qq4hfs…vrq8d3lt',
+    'lightning:LNURL1DP68GURN8GHJ7', 'lnbc2500u1example', 'bitcoin:bc1qexample?amount=1', 'To 1BoatSLR…ETtpyT']) {
+    assert.equal(isRawPaymentIdentifier(address), true, address);
+    assert.deepEqual(activityTitle({ address, message: address }, t), { full: 'Bitcoin sent', kind: 'generic' });
+    assert.deepEqual(activityTitle({ address, message: 'Lunch' }, t), { full: 'Lunch', kind: 'message' });
+  }
+  assert.equal(activityTitle({ address: 'maya@coffee.example' }, t).full, 'maya@coffee.example');
+  assert.equal(activityTitle({ address: 'me@coffee.example', incoming: true }, t).full, 'Bitcoin received');
+});
+
+test('the receipt is scoped to the payer and the outgoing leg, pending always opens History', () => {
+  const { paymentFollowup, followupLocation } = paymentDestination;
+  const walletId = 'personal';
+  for (const walletType of ['spark', 'arkade', 'lnbits', 'nwc']) {
+    const hashBased = ['lnbits', 'nwc'].includes(walletType);
+    const followup = paymentFollowup({ walletId, walletType, result: { id: 'tx/1', payment_hash: 'abc' } });
+    assert.deepEqual(followupLocation(followup, false), {
+      path: hashBased ? '/transaction/abc' : '/transaction/tx%2F1', query: { wallet: walletId, direction: 'outgoing' },
+    });
+    assert.deepEqual(followupLocation(followup, true), {
+      path: '/transactions', query: { wallet: walletId, payment: hashBased ? 'abc' : 'tx/1' },
+    });
+  }
+  for (const result of [{}, { preimage: 'abc', id: 'ABC' }, { id: 'lightning:LNURL1DP68GURN8GHJ7' }]) {
+    const followup = paymentFollowup({ walletId, walletType: 'spark', result });
+    assert.deepEqual(followupLocation(followup, false), { path: '/transactions', query: { wallet: walletId } });
+  }
+  assert.equal(paymentFollowup({ result: { id: 'abc' } }), null);
+});
+
+test('a pending History link finds only its outgoing row in the paying wallet', () => {
+  const history = evaluate('../TransactionHistory.vue', { '../utils/paymentDestination.js': paymentDestination }).default;
+  const sent = { type: 'outgoing', id: 'same', walletId: 'personal', status: 'pending' };
+  const vm = {
+    requestedPayment: 'same', requestedWallet: 'personal', initialWalletId: 'reserve',
+    filteredTransactions: [{ ...sent, type: 'incoming' }, { ...sent, walletId: 'reserve' }, sent], $t: t,
+  };
+  assert.equal(history.computed.historyWalletId.call(vm), 'personal');
+  assert.equal(history.computed.focusedPayment.call(vm), sent);
+  assert.equal(history.methods.resolveTxTitle.call(vm, sent).kind, 'status');
+  vm.filteredTransactions.pop();
+  assert.equal(history.computed.focusedPayment.call(vm), null);
+});
+
+test('an LNbits receipt finds the sending leg before provider directions are normalized', async () => {
+  const details = evaluate('../TransactionDetails.vue', { pinia: { mapState: () => ({}) } }).default;
+  const getTransactions = async () => [{ id: 'same', type: 'receive' }, { id: 'same', type: 'send' }];
+  const vm = {
+    $route: { query: { direction: 'outgoing' } },
+    walletStore: { providers: { payer: { getTransactions } } },
+    normalizeForDetails: tx => tx,
+  };
+  await details.methods.fetchLNBitsTransaction.call(vm, 'same', 'payer');
+  assert.equal(vm.transaction.type, 'send');
 });

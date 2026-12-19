@@ -16,6 +16,7 @@ import {
   isBolt12Offer,
   isLightningInvoice,
   isLnurl,
+  lnurlDomain,
   isBitcoinAddress,
   isLightningAddress,
   stripWrapperScheme,
@@ -114,17 +115,6 @@ export function isSuggestibleDestination(text, walletType, canPay = (type) => ca
 }
 
 /**
- * Middle ellipsis for showing a destination in one line: enough of both
- * ends to recognise a code, never a wall of characters.
- * @param {string} text
- */
-export function abbreviateDestination(text, { head = 14, tail = 10 } = {}) {
-  const value = (text || '').trim();
-  if (value.length <= head + tail + 1) return value;
-  return `${value.slice(0, head)}…${value.slice(-tail)}`;
-}
-
-/**
  * What to call the clipboard's contents on the offer strip, as an i18n key.
  * Names the thing in the app's own words (address, payment request,
  * Nostr profile, phone number), never the rail that carries it.
@@ -137,7 +127,11 @@ export function offerLabelKey(text, walletType) {
   const trimmed = (text || '').trim();
   switch (classifyDestination(trimmed, walletType)) {
     case 'address_request': return 'Copied address request';
-    case 'lnurl': return 'Copied link';
+    case 'lnurl': return offerDetail(trimmed, walletType) ? 'Copied link' : 'Payment link';
+    case 'bitcoin_address':
+    case 'spark_address':
+    case 'arkade_address':
+      return 'Copied payment address';
     case 'lightning_invoice': return 'Copied payment request';
     case 'unknown':
       break;
@@ -148,6 +142,18 @@ export function offerLabelKey(text, walletType) {
   if (nostrKind === 'npub' || nostrKind === 'nprofile') return 'Copied Nostr profile';
   if (recognizePhoneNumber(trimmed)) return 'Copied phone number';
   return 'Copied address';
+}
+
+/**
+ * The offer can identify a readable handle or the host of the selected
+ * payment link. Decode locally, never contact the site until the user acts.
+ * Everything else uses its label, including opaque addresses and invoices.
+ * The original clipboard text is kept separately for the actual paste.
+ */
+export function offerDetail(text, walletType) {
+  const { cleaned } = normalizeDestination(text, walletType);
+  if (isLightningAddress(cleaned)) return cleaned;
+  return isLnurl(cleaned) ? lnurlDomain(cleaned) : '';
 }
 
 /** Where the fingerprint of the last offered clipboard text lives. */

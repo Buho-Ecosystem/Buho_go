@@ -210,10 +210,10 @@
           <!-- A recipient that can be paid again: the row opens the payments to it. -->
           <component
             :is="payAgainTarget ? 'button' : 'div'"
-            v-if="getCounterpartyAddress()"
+            v-if="counterpartyAddressDisplay"
             :type="payAgainTarget ? 'button' : null"
             class="tx-row"
-            :class="{ 'tx-row--link': payAgainTarget }"
+            :class="{ 'tx-row--link': payAgainTarget, 'tx-row--with-check': counterpartyCheck }"
             :aria-haspopup="payAgainTarget ? 'dialog' : null"
             @click="payAgainTarget && (showRecipientPayments = true)"
           >
@@ -221,6 +221,10 @@
             <span class="tx-row-value">{{ counterpartyAddressDisplay }}</span>
             <Icon v-if="payAgainTarget" icon="tabler:chevron-right" width="16" height="16" class="tx-row-chevron" />
           </component>
+
+          <div v-if="counterpartyCheck" class="tx-address-check">
+            <PaymentAddressCheck :address="counterpartyCheck" />
+          </div>
 
           <!-- Where a refund for this payment goes: the address that went
                with it when the store asked for one (LUD-18). -->
@@ -673,7 +677,7 @@
               </q-item-section>
               <q-item-section>
                 <q-item-label class="item-label">
-                  {{ contact.name }}
+                  {{ contactDisplayName(contact, $t) }}
                 </q-item-label>
                 <q-item-label caption class="contact-address-caption item-caption">
                   {{ contactAddressLine(contact) }}
@@ -714,7 +718,7 @@
       v-if="payAgainTarget"
       v-model="showRecipientPayments"
       :name="recipientPaymentsName"
-      :address-line="recipientPaymentsName === counterpartyAddressDisplay ? '' : counterpartyAddressDisplay"
+      :address-line="recipientAddressLine === recipientPaymentsName ? '' : recipientAddressLine"
       :addresses="recipientPaymentAddresses"
       :contact-id="assignedContact?.id || ''"
       :current="transaction"
@@ -738,6 +742,9 @@ import { copySensitive } from '../utils/sensitiveClipboard.js';
 import { openInAppBrowser } from '../utils/inAppBrowser.js';
 import { brantaAvatar } from '../utils/branta.js';
 import { formatSuccessActionUrl } from '../utils/successAction.js';
+import { contactDisplayName, duplicateContactIds } from '../utils/contactDisplay.js';
+import { compactDestination, isRawPaymentIdentifier, paymentDestinationLabel } from '../utils/paymentDestination.js';
+import PaymentAddressCheck from '../components/PaymentAddressCheck.vue';
 import { isLnurl } from '../utils/addressUtils.js';
 import { payAgainTarget as resolvePayAgain } from '../utils/payAgain.js';
 import { usePayContact } from '../composables/usePayContact.js';
@@ -781,7 +788,7 @@ const NWC_LOOKUP_PAGES = 5;
 
 export default {
   name: 'TransactionDetailsPage',
-  components: { ContactAvatar, Icon, RecipientPaymentsSheet, RequestMoneyFlow, BrantaVerificationDetails },
+  components: { ContactAvatar, Icon, PaymentAddressCheck, RecipientPaymentsSheet, RequestMoneyFlow, BrantaVerificationDetails },
   setup() {
     const runtime = useChatRuntime();
     return {
@@ -859,7 +866,10 @@ export default {
     // Another receipt, wallet or route: the check on screen was the old one's.
     brantaReceiptContext: {
       flush: 'sync',
-      handler() { this.showBrantaVerification = false; },
+      handler() {
+        this.showBrantaVerification = false;
+        this.showRecipientPayments = false;
+      },
     },
     merchantVerification(value, previous) {
       if (value !== previous) this.showBrantaVerification = false;
@@ -1035,20 +1045,35 @@ export default {
       return [this.payAgainTarget?.address, meta?.recipientAddress, meta?.payLink].filter(Boolean);
     },
 
-    /** The recipient, as this receipt names it. */
-    recipientPaymentsName() {
-      return this.heroAvatar?.name || this.assignedContact?.name || this.counterpartyAddressDisplay;
+    // The receipt describes the historical payment. The summary checks
+    // the actual repeat target, which can be a separate reusable pay link.
+    counterpartyCheck() {
+      const address = this.getCounterpartyAddress();
+      return isRawPaymentIdentifier(address) ? address : '';
     },
 
-    /**
-     * The "To" value. A service pay link (LUD-11, stored as canonical bech32)
-     * is unreadable, so the row says where it points and what it is, the way
-     * the address book does.
-     */
     counterpartyAddressDisplay() {
       const address = this.getCounterpartyAddress();
       if (!address) return '';
-      return isLnurl(address) ? serviceAddressLine(address, this.$t) : address;
+      if (isLnurl(address)) return serviceAddressLine(address, this.$t);
+      return this.counterpartyCheck ? this.$t('Bitcoin payment') : address;
+    },
+
+    recipientPaymentsName() {
+      const name = this.merchantVerification?.name || this.assignedContact?.name;
+      if (name && !isRawPaymentIdentifier(name)) return name;
+      return this.recipientAddressLine || this.$t('Payments to this address');
+    },
+
+    recipientAddressLine() {
+      const address = this.payAgainTarget?.address;
+      if (!address) return '';
+      if (isLnurl(address)) return serviceAddressLine(address, this.$t);
+      return isRawPaymentIdentifier(address) ? '' : address;
+    },
+
+    duplicateIds() {
+      return duplicateContactIds(this.addressBookStore?.entries || [], this.$t);
     },
 
     /**
@@ -1090,7 +1115,7 @@ export default {
 
       return entries.filter(c =>
         c.name.toLowerCase().includes(query) ||
-        c.address.toLowerCase().includes(query)
+        (c.address || c.lightningAddress || '').toLowerCase().includes(query)
       );
     },
 
@@ -1216,7 +1241,8 @@ export default {
      * page stays silent rather than echoing our own filler.
      */
     txMessage() {
-      return this.showsOwnText ? getTxMessage(this.transaction) : '';
+      const message = this.showsOwnText ? getTxMessage(this.transaction) : '';
+      return isRawPaymentIdentifier(message) ? '' : message;
     },
 
     /**
@@ -1226,7 +1252,7 @@ export default {
     txDescriptionDetail() {
       if (!this.showsOwnText) return '';
       const description = getTxDescription(this.transaction);
-      return description && description !== this.txMessage ? description : '';
+      return description && !isRawPaymentIdentifier(description) && description !== this.txMessage ? description : '';
     },
 
     /**
@@ -1237,7 +1263,7 @@ export default {
     txMemoDetail() {
       if (!this.showsOwnText) return '';
       const memo = String(this.transaction?.memo || '').trim();
-      if (isPlaceholderDescription(memo)) return '';
+      if (isPlaceholderDescription(memo) || isRawPaymentIdentifier(memo)) return '';
       if (memo === this.txMessage || memo === this.txDescriptionDetail) return '';
       return memo;
     },
@@ -1356,11 +1382,6 @@ export default {
       }
     },
 
-    truncateAddress(address) {
-      if (!address || address.length <= 20) return address;
-      return `${address.substring(0, 10)}...${address.substring(address.length - 6)}`;
-    },
-
     /**
      * Middle-truncates long technical values (hashes, invoices) for the
      * developer-mode rows: keeps a `head`-char prefix and `tail`-char
@@ -1416,12 +1437,18 @@ export default {
           // Old caches were not wallet-scoped. Never let the receiving leg
           // of an internal transfer satisfy a link to the sending wallet.
           const walletId = this.$route.query.wallet;
-          this.transaction = transactions.find(tx => tx.id === txId && (!walletId || tx.walletId === walletId));
+          this.transaction = transactions.find(tx => tx.id === txId && (!walletId || tx.walletId === walletId)
+            && (this.$route.query.direction !== 'outgoing' || tx.type === 'outgoing'));
         }
 
         // If not found locally, fetch from wallet
         if (!this.transaction) {
           await this.fetchTransactionFromWallet(txId);
+        }
+
+        // A self-payment may share a hash across both legs.
+        if (this.$route.query.direction === 'outgoing' && this.transaction?.type !== 'outgoing') {
+          this.transaction = null;
         }
 
         // Zap recognition + zapper profile. The list may have stamped
@@ -1566,7 +1593,8 @@ export default {
         // every notification name it; the wallet's own fields still match
         // an id saved before.
         const wanted = String(txId).toLowerCase();
-        const found = transactions.find(tx => nwcPaymentHash(tx) === wanted || tx.id === txId || tx.payment_hash === txId);
+        const found = transactions.find(tx => (this.$route?.query?.direction !== 'outgoing' || tx.type === 'outgoing')
+          && (nwcPaymentHash(tx) === wanted || tx.id === txId || tx.payment_hash === txId));
         if (found) {
           const paymentHash = nwcPaymentHash(found);
           this.transaction = this.normalizeForDetails({
@@ -1599,7 +1627,9 @@ export default {
       }
 
       const transactions = await provider.getTransactions({ limit: 100, offset: 0 });
-      const found = transactions.find(tx => tx.id === txId);
+      // LNbits reports send/receive until normalizeForDetails maps the direction.
+      const found = transactions.find(tx => tx.id === txId
+        && (this.$route?.query?.direction !== 'outgoing' || tx.type === 'send' || tx.type === 'outgoing'));
 
       if (found) {
         this.transaction = this.normalizeForDetails(found, 'lnbits');
@@ -1749,15 +1779,16 @@ export default {
       return this.transaction.type === 'incoming' ? 'amount-positive' : 'amount-negative';
     },
 
-    /**
-     * The counterparty line: for sends, the recipient address stamped at
-     * send time; for receives, the Lightning address that was paid when
-     * the backend reports one. Null hides the row.
-     */
-    /** A contact's address for a caption: a service link by its domain, anything else truncated. */
+    contactDisplayName,
+
     contactAddressLine(entry) {
-      if (!entry?.address) return '';
-      return entry.addressType === 'lnurl' ? serviceAddressLine(entry.address, this.$t) : this.truncateAddress(entry.address);
+      const address = entry.address || entry.lightningAddress;
+      if (!address) return this.$t('No payment address yet');
+      const label = paymentDestinationLabel(address, this.$t);
+      if (this.duplicateIds.has(entry.id) && isRawPaymentIdentifier(address)) {
+        return label + ' · ' + compactDestination(address);
+      }
+      return label;
     },
 
     getCounterpartyAddress() {
@@ -1920,9 +1951,10 @@ export default {
      * ends on the slide. Nothing is sent from here.
      */
     payAgain() {
+      const name = this.heroAvatar?.name || this.assignedContact?.name || '';
       usePayContact(this).payAgain(this.payAgainTarget, {
         walletId: this.metadataWalletId,
-        name: this.heroAvatar?.name || this.assignedContact?.name || '',
+        name: isRawPaymentIdentifier(name) ? '' : name,
       });
     },
 
@@ -2675,6 +2707,17 @@ export default {
   cursor: pointer;
 }
 .tx-row--link .tx-row-value { flex: 1; }
+.tx-table .tx-row--with-check {
+  padding-bottom: 0;
+  min-height: 44px;
+  border-bottom: 0;
+}
+.tx-address-check {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 16px 6px;
+  border-bottom: 1px solid var(--border-card);
+}
 .tx-row-chevron {
   flex-shrink: 0;
   margin-left: -8px;
@@ -2868,8 +2911,8 @@ button.tx-row:focus-visible {
 }
 
 .contact-address-caption {
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
 }
 
 .empty-contacts-state {

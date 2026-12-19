@@ -138,28 +138,16 @@
         >
           <q-list class="copy-menu" :class="$q.dark.isActive ? 'copy-menu-dark' : 'copy-menu-light'">
             <q-item v-if="leadWithLightningAddress" v-close-popup clickable @click="copyValue(lightningAddress, $t('Lightning address copied'))">
-              <div class="copy-item">
-                <span>{{ $t('Lightning address') }}</span>
-                <small>{{ lightningAddress }}</small>
-              </div>
+              <PaymentCopyOption address-type="lightning">{{ $t('Lightning address') }}</PaymentCopyOption>
             </q-item>
             <q-item v-if="lightningInvoice && !leadWithLightningAddress" v-close-popup clickable @click="copyValue(lightningInvoice, $t('Invoice copied'))">
-              <div class="copy-item">
-                <span>{{ $t('Lightning invoice') }}</span>
-                <small>{{ truncateAddress(lightningInvoice) }}</small>
-              </div>
+              <PaymentCopyOption address-type="lightning">{{ $t('Lightning invoice') }}</PaymentCopyOption>
             </q-item>
             <q-item v-close-popup clickable @click="copyAddress">
-              <div class="copy-item">
-                <span>{{ $t('Bitcoin address') }}</span>
-                <small>{{ truncateAddress(depositAddress) }}</small>
-              </div>
+              <PaymentCopyOption address-type="bitcoin">{{ $t('Bitcoin address') }}</PaymentCopyOption>
             </q-item>
             <q-item v-if="sparkAddress" v-close-popup clickable @click="copyValue(sparkAddress, $t('Spark address copied'))">
-              <div class="copy-item">
-                <span>{{ $t('Spark address') }}</span>
-                <small>{{ truncateAddress(sparkAddress) }}</small>
-              </div>
+              <PaymentCopyOption address-type="spark">{{ $t('Spark address') }}</PaymentCopyOption>
             </q-item>
           </q-list>
         </q-menu>
@@ -448,7 +436,7 @@ import { useBitcoinDepositsStore } from 'src/stores/bitcoinDeposits';
 import { formatAmount as formatAmountUtil } from 'src/utils/amountFormatting';
 import { shareContent } from 'src/utils/share';
 import { qrBlobFromRef } from 'src/utils/qrShare';
-import { truncateAddress } from 'src/utils/addressUtils';
+import PaymentCopyOption from './PaymentCopyOption.vue';
 import { getQrOptions } from 'src/utils/qrConfig';
 import { composeUnifiedBip21 } from 'src/utils/bip21';
 import { AUTO_CLAIM_THRESHOLDS } from 'src/stores/bitcoinPreferences';
@@ -459,6 +447,7 @@ export default {
   name: 'L1BitcoinReceive',
 
   components: {
+    PaymentCopyOption,
     VueQrcode,
     ArkadeLogo
   },
@@ -1164,10 +1153,6 @@ export default {
       }
     },
 
-    truncateAddress(address) {
-      return truncateAddress(address);
-    },
-
     formatAmount(sats) {
       if (!sats && sats !== 0) return formatAmountUtil(0, this.walletStore.useBip177Format);
       return formatAmountUtil(sats, this.walletStore.useBip177Format);
@@ -1600,29 +1585,6 @@ export default {
   min-width: 230px;
   padding: 4px 0;
 }
-
-.copy-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.copy-item span {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.copy-item small {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  opacity: 0.55;
-}
-
-
-
-
-
-
 
 /* ==========================================
    Pending Deposits — slim chip list. Each row is a single tap

@@ -142,7 +142,8 @@ const tapLine = (page, text) => sheet(page).locator('.iform-line', { hasText: te
   await pause(900);
   const saved = (await awState(page)).shop;
   assert.deepEqual([saved.enabled, saved.threshold, saved.keep, saved.destination], [true, { fiat: 500, currency: 'USD' }, { fiat: 50, currency: 'USD' }, { kind: 'wallet', walletId: 'savings' }]);
-  assert.match(await page.locator('.at-sentence').innerText(), /When Shop holds more than \$500\.00, move everything above \$50\.00 to Savings\./);
+  assert.deepEqual(await page.locator('.at-account strong').allTextContents(), ['Shop', 'Savings']);
+  assert.deepEqual(await page.locator('.at-summary dd').allTextContents(), ['$500.00', '$50.00', 'Remaining balance']);
   assert.match(await page.locator('.at-meter-figure').innerText(), /\$92\.13\s*of \$500\.00/, 'the meter in the unit the rule was set in');
   await shot(page, 'rule-page');
 
@@ -171,7 +172,8 @@ console.log('✓ setup: fiat amount, keep some, my wallet, live preview; the rul
   });
   await vm.evaluate((vm, btc) => vm.takeText(`bitcoin:${btc}?amount=0.1`), BTC);
   await pause(500);
-  assert.match(await sheet(page).innerText(), /bc1qxy2k…hx0wlh/);
+  assert.match(await sheet(page).innerText(), /Bitcoin address/);
+  assert.doesNotMatch(await sheet(page).innerText(), /bc1qxy2k/);
   assert.match(await sheet(page).innerText(), /Arrives\s*About 30 minutes/);
   await shot(page, 'pasted-bitcoin');
   await tapLine(page, 'Arrives');
@@ -179,7 +181,10 @@ console.log('✓ setup: fiat amount, keep some, my wallet, live preview; the rul
   await shot(page, 'speed');
   await tapLine(page, 'Next block');
   await pause(300);
-  await tapLine(page, 'bc1qxy2k');
+  await tapLine(page, 'Bitcoin address');
+  await page.getByText(BTC, { exact: true }).waitFor();
+  await shot(page, 'inspect-bitcoin');
+  await page.getByRole('button', { name: 'Change Destination' }).click();
   await vm.evaluate((vm) => vm.takeText('satoshi@getalbu.com'));
   await page.waitForFunction(() => !document.querySelector('.at-sheet').innerText.includes('Checking…'), null, { timeout: 12000 });
   assert.match(await sheet(page).innerText(), /satoshi@getalbu\.com didn't answer\./, 'a Lightning address is checked when chosen');
@@ -227,6 +232,7 @@ console.log('✓ attention: the list says it, the rule page explains it, Home sh
   });
   await page.waitForFunction(() => document.body.innerText.includes('Moved 178,722\u00a0sats'), null, { timeout: 4000 });
   await pause(300);
+  assert.match(await page.locator('body').innerText(), /From Shop to Savings/);
   await shot(page, 'toast');
   await pause(4500);
 
@@ -374,7 +380,7 @@ console.log('✓ dark: list, rule page, edit sheet');
   assert.deepEqual([state.events[0].outcome, state.events[0].reason, state.enabled], ['failed', 'offline', true]);
   await pause(500);
   assert.equal(await page.locator('.q-dialog').count(), 0, 'no alert opened over Home');
-  assert.equal(await page.locator('[data-audit="auto-transfer-line"]').innerText(), "Auto-Transfer couldn't send to Savings");
+  assert.equal(await page.locator('[data-audit="auto-transfer-line"]').innerText(), 'Auto-Transfer failed · Shop');
   await shot(page, 'real-failed-line');
   for (let i = 0; i < 4; i++) state = await tryNow();
   assert.deepEqual([state.enabled, state.pausedReason, state.failureStreak], [false, 'failures', 5], 'five in a row pause the rule');

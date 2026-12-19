@@ -1,11 +1,10 @@
 <!--
-  One Auto-Transfer rule: the rule as a sentence, where it stands, its
+  One Auto-Transfer rule: source and destination, trigger and amount, its
   switch, what it did lately, and removing it.
 
     - Waiting: a meter from what the wallet holds to the amount that starts
       a transfer, in the unit the rule was typed in (fiat when it was).
-    - Needs attention: what happened in one sentence, that the money stayed,
-      and the two ways forward (Try Again, Change Destination).
+    - Needs attention: what happened and which actions are safe.
     - The switch acts at once; a pause the app made is explained under it.
 
   `?edit=1` opens the edit sheet (from Home's "Change Destination").
@@ -19,15 +18,41 @@
     </IdentityNav>
 
     <div v-if="rule && wallet" class="id-sub-body">
-      <div class="at-hero" aria-hidden="true">
-        <span class="at-hero-tile"><WalletBrandMark :type="wallet.type" :size="20" color="currentColor" /></span>
+      <div class="at-hero">
+        <div class="at-account">
+          <span class="at-hero-tile" aria-hidden="true"><WalletBrandMark :type="wallet.type" :size="20" color="currentColor" /></span>
+          <small>{{ $t('From') }}</small>
+          <strong>{{ wallet.name }}</strong>
+        </div>
         <Icon icon="tabler:arrow-right" width="20" height="20" class="at-hero-arrow" />
-        <span class="at-hero-tile">
-          <WalletBrandMark v-if="destinationWallet" :type="destinationWallet.type" :size="20" color="currentColor" />
-          <Icon v-else :icon="destinationIcon" width="20" height="20" />
-        </span>
+        <component
+          :is="rule.destination?.address ? 'button' : 'div'"
+          :type="rule.destination?.address ? 'button' : null"
+          class="at-account"
+          @click="addressOpen = !!rule.destination?.address"
+        >
+          <span class="at-hero-tile" aria-hidden="true">
+            <WalletBrandMark v-if="destinationWallet" :type="destinationWallet.type" :size="20" color="currentColor" />
+            <PaymentMark v-else-if="rule.destination?.address" :address-type="rule.destination.kind" :address="rule.destination.address" :size="20" />
+            <Icon v-else icon="tabler:wallet" width="20" height="20" />
+          </span>
+          <small>{{ $t('To') }}</small>
+          <strong>{{ destinationName }}<Icon v-if="rule.destination?.address" icon="tabler:chevron-right" width="16" height="16" /></strong>
+        </component>
       </div>
-      <p class="at-sentence">{{ sentence }}</p>
+      <PaymentAddressSheet
+        v-if="rule.destination?.address"
+        v-model="addressOpen"
+        :address="rule.destination?.address"
+        :address-type="rule.destination.kind"
+        :title="$t('Transfer destination')"
+      />
+
+      <dl class="at-card at-summary">
+        <div><dt>{{ $t('When balance exceeds') }}</dt><dd>{{ threshold }}</dd></div>
+        <div v-if="keep"><dt>{{ $t('Keep in {wallet}', { wallet: wallet.name }) }}</dt><dd>{{ keep }}</dd></div>
+        <div><dt>{{ $t('Transfer') }}</dt><dd>{{ keep ? $t('Remaining balance') : $t('Everything') }}</dd></div>
+      </dl>
 
       <section v-if="attention" class="at-card at-card--warn" role="status">
         <h2>{{ attention.title }}</h2>
@@ -41,11 +66,12 @@
       </section>
 
       <section v-else-if="rule.enabled && meter" class="at-card" :aria-label="$t('Progress')">
+        <div class="at-balance">{{ $t('Current balance') }}</div>
         <div class="at-meter-figure">
           <strong>{{ meter.now }}</strong>
           <span>{{ $t('of {amount}', { amount: meter.target }) }}</span>
         </div>
-        <div class="at-meter" role="progressbar" :aria-valuenow="meter.percent" aria-valuemin="0" aria-valuemax="100">
+        <div class="at-meter" role="progressbar" :aria-label="$t('Current balance')" :aria-valuenow="meter.percent" aria-valuemin="0" aria-valuemax="100">
           <i :style="{ width: `${meter.percent}%` }"></i>
         </div>
       </section>
@@ -90,21 +116,23 @@ import IdentityGroup from '../components/identity/IdentityGroup.vue';
 import IdentityRow from '../components/identity/IdentityRow.vue';
 import SettingsHubNav from '../components/settings/SettingsHubNav.vue';
 import WalletBrandMark from '../components/WalletBrandMark.vue';
+import PaymentAddressSheet from '../components/PaymentAddressSheet.vue';
+import PaymentMark from '../components/PaymentMark.vue';
 import AutoTransferSheet from '../components/autoTransfer/AutoTransferSheet.vue';
 import { useWalletStore } from '../stores/wallet';
 import { useOpenSendsStore } from '../stores/openSends';
 import { useAutoWithdrawStore } from '../stores/autoWithdraw';
 import { DESTINATION_KIND, OUTCOME, amountSats } from '../utils/autoTransfer.js';
-import { attentionCopy, destinationLabel, eventRow, formatRuleAmount, formatSats, pausedText, ruleSentence } from '../utils/autoTransferCopy.js';
+import { attentionCopy, destinationLabel, eventRow, formatRuleAmount, formatSats, pausedText } from '../utils/autoTransferCopy.js';
 
 export default {
   name: 'AutoTransferRulePage',
-  components: { Icon, IdentityNav, IdentityGroup, IdentityRow, SettingsHubNav, WalletBrandMark, AutoTransferSheet },
+  components: { Icon, IdentityNav, IdentityGroup, IdentityRow, SettingsHubNav, WalletBrandMark, AutoTransferSheet, PaymentAddressSheet, PaymentMark },
   setup() {
     return { walletStore: useWalletStore(), autoTransfer: useAutoWithdrawStore() };
   },
   data() {
-    return { editOpen: false, trying: false };
+    return { editOpen: false, trying: false, addressOpen: false };
   },
   computed: {
     walletId() {
@@ -126,14 +154,11 @@ export default {
     destinationName() {
       return destinationLabel(this.rule?.destination, this.ctx) || this.$t('the destination');
     },
-    destinationIcon() {
-      const kind = this.rule?.destination?.kind;
-      if (kind === DESTINATION_KIND.BITCOIN) return 'tabler:currency-bitcoin';
-      if (kind === DESTINATION_KIND.LIGHTNING) return 'tabler:at';
-      return 'tabler:qrcode';
+    threshold() {
+      return formatRuleAmount(this.rule.threshold, this.ctx);
     },
-    sentence() {
-      return ruleSentence(this.rule, this.wallet.name, this.ctx);
+    keep() {
+      return formatRuleAmount(this.rule.keep, this.ctx);
     },
     balance() {
       return this.walletStore.getDisplayBalance(this.walletId)?.balance ?? 0;
@@ -149,9 +174,9 @@ export default {
       const percent = Math.min(100, Math.round((this.balance / target) * 100));
       if (this.rule.threshold.fiat != null) {
         const nowFiat = { fiat: (this.balance / 1e8) * rate(this.rule.threshold.currency), currency: this.rule.threshold.currency };
-        return { now: formatRuleAmount(nowFiat, this.ctx), target: formatRuleAmount(this.rule.threshold, this.ctx), percent };
+        return { now: formatRuleAmount(nowFiat, this.ctx), target: this.threshold, percent };
       }
-      return { now: formatSats(this.balance, this.ctx), target: formatRuleAmount(this.rule.threshold, this.ctx), percent };
+      return { now: formatSats(this.balance, this.ctx), target: this.threshold, percent };
     },
     pausedFooter() {
       return pausedText(this.rule, this.ctx);
@@ -167,6 +192,10 @@ export default {
     },
   },
   watch: {
+    walletId() {
+      this.addressOpen = false;
+      this.editOpen = false;
+    },
     rule: {
       immediate: true,
       handler(rule) {
@@ -174,9 +203,9 @@ export default {
       },
     },
   },
-  created() {
+  async created() {
     if (this.$route.query.edit) {
-      this.$router.replace({ query: {} });
+      await this.$router.replace({ query: {} });
       this.editOpen = true;
     }
   },
@@ -185,6 +214,7 @@ export default {
       this.autoTransfer.setEnabled(this.walletId, on);
     },
     async tryAgain() {
+      if (this.trying || !this.attention?.canRetry) return;
       this.trying = true;
       try {
         await this.autoTransfer.tryNow(this.walletId, this.walletStore);
@@ -225,12 +255,28 @@ export default {
   cursor: pointer;
 }
 .at-hero {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 6px 0 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30px minmax(0, 1fr);
+  align-items: start;
+  text-align: center;
+  padding: 8px 0 20px;
 }
+.at-account {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+}
+.at-account small { color: var(--text-secondary); font-size: .8125rem; margin-top: 6px; }
+.at-account strong { display: flex; align-items: center; max-width: 100%; font-size: .9375rem; overflow-wrap: anywhere; }
+button.at-account { cursor: pointer; }
+button.at-account strong { color: var(--brand-accent-text); }
+button.at-account:focus-visible { outline: 2px solid var(--brand-accent-text); border-radius: 12px; }
 .at-hero-tile {
   width: 52px;
   height: 52px;
@@ -241,15 +287,29 @@ export default {
   border: 1px solid var(--border-card);
   color: var(--text-primary);
 }
-.at-hero-arrow { color: var(--text-muted); }
-.at-sentence {
-  margin: 0 4px 18px;
-  font: 600 17px/1.45 'Manrope', sans-serif;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
-  text-align: center;
-  text-wrap: balance;
+.at-hero-arrow { margin: 16px auto 0; color: var(--text-muted); }
+.at-card.at-summary { margin: 0 0 12px; padding: 0 15px; }
+.at-summary div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  min-height: 50px;
+  padding: 12px 0;
+  font-size: .875rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
+.at-summary div + div { border-top: 1px solid var(--border-card); }
+.at-summary dd {
+  margin: 0 0 0 auto;
+  font-size: .9375rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text-primary);
+}
+.at-balance { font-size: .8125rem; color: var(--text-secondary); margin-bottom: 4px; }
 .at-card {
   border: 1px solid var(--border-card);
   border-radius: var(--radius-lg);
@@ -272,6 +332,7 @@ export default {
 body.body--dark .at-card--warn h2 { color: #F5C451; }
 .at-meter-figure {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
   font-variant-numeric: tabular-nums;

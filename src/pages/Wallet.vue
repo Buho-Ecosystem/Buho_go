@@ -574,6 +574,9 @@
       :verified-recipient="sendSuccessVerified"
       :label="sendSuccessLabel"
       :pending="sendSuccessPending"
+      :paying-wallet="sendSuccessWallet"
+      :has-receipt="!!sendFollowup?.transactionId && !sendSuccessPending"
+      @view-payment="viewSentPayment"
       :fee-sats="sendSuccessFeeSats"
       :show-save-contact="sendSuccessShowSaveContact"
       :success-action="sendSuccessAction"
@@ -622,42 +625,11 @@
         </q-card-section>
 
         <q-card-section class="save-contact-content">
-          <!-- Preserve the identity the user just confirmed. Nostr recipients
-               keep their fetched avatar (or the contact silhouette); fiat
-               payout recipients keep the provider mark. -->
-          <div
-            v-if="saveContactData.nostrIdentity || saveContactData.service || saveContactServiceLogo"
-            class="save-contact-avatar-wrap"
-          >
-            <!-- A service shows its LUD-06 logo (local registry, by address)
-                 or the storefront glyph; the entry is passed so the avatar
-                 resolves both the same way the address book will. -->
-            <ContactAvatar
-              v-if="saveContactData.nostrIdentity || saveContactData.service"
-              class="save-contact-avatar"
-              :entry="saveContactData"
-              :picture="saveContactNostrPicture"
-              :name="saveContactData.name"
-            />
-            <img
-              v-else
-              :src="saveContactServiceLogo"
-              class="save-contact-avatar"
-              alt=""
-            />
-          </div>
-          <div class="save-contact-address" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'">
-            <Icon v-if="saveContactData.service" icon="tabler:building-store" width="16" height="16" class="q-mr-xs" />
-            <PaymentMark v-else class="q-mr-xs" :address-type="saveContactData.addressType" :address="saveContactData.address" :size="14" />
-            <span class="address-preview">{{ saveContactData.service ? saveContactData.service.domain : truncateAddress(saveContactData.address) }}</span>
-          </div>
-
           <q-input
             v-model="saveContactData.name"
             outlined
             :label="$t('Name')"
             :placeholder="$t('Enter a name for this contact')"
-            class="q-mt-md"
             :class="$q.dark.isActive ? 'save-input-dark' : 'save-input-light'"
             autofocus
           />
@@ -737,6 +709,7 @@ import {
   identityPublicKeyFromSparkAddress,
 } from '../utils/sparkPayment.js';
 import {zapInfoFromTx} from '../utils/zaps.js';
+import { activityTitle, isDirectDestination, followupLocation, isRawPaymentIdentifier, paymentFollowup } from '../utils/paymentDestination.js';
 import {getTxMessage} from '../utils/txMessage.js';
 import {zapperDisplayName, zapperPicture} from '../services/zapperProfiles.js';
 import {NOSTRICH_HEAD_ICON} from '../utils/nostrIcon.js';
@@ -787,8 +760,6 @@ import ArkadeLogo from '../components/ArkadeLogo.vue';
 import WalletBrandMark from '../components/WalletBrandMark.vue';
 import WalletSwitcherSheet from '../components/wallets/WalletSwitcherSheet.vue';
 import PaymentConfirmSheet from '../components/PaymentConfirmSheet.vue';
-import ContactAvatar from '../components/AddressBook/ContactAvatar.vue';
-import PaymentMark from '../components/PaymentMark.vue';
 import { canonicalContactAddress } from '../utils/contactAddress.js';
 import WaitingForYou from '../components/WaitingForYou.vue';
 import {useWaiting} from '../composables/useWaiting.js';
@@ -797,7 +768,7 @@ import BackupBanner from '../components/BackupBanner.vue';
 import BackupShortcut from '../components/BackupShortcut.vue';
 import SparkStatusLine from '../components/spark/SparkStatusLine.vue';
 import ExitStatusLine from '../components/spark/ExitStatusLine.vue';
-import { formatSats, whenText } from '../utils/autoTransferCopy.js';
+import { formatSats, transferCaption, whenText } from '../utils/autoTransferCopy.js';
 import AutoTransferStatusLine from '../components/autoTransfer/AutoTransferStatusLine.vue';
 import ClipboardSuggestion from '../components/ClipboardSuggestion.vue';
 import IdentityAuthDialog from '../components/IdentityAuthDialog.vue';
@@ -860,7 +831,6 @@ export default {
     paymentIntent: { type: Object, default: null },
   },
   components: {
-    PaymentMark,
     DefaultPaymentWalletDialog,
     WalletBrandMark,
     WalletSwitcherSheet,
@@ -885,7 +855,6 @@ export default {
     AutoTransferStatusLine,
     ClipboardSuggestion,
     IdentityAuthDialog,
-    ContactAvatar,
     WithdrawAuthorization,
     CardFace,
     BrantaChangedCode,
@@ -1097,6 +1066,8 @@ export default {
       sendSuccessFeeSats: null,
       sendSuccessFiat: '',
       sendSuccessRecipient: '',
+      sendSuccessWallet: '',
+      sendFollowup: null,
       // A Branta-verified business, named on the paid screen with its seal.
       sendSuccessVerified: null,
       sendSuccessLabel: '',
@@ -1397,48 +1368,30 @@ export default {
     },
 
     /**
-     * The preview's top line, and what kind of thing it is. Same
-     * priority chain as the history list's resolveTxTitle(), so the two
-     * surfaces never disagree about the same payment: contact → zap
-     * sender → auxiliary label → recipient address (sends) → the
-     * payment's own message → a generic direction label.
-     *
-     * `kind: 'message'` is counterparty-written text, which the template
-     * renders quoted and unbolded so it can never pass for a contact.
-     *
-     * @returns {{ text: string, kind: 'name'|'address'|'message'|'generic' }}
+     * Keep the same identity and quoted-message hierarchy as History.
+     * The destination remains available for lookup even when it isn't a title.
      */
     lastTxHeading() {
-      // Prefer the linked contact's name so the home-screen preview
-      // reads as "DrShift" instead of the generic direction label.
-      if (this.lastTxContact?.name) return { text: this.lastTxContact.name, kind: 'name' };
-      // A zap is about WHO zapped — resolved profile name, shortened
-      // npub until the relays answer. Same rule as the history list.
+      const tx = this.lastTransaction;
+      const walletId = this.activeWallet?.id;
+      if (tx?.status === 'pending') {
+        return { text: this.$t(this.lastTxIsIncoming ? 'Awaiting payment' : 'Sending…'), kind: 'generic' };
+      }
+      const store = this.transactionMetadataStore;
+      const business = tx?.type === 'outgoing' && tx.id && store?.getMerchantVerificationForTransaction(tx.id, walletId);
+      const label = tx?.id && store?.getLabelForTransaction(tx.id, walletId);
+      const name = [business?.name, this.lastTxContact?.name, label].find(value => value && !isRawPaymentIdentifier(value));
+      if (name) return { text: name, kind: 'name' };
+      if (tx?.id && store?.getSourceForTransaction(tx.id, walletId) === 'auto-transfer') {
+        return { text: this.$t('Auto-Transfer'), kind: 'name' };
+      }
       if (this.lastTxZap) {
         return { text: zapperDisplayName(this.lastTxZap) || this.$t('Zap received'), kind: 'name' };
       }
-      // Auxiliary payment paths provide a human label (for example a payout
-      // from this profile's Social Bucket). Keep it above the raw invoice memo
-      // so the home preview agrees with history and transaction details.
-      const tx = this.lastTransaction;
-      if (tx?.id && this.transactionMetadataStore) {
-        const label = this.transactionMetadataStore.getLabelForTransaction(tx.id, this.activeWallet?.id);
-        if (label) return { text: label, kind: 'name' };
-      }
-      // Next best identity: the recipient address stamped at send time.
-      if (tx?.type === 'outgoing' && tx.id && this.transactionMetadataStore) {
-        const meta = this.transactionMetadataStore.getMetadataForTransaction(tx.id, this.activeWallet?.id);
-        if (meta?.recipientAddress) return { text: meta.recipientAddress, kind: 'address' };
-      }
-      // Nothing identifies the counterparty, which is the normal case on
-      // a receive: let what they wrote speak instead of a placeholder.
-      const message = this.lastTxMessage;
-      if (message) return { text: message, kind: 'message' };
-
-      // Nothing identified this payment. Direction already rides the
-      // signed amount and the badge, so the line says what it is, not
-      // which way it went. Same wording as the transaction list.
-      return { text: this.$t('Bitcoin payment'), kind: 'generic' };
+      const title = activityTitle({
+        address: this.lastTxIsIncoming ? '' : this.lastTxAvatarAddress, message: this.lastTxMessage, incoming: this.lastTxIsIncoming,
+      }, this.$t.bind(this));
+      return { text: title.full, kind: title.kind };
     },
 
     /**
@@ -1448,7 +1401,7 @@ export default {
      * the payment carries no text at all.
      */
     lastTxMessage() {
-      if (this.lastTxZap) return this.lastTxZap.note || '';
+      if (this.lastTxZap) return isRawPaymentIdentifier(this.lastTxZap.note) ? '' : this.lastTxZap.note || '';
       return getTxMessage(this.lastTransaction);
     },
 
@@ -1466,6 +1419,10 @@ export default {
       // Same rule as the history list: the message rides here in quotes,
       // unless the top line is already carrying it — the same text must
       // never appear twice in one preview.
+      const address = this.lastTxAvatarAddress;
+      if (!this.lastTxIsIncoming && this.lastTxHeading.kind === 'generic' && isDirectDestination(address) && address.length > 15) {
+        return time + ' · …' + address.slice(-6);
+      }
       if (this.lastTxHeading.kind === 'message') return time;
       const message = this.lastTxMessage;
       return message ? `“${message}” · ${time}` : time;
@@ -1631,16 +1588,6 @@ export default {
      * here keeps Wallet.vue's send-pipeline state untouched while the
      * sheet stays decoupled from any wallet/legacy specifics.
      */
-    // Provider logo for the save-contact dialog preview (Bitzed for Zambia,
-    // …). Null for any non-payout address, so the avatar simply doesn't show.
-    saveContactServiceLogo() {
-      return matchLnAddressService(this.saveContactData.address)?.logo || null;
-    },
-
-    saveContactNostrPicture() {
-      return sanitizeImageUrl(this.saveContactData.nostrIdentity?.profile?.picture);
-    },
-
     paymentSheetProps() {
       const p = this.pendingPayment;
       if (!p) return null;
@@ -1821,6 +1768,7 @@ export default {
       }
 
       if (p.contactName && !recipient.matchedContact && !p.merchant) recipient.name = p.contactName;
+      if (isRawPaymentIdentifier(recipient.name)) recipient.name = this.$t('Bitcoin payment');
 
       // ── Branta merchant verification (brantaReview) ──
       // While the check runs, the row holds its place. A verified business
@@ -2811,7 +2759,7 @@ export default {
       this.$q.notify({
         type: 'positive',
         message: this.$t('Moved {amount}', { amount: formatSats(result.amount, { bip177: this.walletStore.useBip177Format }) }),
-        caption: this.$t('To {name}', { name: result.destinationName }),
+        caption: transferCaption(result, { t: this.$t.bind(this), wallets: this.walletStore.wallets }),
         timeout: 4000
       })
       useAutoWithdrawStore().lastResult = null
@@ -5942,10 +5890,6 @@ export default {
         // needs even after the input state is reset. `saveContactData`
         // is what the existing save dialog already reads.
         if (shouldOfferSave) {
-          // Fiat-payout numbers (Bitzed/Tando): prefill the note so the saved
-          // contact reads clearly as a mobile-money recipient. Empty for any
-          // other address.
-          const payoutService = matchLnAddressService(saveAddress);
           const profile = payment.nostrProfile || null;
           const profileEvent = payment.nostrProfileEvent || null;
           const nostrIdentity = recipientNostrPubkey && recipientNostrNpub && profileEvent
@@ -5962,10 +5906,8 @@ export default {
           this.saveContactData = {
             address: saveAddress,
             addressType: onChainAddress && !recipientAddress ? 'bitcoin' : recipientAddressType,
-            name: nostrIdentity
-              ? (profileDisplayName(profile) || shortenNpub(recipientNostrNpub))
-              : serviceName,
-            notes: payoutService?.note ? this.$t(payoutService.note) : '',
+            name: '',
+            notes: '',
             // LUD-11 storeable service: what it said about itself (LUD-06),
             // kept on the entry so the address book can show it as a service.
             service: isServiceSend
@@ -6021,6 +5963,7 @@ export default {
         this.openSendSuccess({
           amount: sentSats,
           recipient: recipientLabel,
+          followup: paymentFollowup({ walletId: sendingWalletId, walletType, result, invoiceHash: this.paymentHashOf(payment.invoice) }),
           status,
           showSaveContact: shouldOfferSave,
           successAction,
@@ -6669,26 +6612,20 @@ export default {
     },
 
     /**
-     * Build the human-readable recipient string for the success
-     * modal's "To {recipient}" line. Order of preference:
-     *   1. Existing contact name (most personal)
-     *   2. The store of a till payment (its address is a one-sale code)
-     *   3. Lightning address (already human-readable)
-     *   4. Spark or Arkade address (truncated, machine-y but identifies a peer)
-     *   5. '' → modal omits the line entirely (raw bolt11 / generic
-     *      LNURL have no stable counterparty identity to show)
-     *
-     * @param {object|null} existingContact - May be null for new recipients.
-     * @returns {string}
+     * A machine destination never stands in for a person's name.
      */
     getRecipientDisplayLabel(existingContact, p = this.pendingPayment) {
-      if (existingContact?.name) return existingContact.name;
-      if (!p) return '';
-      if (p.merchant?.displayName) return p.merchant.displayName;
-      if (p.lightningAddress) return p.lightningAddress;
-      if (p.sparkAddress) return this.truncateAddress(p.sparkAddress);
-      if (p.arkadeAddress) return this.truncateAddress(p.arkadeAddress);
-      return '';
+      return [existingContact?.name, p?.merchant?.displayName, p?.lightningAddress]
+        .find(value => value && !isRawPaymentIdentifier(value)) || '';
+    },
+
+    viewSentPayment() {
+      const followup = this.sendFollowup;
+      if (!followup || !this.isPaymentIdentityCurrent() || !this.getWalletById(followup.walletId)) return;
+      const location = followupLocation(followup, this.sendSuccessPending);
+      this.defaultWalletCandidate = null;
+      this.onSendSuccessClosed();
+      this.$router.push(location);
     },
 
     /**
@@ -6707,7 +6644,7 @@ export default {
      * COMPLETED — promoting a contact off a payment that may yet
      * fail would be misleading.
      */
-    async openSendSuccess({ amount, recipient, status, showSaveContact, successAction = null, verifyUrl = null, verifiedBusiness = null, feeSats = null }) {
+    async openSendSuccess({ amount, recipient, status, followup = null, showSaveContact, successAction = null, verifyUrl = null, verifiedBusiness = null, feeSats = null }) {
       const isCompleted = status === 'completed';
       // Capture the wallet that actually paid, before the executor clears it.
       const payer = this.paymentOnly ? this.getSendingWallet() : null;
@@ -6745,7 +6682,9 @@ export default {
       this.sendSuccessAmount = Number(amount) || 0;
       // Only what the wallet itself reported for a paid payment, as a whole figure.
       this.sendSuccessFeeSats = isCompleted && Number.isSafeInteger(feeSats) && feeSats > 0 ? feeSats : null;
-      this.sendSuccessRecipient = recipient || '';
+      this.sendSuccessRecipient = isRawPaymentIdentifier(recipient) ? '' : recipient || '';
+      this.sendFollowup = followup;
+      this.sendSuccessWallet = followup ? this.getWalletById(followup.walletId)?.name || this.$t('Wallet') : '';
       this.sendSuccessVerified = verifiedBusiness
         ? { ...verifiedBusiness, name: verifiedBusiness.name || recipient || '' }
         : null;
@@ -6799,6 +6738,8 @@ export default {
       this.sendSuccessFeeSats = null;
       this.sendSuccessFiat = '';
       this.sendSuccessRecipient = '';
+      this.sendFollowup = null;
+      this.sendSuccessWallet = '';
       this.sendSuccessVerified = null;
       this.sendSuccessLabel = '';
       this.sendSuccessPending = false;
@@ -6948,15 +6889,6 @@ export default {
     closeSaveContactDialog() {
       this.showSaveContactDialog = false;
       this.saveContactData = emptySaveContactData();
-    },
-
-    // Helper: Truncate address for display
-    truncateAddress(address) {
-      if (!address) return '';
-      if (address.length <= 30) return address;
-      const start = address.slice(0, 14);
-      const end = address.slice(-10);
-      return `${start}...${end}`;
     },
 
     /**
@@ -8961,35 +8893,6 @@ export default {
 
 .save-contact-content {
   padding: 1.25rem;
-}
-
-.save-contact-avatar-wrap {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 0.75rem;
-}
-
-.save-contact-avatar {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  object-fit: cover;
-}
-
-.save-contact-address {
-  display: flex;
-  align-items: center;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  padding: 0.75rem;
-  border-radius: 8px;
-  background: rgba(128, 128, 128, 0.1);
-}
-
-.address-preview {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .save-contact-actions {

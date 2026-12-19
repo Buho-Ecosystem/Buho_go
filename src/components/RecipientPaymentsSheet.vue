@@ -11,7 +11,8 @@
       <header class="payments-sheet__head">
         <div class="payments-sheet__title">
           <h2 :id="titleId">{{ name }}</h2>
-          <p v-if="addressLine" class="payments-sheet__address">{{ addressLine }}</p>
+          <PaymentAddressCheck v-if="target && isRawPaymentIdentifier(target.address)" :address="target.address" />
+          <p v-else-if="addressLine" class="payments-sheet__address">{{ addressLine }}</p>
         </div>
         <button type="button" class="payments-sheet__done" @click="$emit('update:modelValue', false)">{{ $t('Done') }}</button>
       </header>
@@ -71,6 +72,8 @@ import { computed, getCurrentInstance, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { Icon } from '@iconify/vue'
+import PaymentAddressCheck from './PaymentAddressCheck.vue'
+import { isRawPaymentIdentifier } from '../utils/paymentDestination.js'
 import HiddenAmount from './HiddenAmount.vue'
 import { useWalletStore } from '../stores/wallet.js'
 import { useTransactionMetadataStore } from '../stores/transactionMetadata.js'
@@ -181,7 +184,10 @@ function formatDay(ms, withWeekday = false) {
     ...(sameYear ? {} : { year: 'numeric' }),
   }).format(date)
 }
-const messageOf = (payment) => getTxMessage(payment)
+function messageOf(payment) {
+  const message = getTxMessage(payment)
+  return isRawPaymentIdentifier(message) ? '' : message
+}
 const isCurrent = (payment) => payment.id === props.current?.id && payment.walletId === props.currentWalletId
 
 function openPayment(payment) {
@@ -214,18 +220,19 @@ function payAgain() {
 }
 .payments-sheet__head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  padding: 6px 0 4px;
+  gap: 8px;
+  padding-top: 4px;
 }
 .payments-sheet__title {
   min-width: 0;
+  padding-top: 10px;
 }
 .payments-sheet__head h2 {
   margin: 0;
-  font-size: 20px;
-  font-weight: 800;
+  font: 760 1.125rem/1.33334 'Manrope', sans-serif;
+  letter-spacing: -0.025em;
   overflow-wrap: anywhere;
 }
 .payments-sheet__address {
@@ -254,7 +261,7 @@ function payAgain() {
 }
 .payments-stats {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   margin-top: 12px;
   border: 1px solid var(--border-card);
   border-radius: 14px;
@@ -268,8 +275,10 @@ function payAgain() {
 }
 .payments-stat strong {
   display: block;
-  font-size: 20px;
-  font-weight: 800;
+  font: 780 1.25rem/1.3 'Manrope', sans-serif;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .payments-stat__label {
   display: block;

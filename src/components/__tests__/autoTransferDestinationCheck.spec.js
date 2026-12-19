@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { transformSync } from 'esbuild'
+import * as autoTransfer from '../../utils/autoTransfer.js'
 import * as lud18 from '../../utils/lud18.js'
 import { PAY_REQUEST, failed, fakeService, lnurlPayWith, ok } from '../../utils/__tests__/lnurlPayFixtures.js'
 
@@ -22,7 +23,7 @@ const source = readFileSync(new URL('../autoTransfer/AutoTransferSheet.vue', imp
 const script = source.match(/<script>([\s\S]*?)<\/script>/)[1]
 
 function sheet(get) {
-  const deps = { '../../utils/lnurlPay.js': lnurlPayWith(get), '../../utils/lud18.js': lud18 }
+  const deps = { '../../utils/autoTransfer.js': autoTransfer, '../../utils/lnurlPay.js': lnurlPayWith(get), '../../utils/lud18.js': lud18 }
   const { code } = transformSync(script, { format: 'cjs', supported: { 'dynamic-import': false } })
   const module = { exports: {} }
   new Function('require', 'module', 'exports', code)((name) => deps[name] || {}, module, module.exports)
@@ -65,4 +66,25 @@ test('the sheet says why, in the words a failed transfer would use', () => {
   const self = { candidateState: 'details', candidate: { address: 'savings@hub.example' }, reason: (problem, destination) => { said.push([problem, destination]); return problem }, $t: (x) => x }
   assert.equal(computed.candidateMessage.call(self), 'details')
   assert.deepEqual(said, [['details', { address: 'savings@hub.example' }]])
+})
+
+test('inspecting the destination keeps the draft intact and a replacement gets its own check', () => {
+  const { methods, data } = sheet(() => {})
+  const saved = { kind: 'bitcoin', address: 'original' }
+  const vm = { ...methods, ...data(), draft: { destination: saved } }
+  vm.openDestination()
+  assert.equal(vm.addressOpen, true)
+  assert.equal(vm.draft.destination, saved)
+  vm.changeDestination()
+  assert.equal(vm.addressOpen, false)
+  assert.equal(vm.view, 'destination')
+  const attempt = vm.candidateAttempt
+  const replacement = { kind: 'bitcoin', address: 'replacement' }
+  vm.choose(replacement)
+  assert.equal(vm.draft.destination, replacement)
+  assert.equal(vm.addressOpen, true)
+  assert.ok(vm.candidateAttempt > attempt, 'an earlier paste can no longer replace the choice')
+  assert.equal(saved.address, 'original')
+  vm.reset()
+  assert.equal(vm.addressOpen, false)
 })

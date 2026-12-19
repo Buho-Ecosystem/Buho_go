@@ -26,7 +26,7 @@
             <dt>{{ t('To') }}</dt>
             <dd>
               <button v-if="shown.target.kind !== 'wallet'" type="button" class="destination" :aria-expanded="expanded" @click="expanded = !expanded">
-                <span>{{ recipient }}<small v-if="!expanded">{{ shortAddress }}</small></span>
+                <span>{{ recipient }}</span>
                 <Icon :icon="expanded ? 'tabler:chevron-up' : 'tabler:chevron-down'" width="16" />
               </button>
               <span v-else>{{ name(shown.target.value) }}</span>
@@ -71,7 +71,7 @@ import { Icon } from '@iconify/vue'
 import { useWalletStore } from '../stores/wallet'
 import { useAddressBookStore } from '../stores/addressBook'
 import { useOpenSendsStore } from '../stores/openSends'
-import { abbreviateDestination } from '../utils/clipboardSuggestion.js'
+import { isRawPaymentIdentifier, paymentDestinationLabel } from '../utils/paymentDestination.js'
 import { formatFiatAmount, formatSatoshis } from '../utils/amountFormatting.js'
 import { lnurlDomain } from '../utils/addressUtils.js'
 import { SEEN } from '../services/trackedSend.js'
@@ -116,10 +116,9 @@ const when = computed(() => new Date(record.value.createdAt).toLocaleString(prox
 const recipient = computed(() => {
   const { value, kind } = shown.value.target
   const contact = contacts.findContactByAddress(value)
-  if (contact?.name && contact.name.toLowerCase() !== value.toLowerCase()) return contact.name
-  return kind === 'link' ? lnurlDomain(value) || t('Payment link') : t('Bitcoin payment')
+  if (contact?.name && !isRawPaymentIdentifier(contact.name) && contact.name.toLowerCase() !== value.toLowerCase()) return contact.name
+  return kind === 'link' ? lnurlDomain(value) || t('Payment link') : paymentDestinationLabel(value, t)
 })
-const shortAddress = computed(() => abbreviateDestination(shown.value.target.value, { head: 12, tail: 8 }))
 const fee = computed(() => {
   const info = draft.value?.fee
   const sats = draft.value?.payoutKey ? info?.payoutSats : info?.sats

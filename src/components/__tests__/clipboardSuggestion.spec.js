@@ -355,6 +355,19 @@ await test('the passive bridge distinguishes empty clipboard from unavailable ac
   assert.equal(await bridge.readClipboardForSuggestion(), null);
 });
 
+await test('Home previews the site only and hands the original link over on tap', async () => {
+  const h = harness();
+  h.state.text = 'lnurlp://shop.example/pay?token=sample';
+  const home = h.mount();
+  await settle();
+  assert.equal(home.vm.detail, 'shop.example');
+  assert.equal(home.vm.actionKey, 'Open');
+  assert.deepEqual(h.used, []);
+  home.vm.use();
+  assert.deepEqual(h.used, [h.state.text]);
+  h.close();
+});
+
 await test('Use hands the destination over and the strip carries the wait in place', async () => {
   const h = harness();
   const home = h.mount();

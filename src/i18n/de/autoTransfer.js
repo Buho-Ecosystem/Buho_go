@@ -1,4 +1,4 @@
-// Auto-Transfer: rules read as sentences, statuses are a few words, reasons one short sentence (utils/autoTransferCopy.js). Keep the same keys in all three locales.
+// Auto-Transfer rules, statuses and reasons (utils/autoTransferCopy.js).
 export default {
   "{name} didn't answer.": "{name} hat nicht geantwortet.",
   "There was no connection.": "Es gab keine Verbindung.",
@@ -23,8 +23,6 @@ export default {
   "It would send the money back to {name}.": "Das Geld ginge zurück an {name}.",
   "Choose another destination.": "Wähle ein anderes Ziel.",
   "It didn't go through.": "Sie ist nicht durchgegangen.",
-  "When {wallet} holds more than {threshold}, move everything above {keep} to {destination}.": "Wenn {wallet} mehr als {threshold} enthält, alles über {keep} zu {destination} verschieben.",
-  "When {wallet} holds more than {threshold}, move everything to {destination}.": "Wenn {wallet} mehr als {threshold} enthält, alles zu {destination} verschieben.",
   "Paused after failed tries": "Nach Fehlversuchen pausiert",
   "Couldn't send": "Nicht gesendet",
   "Moved {amount} · {when}": "{amount} verschoben · {when}",
@@ -34,8 +32,6 @@ export default {
   "Paused: where it sent is no longer on this phone.": "Pausiert: Das Ziel ist nicht mehr auf diesem Telefon.",
   "Waited": "Gewartet",
   "Auto-Transfer paused · {name}": "Auto-Transfer pausiert · {name}",
-  "Auto-Transfer couldn't send to {name}": "Auto-Transfer konnte nicht an {name} senden",
-  "Couldn't send to {name}": "Senden an {name} fehlgeschlagen",
   "{amount} stays in {name}.": "{amount} bleiben in {name}.",
   "Auto-Transfer can't send from {name}": "Auto-Transfer kann nicht von {name} senden",
   "Can't send to {name}": "Kann nicht an {name} senden",

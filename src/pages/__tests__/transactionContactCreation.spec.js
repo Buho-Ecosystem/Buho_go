@@ -8,6 +8,9 @@ import * as requests from '../../utils/lud23.js';
 import * as spark from '../../utils/sparkPayment.js';
 import * as bip21 from '../../utils/bip21.js';
 import * as contactAddress from '../../utils/contactAddress.js';
+import * as contactDisplay from '../../utils/contactDisplay.js';
+import * as paymentDestination from '../../utils/paymentDestination.js';
+import * as lnurlMetadata from '../../utils/lnurlMetadata.js';
 import * as contactErrors from '../../utils/contactErrors.js';
 
 class MemoryStorage {
@@ -33,7 +36,13 @@ function component(file, dependencies = {}) {
   new Function('require', 'module', 'exports', code)(name => ({ pinia: Pinia, ...dependencies })[name] || {}, module, module.exports);
   return module.exports.default;
 }
-const details = component('../TransactionDetails.vue');
+const details = component('../TransactionDetails.vue', {
+  '../composables/usePayContact.js': { usePayContact: vm => vm.dispatcher },
+  '../utils/addressUtils.js': addresses,
+  '../utils/contactDisplay.js': contactDisplay,
+  '../utils/paymentDestination.js': paymentDestination,
+  '../utils/lnurlMetadata.js': lnurlMetadata,
+});
 const book = component('../AddressBook.vue', { '../stores/transactionMetadata': { useTransactionMetadataStore }, '../services/dm/routes.js': dmRoutes });
 const modal = component('../../components/AddressBook/AddressBookModal.vue', {
   '../../stores/addressBook': { useAddressBookStore }, '../../utils/addressUtils.js': addresses,
@@ -166,3 +175,57 @@ for (const name of ['AddContactScan', 'AddContactSearch']) {
     assert.deepEqual(events.find(([name]) => name === 'saved'), ['saved', entry]);
   });
 }
+
+test('receipt and Pay again disclose the exact value for their own action, never as the heading', () => {
+  const historical = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu';
+  const repeat = 'spark1pgssy7d7vel0nh9m4326qc54e6rskpczn07dktww9rv4nu5ptvt0s9uc489gg2';
+  const vm = { $t: key => key, getCounterpartyAddress: () => historical, payAgainTarget: { address: repeat } };
+  for (const name of ['counterpartyCheck', 'counterpartyAddressDisplay', 'recipientPaymentsName', 'recipientAddressLine']) {
+    Object.defineProperty(vm, name, { get: details.computed[name].bind(vm) });
+  }
+  assert.equal(vm.counterpartyAddressDisplay, 'Bitcoin payment');
+  assert.equal(vm.counterpartyCheck, historical);
+  assert.equal(vm.recipientPaymentsName, 'Payments to this address');
+  assert.equal(vm.payAgainTarget.address, repeat);
+  vm.assignedContact = { name: historical };
+  assert.equal(vm.recipientPaymentsName, 'Payments to this address');
+  vm.assignedContact = { name: 'Maya' };
+  assert.equal(vm.recipientPaymentsName, 'Maya');
+  vm.merchantVerification = { name: 'Coffee shop' };
+  assert.equal(vm.recipientPaymentsName, 'Coffee shop');
+  vm.payAgainTarget.address = 'lee@example.com';
+  assert.equal(vm.recipientAddressLine, 'lee@example.com');
+  vm.getCounterpartyAddress = () => addresses.canonicalLnurl('https://coffee.example/pay');
+  assert.equal(vm.counterpartyAddressDisplay, 'coffee.example · payment link');
+  assert.equal(vm.counterpartyCheck, vm.getCounterpartyAddress());
+});
+
+test('the contact picker keeps readable handles and distinguishes names that collide', () => {
+  const entries = [
+    { id: 'one', name: 'Maya', address: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu' },
+    { id: 'two', name: ' maya ', address: 'maya@example.com' },
+    { id: 'three', name: 'Jan', address: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq' },
+  ];
+  const vm = { $t: key => key, addressBookStore: { entries } };
+  vm.duplicateIds = details.computed.duplicateIds.call(vm);
+  const caption = contact => details.methods.contactAddressLine.call(vm, contact);
+  assert.match(caption(entries[0]), /…306fyu/);
+  assert.equal(caption(entries[1]), 'maya@example.com');
+  assert.doesNotMatch(caption(entries[2]), /bc1|…/);
+  assert.equal(contactDisplay.contactDisplayName({ name: entries[0].address }, vm.$t), 'Contact');
+});
+
+test('Pay again never turns the avatar address fallback into a recipient name', () => {
+  const target = { address: 'spark1testdestination', addressType: 'spark' };
+  let payment;
+  const vm = {
+    metadataWalletId: 'original', heroAvatar: { name: target.address }, payAgainTarget: target,
+    dispatcher: { payAgain: (destination, options) => { payment = { destination, options }; } },
+  };
+  details.methods.payAgain.call(vm);
+  assert.deepEqual(payment, { destination: target, options: { name: '', walletId: 'original' } });
+  vm.heroAvatar = null;
+  vm.assignedContact = { name: 'Lee' };
+  details.methods.payAgain.call(vm);
+  assert.equal(payment.options.name, 'Lee');
+});
