@@ -17,15 +17,19 @@
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		58034EAA70A9959ED87B02D5 /* WalletAppsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 877FB6A37B65ECD26F1E7313 /* WalletAppsPlugin.swift */; };
 		5D2BF5EF5000CC8F1788E7E5 /* QuickAccessPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCD3EBC58E4ACDC504948FEB /* QuickAccessPlugin.swift */; };
+		9590487C95EEEC02AA40A22E /* WalletShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D5989D0E73F11A26DD02F9F /* WalletShortcuts.swift */; };
 		9D97EB593876394D9666E716 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CFE95D1C0717BA862BB526A /* SceneDelegate.swift */; };
+		9F1F96E7C19478C36EC74C88 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AAE673D612F751F38A34ED9A /* Localizable.strings */; };
 		A084ECDBA7D38E1E42DFC39D /* Pods_App.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */; };
 		B1C2D3E4F5061728394A5B6C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* PrivacyInfo.xcprivacy */; };
+		E08DF5D04DCFB8E331AA6B70 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = F69E26821917250906FDBD31 /* AppShortcuts.strings */; };
 		ECDC304636B09C53434872A4 /* BuhoBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02A4F3CBAB9A15C818F27B6A /* BuhoBridgeViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		02A4F3CBAB9A15C818F27B6A /* BuhoBridgeViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuhoBridgeViewController.swift; sourceTree = "<group>"; };
 		0CFE95D1C0717BA862BB526A /* SceneDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		2D5989D0E73F11A26DD02F9F /* WalletShortcuts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalletShortcuts.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -35,12 +39,18 @@
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
+		6D3635D33A6B98D2753C47B2 /* es */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
 		877FB6A37B65ECD26F1E7313 /* WalletAppsPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalletAppsPlugin.swift; sourceTree = "<group>"; };
+		94EF80BDDD5DC469E9BABA53 /* de */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		99978B2237D1002C5DA20BE2 /* de */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B5C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		AB0CBA0A6EDC10423F7A9C06 /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
 		AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_App.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		AF51FD2D460BCFE21FA515B2 /* Pods-App.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.release.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.release.xcconfig"; sourceTree = "<group>"; };
 		BCD3EBC58E4ACDC504948FEB /* QuickAccessPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuickAccessPlugin.swift; sourceTree = "<group>"; };
 		D1698E251AC98CE1CECD0A04 /* FileExportPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FileExportPlugin.swift; sourceTree = "<group>"; };
+		EF773B2904A5A61125739FC7 /* es */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		FB64E16C1989C4E39D58C895 /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		FC68EB0AF532CFC21C3344DD /* Pods-App.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.debug.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.debug.xcconfig"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -99,6 +109,9 @@
 				877FB6A37B65ECD26F1E7313 /* WalletAppsPlugin.swift */,
 				0CFE95D1C0717BA862BB526A /* SceneDelegate.swift */,
 				BCD3EBC58E4ACDC504948FEB /* QuickAccessPlugin.swift */,
+				2D5989D0E73F11A26DD02F9F /* WalletShortcuts.swift */,
+				AAE673D612F751F38A34ED9A /* Localizable.strings */,
+				F69E26821917250906FDBD31 /* AppShortcuts.strings */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -157,6 +170,8 @@
 			knownRegions = (
 				en,
 				Base,
+				de,
+				es,
 			);
 			mainGroup = 504EC2FB1FED79650016851F;
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
@@ -180,6 +195,8 @@
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 				B1C2D3E4F5061728394A5B6C /* PrivacyInfo.xcprivacy in Resources */,
+				9F1F96E7C19478C36EC74C88 /* Localizable.strings in Resources */,
+				E08DF5D04DCFB8E331AA6B70 /* AppShortcuts.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -232,6 +249,7 @@
 				58034EAA70A9959ED87B02D5 /* WalletAppsPlugin.swift in Sources */,
 				9D97EB593876394D9666E716 /* SceneDelegate.swift in Sources */,
 				5D2BF5EF5000CC8F1788E7E5 /* QuickAccessPlugin.swift in Sources */,
+				9590487C95EEEC02AA40A22E /* WalletShortcuts.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -252,6 +270,26 @@
 				504EC3111FED79650016851F /* Base */,
 			);
 			name = LaunchScreen.storyboard;
+			sourceTree = "<group>";
+		};
+		AAE673D612F751F38A34ED9A /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				FB64E16C1989C4E39D58C895 /* en */,
+				99978B2237D1002C5DA20BE2 /* de */,
+				6D3635D33A6B98D2753C47B2 /* es */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		F69E26821917250906FDBD31 /* AppShortcuts.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				AB0CBA0A6EDC10423F7A9C06 /* en */,
+				94EF80BDDD5DC469E9BABA53 /* de */,
+				EF773B2904A5A61125739FC7 /* es */,
+			);
+			name = AppShortcuts.strings;
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */
