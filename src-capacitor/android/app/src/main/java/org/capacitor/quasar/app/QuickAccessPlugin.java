@@ -45,9 +45,9 @@ import java.util.regex.Pattern;
  *   applyShortcuts({ menu, pinned, disabled })
  *   requestPinShortcut({ shortcut })   the launcher's own "Add to Home screen"
  *   reportShortcutUsed({ id })
- *   getTiles()                 canRequest (Android 13+), send, receive (added or not)
+ *   getTiles()                 canRequest (Android 13+), send, receive, scan (added or not)
  *   requestAddTile({ kind, label })    the system's own "Add tile" dialog
- *   setTiles({ available, labels: { send, receive } })
+ *   setTiles({ available, labels: { send, receive, scan } })
  */
 @CapacitorPlugin(name = "QuickAccess")
 public class QuickAccessPlugin extends Plugin {
@@ -195,6 +195,7 @@ public class QuickAccessPlugin extends Plugin {
         String contactId = null;
         String expectedId;
         switch (action) {
+            case OpenActionIntents.KIND_CONTACTS:
             case OpenActionIntents.KIND_SCAN:
             case OpenActionIntents.KIND_RECEIVE:
             case OpenActionIntents.KIND_SEND:
@@ -244,6 +245,7 @@ public class QuickAccessPlugin extends Plugin {
         Context context = getContext();
         JSObject result = new JSObject();
         result.put("canRequest", Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU);
+        result.put(OpenActionIntents.KIND_SCAN, QuickAccessState.tileAdded(context, OpenActionIntents.KIND_SCAN));
         result.put(OpenActionIntents.KIND_SEND, QuickAccessState.tileAdded(context, OpenActionIntents.KIND_SEND));
         result.put(OpenActionIntents.KIND_RECEIVE, QuickAccessState.tileAdded(context, OpenActionIntents.KIND_RECEIVE));
         call.resolve(result);
@@ -256,7 +258,8 @@ public class QuickAccessPlugin extends Plugin {
             getContext(),
             Boolean.TRUE.equals(call.getBoolean("available", false)),
             labels.optString(OpenActionIntents.KIND_SEND, ""),
-            labels.optString(OpenActionIntents.KIND_RECEIVE, "")
+            labels.optString(OpenActionIntents.KIND_RECEIVE, ""),
+            labels.optString(OpenActionIntents.KIND_SCAN, "")
         );
         call.resolve();
     }
@@ -279,6 +282,10 @@ public class QuickAccessPlugin extends Plugin {
             service = ReceiveTileService.class;
             icon = R.drawable.ic_tile_receive;
             fallbackLabel = R.string.quick_access_tile_receive;
+        } else if (OpenActionIntents.KIND_SCAN.equals(kind)) {
+            service = ScanTileService.class;
+            icon = R.drawable.ic_tile_scan;
+            fallbackLabel = R.string.quick_access_tile_scan;
         } else {
             call.reject("Unknown tile: " + kind);
             return;

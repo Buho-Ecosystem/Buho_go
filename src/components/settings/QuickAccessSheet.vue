@@ -1,21 +1,4 @@
-<!--
-  QuickAccessSheet: where BuhoGO can be opened from outside the app, opened
-  from the Quick access row in Settings and by long-pressing a BuhoGO tile in
-  Quick Settings (issues #445, #446). Android only.
-
-  Quick Settings: a Send and a Receive tile, each with Add (Android 13 and
-  newer: the system's own dialog) or Added. Android may stop showing that
-  dialog after it was declined a few times, so the footer always says how to
-  add a tile by hand.
-
-  Home screen: Add for a Scan QR icon (the launcher's own confirmation), and
-  how the long-press menu on the BuhoGO icon works. With the app lock on, the
-  footer says why the last person paid is missing from that menu.
-
-  Nothing here is a setting that is saved: what is added lives in the system,
-  so the sheet asks again every time it opens and when the person comes back
-  from the system's screens.
--->
+<!-- Android owns both lists. Read them again on open and after system confirmation. -->
 <template>
   <q-dialog
     v-model="open"
@@ -37,59 +20,45 @@
       <div class="qa-body">
         <p v-if="unavailableNote" class="qa-note" role="status">{{ unavailableNote }}</p>
 
-        <SettingsSection :title="$t('Quick Settings')">
-          <SettingsRow
-            v-for="tile in tileRows"
-            :key="tile.kind"
-            :icon="tile.icon"
-            :label="tile.label"
-            :interactive="false"
-          >
-            <template #right>
-              <span v-if="tiles.added[tile.kind]" class="qa-added">
-                <Icon icon="tabler:check" width="16" height="16" />
-                {{ $t('Added') }}
-              </span>
-              <button
-                v-else-if="tiles.canRequest"
-                type="button"
-                class="qa-add"
-                :disabled="busy !== null"
-                :aria-label="$t('Add the {name} tile', { name: tile.label })"
-                @click="addTile(tile)"
-              >
-                {{ $t('Add') }}
-              </button>
-            </template>
-          </SettingsRow>
-          <template #footer>{{ tilesFooter }}</template>
-        </SettingsSection>
+        <p id="qa-prompt" class="qa-hint">{{ $t('Where would you like a shortcut?') }}</p>
+        <div class="qa-places" role="group" aria-labelledby="qa-prompt">
+          <button type="button" :aria-pressed="!home" @click="home = false">{{ $t('Quick Settings') }}</button>
+          <button type="button" :aria-pressed="home" @click="home = true">{{ $t('Home screen') }}</button>
+        </div>
 
-        <SettingsSection v-if="pinSupported" :title="$t('Home screen')">
+        <SettingsSection v-if="!home || pinSupported">
           <SettingsRow
-            icon="tabler:camera"
-            :label="$t('Scan QR')"
-            :caption="$t('An icon that opens the camera to pay')"
+            v-for="row in rows"
+            :key="row.id"
+            :label="row.shortLabel"
             :interactive="false"
+            tiled
           >
+            <template #icon>
+              <svg class="qa-icon" :class="'qa-' + row.icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path :d="glyphs[row.icon]" />
+              </svg>
+            </template>
             <template #right>
-              <span v-if="scanPinned" class="qa-added">
+              <span v-if="home ? pinnedIds.includes(row.id) : tiles.added[row.id]" class="qa-added">
                 <Icon icon="tabler:check" width="16" height="16" />
                 {{ $t('Added') }}
               </span>
               <button
-                v-else
+                v-else-if="home || tiles.canRequest"
                 type="button"
                 class="qa-add"
-                :disabled="busy !== null"
-                :aria-label="$t('Add Scan QR to the Home screen')"
-                @click="pinScan"
+                :disabled="busy !== null || !!unavailableNote"
+                :aria-label="home
+                  ? $t('Add {name} to the Home screen', { name: row.shortLabel })
+                  : $t('Add the {name} tile', { name: row.shortLabel })"
+                @click="home ? pinShortcut(row) : addTile(row)"
               >
                 {{ $t('Add') }}
               </button>
             </template>
           </SettingsRow>
-          <template #footer>{{ menuFooter }}</template>
+          <template #footer>{{ home ? menuFooter : tilesFooter }}</template>
         </SettingsSection>
         <p v-else class="qa-hint">{{ menuFooter }}</p>
       </div>
@@ -103,8 +72,8 @@ import { useQuasar } from 'quasar';
 import { Icon } from '@iconify/vue';
 import { App } from '@capacitor/app';
 import { useWalletStore } from '../../stores/wallet.js';
-import { getPinnedShortcuts, getTiles, requestAddTile, requestPinShortcut } from '../../services/quickAccess.js';
-import { scanShortcut } from '../../utils/quickAccessPlan.js';
+import { TILE_KINDS, getPinnedShortcuts, getTiles, requestAddTile, requestPinShortcut } from '../../services/quickAccess.js';
+import { homeShortcuts } from '../../utils/quickAccessPlan.js';
 import SettingsRow from './SettingsRow.vue';
 import SettingsSection from './SettingsSection.vue';
 
@@ -119,19 +88,24 @@ const walletStore = useWalletStore();
 
 const open = computed({ get: () => props.modelValue, set: (value) => emit('update:modelValue', value) });
 
-const tiles = ref({ canRequest: false, added: { send: false, receive: false } });
+const home = ref(false);
+const tiles = ref({ canRequest: false, added: {} });
 const pinSupported = ref(false);
 const pinnedIds = ref([]);
-/** The request waiting on the system: 'send', 'receive' or 'scan'. */
 const busy = ref(null);
 
-// The same icons as Home's Receive and Send buttons.
-const tileRows = computed(() => [
-  { kind: 'send', icon: 'tabler:scan', label: t('Send') },
-  { kind: 'receive', icon: 'tabler:qrcode', label: t('Receive') },
-]);
+const rows = computed(() => {
+  const shortcuts = homeShortcuts(t);
+  return home.value ? shortcuts : shortcuts.filter((row) => TILE_KINDS.includes(row.id));
+});
 
-const scanPinned = computed(() => pinnedIds.value.includes(scanShortcut(t).id));
+// Same paths and colours as Android's ic_shortcut_*_glyph drawables.
+const glyphs = {
+  send: 'M5 19 19 5M6 5h13v13',
+  receive: 'M19 5 5 19M18 19H5V6',
+  scan: 'M4 8V5a1 1 0 0 1 1-1h3m8 0h3a1 1 0 0 1 1 1v3m0 8v3a1 1 0 0 1-1 1h-3m-8 0H5a1 1 0 0 1-1-1v-3M4 12h16',
+  contacts: 'M14 20v-1a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v1M11.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M16 4.5a3.4 3.4 0 0 1 0 6.5m1 3.5c2.6.4 4.5 2 4.5 5',
+};
 
 const unavailableNote = computed(() => {
   if (walletStore.kioskEnabled) return t('Quick access is off while kiosk mode is on.');
@@ -159,11 +133,11 @@ async function refresh() {
 }
 
 async function addTile(tile) {
-  busy.value = tile.kind;
+  busy.value = tile.id;
   try {
-    const result = await requestAddTile(tile.kind, tile.label);
+    const result = await requestAddTile(tile.id, tile.shortLabel);
     if (result === 'added' || result === 'already-added') {
-      tiles.value = { ...tiles.value, added: { ...tiles.value.added, [tile.kind]: true } };
+      tiles.value = { ...tiles.value, added: { ...tiles.value.added, [tile.id]: true } };
     } else if (result === 'failed') {
       $q.notify({ message: t('Android did not add the tile. Add it from Quick Settings instead.'), timeout: 4000 });
     }
@@ -175,11 +149,11 @@ async function addTile(tile) {
   }
 }
 
-async function pinScan() {
-  busy.value = 'scan';
+async function pinShortcut(shortcut) {
+  busy.value = shortcut.id;
   try {
     // The launcher confirms on its own screen; coming back refreshes the row.
-    if (!(await requestPinShortcut(scanShortcut(t)))) {
+    if (!(await requestPinShortcut(shortcut))) {
       $q.notify({ message: t('Your Home screen does not take icons from apps.'), timeout: 4000 });
     }
   } catch (err) {
@@ -204,6 +178,7 @@ async function onShow() {
 
 function onHide() {
   shown = false;
+  home.value = false;
   resumeListener?.remove();
   resumeListener = null;
 }
@@ -220,12 +195,51 @@ onBeforeUnmount(onHide);
 .qa-hint {
   margin: 4px 4px 16px;
   font: 400 13px/1.45 'Manrope', sans-serif;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
+
+.qa-places {
+  display: flex;
+  padding: 4px;
+  margin-bottom: 16px;
+  border-radius: 20px;
+  background: var(--bg-input);
+}
+.qa-places button {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  border: none;
+  border-radius: 16px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 600 14px/1.3 'Manrope', sans-serif;
+  overflow-wrap: anywhere;
+}
+.qa-places button[aria-pressed="true"] {
+  background: var(--bg-card);
+  color: var(--brand-accent-text);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+}
+
+.qa-icon {
+  width: 100%;
+  padding: 5px;
+  border-radius: 50%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.qa-scan { background: #f4fffb; color: #143c32; }
+.qa-send { background: #143c32; color: #b5ed83; }
+.qa-receive { background: #b5ed83; color: #143c32; }
+.qa-contacts { background: #143c32; color: #e1f6fb; stroke-width: 2; }
 
 .qa-add {
   min-width: 64px;
-  min-height: 32px;
+  min-height: 40px;
   padding: 0 14px;
   border: 0;
   border-radius: 999px;
@@ -238,10 +252,11 @@ onBeforeUnmount(onHide);
 .qa-add:focus-visible { outline: 2px solid var(--brand-accent-text); outline-offset: 2px; }
 
 .qa-added {
+  min-height: 40px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font: 500 14px/1 'Manrope', sans-serif;
 }
 </style>

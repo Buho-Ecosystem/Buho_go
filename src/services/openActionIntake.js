@@ -13,7 +13,7 @@ let latest = 0;
  *
  * Nothing moves until the saved wallets are read (a cold start) and the app
  * lock is passed: the page the person is on is only left for an action that
- * will open. Then Send, Receive, Scan and Pay are handed to the wallet page
+ * will open. Then Send, Receive, Scan, Contacts and Pay are handed to the wallet page
  * through `store.pendingOpenAction` (Wallet.vue `openWhenUnlocked`), and the
  * settings sheet opens in Settings.
  *

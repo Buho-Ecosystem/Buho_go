@@ -3913,7 +3913,9 @@ export default {
       }
 
       this.closeSheetsForOpenAction();
-      if (action.kind === 'receive') {
+      if (action.kind === 'contacts') {
+        this.$router.push('/address-book');
+      } else if (action.kind === 'receive') {
         this.openReceive();
       } else if (action.kind === 'send' || action.kind === 'scan') {
         this.openSend();

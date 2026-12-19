@@ -27,6 +27,9 @@ const FIXED = Object.freeze([
   { id: 'send', action: 'send', icon: 'send', label: 'Send' },
 ]);
 
+// The fourth launcher slot stays free for the last person paid.
+const PINNABLE = [...FIXED, { id: 'contacts', action: 'contacts', icon: 'contacts', label: 'Contacts' }];
+
 const CONTACT_PREFIX = 'pay-';
 
 /** What a key may look like: the same rule as utils/openActions.js and QuickAccessPlugin.java. */
@@ -111,10 +114,10 @@ function contactShortcut(contact, key, rank, t) {
  */
 export function planQuickAccess({ hasWallet, kiosk, appLock, lastPaid, contacts, pinned }, t) {
   const available = hasWallet === true && kiosk !== true;
-  const tiles = { available, labels: { send: t('Send'), receive: t('Receive') } };
+  const tiles = { available, labels: { send: t('Send'), receive: t('Receive'), scan: t('Scan QR') } };
 
   if (!available) {
-    const ids = pinned.map((s) => s.id).filter((id) => FIXED.some((f) => f.id === id) || id.startsWith(CONTACT_PREFIX));
+    const ids = pinned.map((s) => s.id).filter((id) => PINNABLE.some((f) => f.id === id) || id.startsWith(CONTACT_PREFIX));
     const message = kiosk ? t('Not available while kiosk mode is on') : t('Set up a wallet in BuhoGO first');
     return { tiles, shortcuts: { menu: [], pinned: [], disabled: ids.length ? [{ ids, message }] : [] } };
   }
@@ -130,9 +133,9 @@ export function planQuickAccess({ hasWallet, kiosk, appLock, lastPaid, contacts,
   const keep = [];
   const removed = [];
   for (const { id } of pinned) {
-    const fixed = FIXED.findIndex((f) => f.id === id);
+    const fixed = PINNABLE.findIndex((f) => f.id === id);
     if (fixed >= 0) {
-      keep.push(fixedShortcut(FIXED[fixed], fixed, t));
+      keep.push(fixedShortcut(PINNABLE[fixed], fixed, t));
     } else if (id.startsWith(CONTACT_PREFIX)) {
       const key = id.slice(CONTACT_PREFIX.length);
       const contact = byKey.get(key);
@@ -151,7 +154,8 @@ export function planQuickAccess({ hasWallet, kiosk, appLock, lastPaid, contacts,
   };
 }
 
-/** The Scan QR shortcut, for "Add to Home screen" in Settings. */
-export function scanShortcut(t) {
-  return fixedShortcut(FIXED[0], 0, t);
+/** Settings lists actions in reading order, independent of the launcher's rank. */
+export function homeShortcuts(t) {
+  const [scan, receive, send, contacts] = PINNABLE.map((entry, rank) => fixedShortcut(entry, rank, t));
+  return [scan, send, receive, contacts];
 }

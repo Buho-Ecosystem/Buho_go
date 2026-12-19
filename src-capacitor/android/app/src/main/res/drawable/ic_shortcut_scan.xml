@@ -3,14 +3,14 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="oval">
-            <solid android:color="@color/quick_access_icon_background" />
+            <solid android:color="@color/quick_access_mint" />
             <size android:width="48dp" android:height="48dp" />
         </shape>
     </item>
     <item
         android:drawable="@drawable/ic_shortcut_scan_glyph"
-        android:bottom="12dp"
-        android:left="12dp"
-        android:right="12dp"
-        android:top="12dp" />
+        android:bottom="10dp"
+        android:left="10dp"
+        android:right="10dp"
+        android:top="10dp" />
 </layer-list>

@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Icons for the launcher shortcuts (issue #446).
  *
- * Scan QR, Receive and Send use bundled adaptive icons. A contact shows their
+ * Scan QR, Receive, Send and Contacts use bundled adaptive icons. A contact shows their
  * picture, the one their card shows in the app, as an adaptive bitmap the
  * launcher masks to its own shape; without a picture, or when it cannot be
  * fetched, the app's grey placeholder (a person, or a storefront for a
@@ -68,7 +68,7 @@ final class ShortcutIcons {
     }
 
     /**
-     * @param icon      scan, receive, send, person or service
+     * @param icon      scan, receive, send, contacts, person or service
      * @param avatarUrl a contact's picture (https), or null for the bundled icon
      */
     IconCompat forShortcut(String icon, String avatarUrl) {
@@ -80,6 +80,7 @@ final class ShortcutIcons {
     }
 
     private static int bundled(String icon) {
+        if ("contacts".equals(icon)) return R.drawable.ic_shortcut_contacts;
         if ("scan".equals(icon)) return R.drawable.ic_shortcut_scan;
         if ("receive".equals(icon)) return R.drawable.ic_shortcut_receive;
         if ("send".equals(icon)) return R.drawable.ic_shortcut_send;

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { findShortcutContact, planQuickAccess, shortcutKeysOf } from '../quickAccessPlan.js';
+import { findShortcutContact, homeShortcuts, planQuickAccess, shortcutKeysOf } from '../quickAccessPlan.js';
 
 const t = (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => values[name]);
 const maria = { keys: ['addr-1-m'], name: 'Maria Lopez', picture: 'https://example.com/m.png', isService: false };
@@ -29,12 +29,27 @@ function plan(overrides = {}) {
 test('the menu holds Scan QR, Receive, Send and the last person paid, in that order', () => {
   const { tiles, shortcuts } = plan();
   assert.equal(tiles.available, true);
+  assert.deepEqual(tiles.labels, { scan: 'Scan QR', send: 'Send', receive: 'Receive' });
   assert.deepEqual(shortcuts.menu.map((s) => [s.id, s.rank]), [['scan', 0], ['receive', 1], ['send', 2], ['pay-addr-1-m', 3]]);
   const person = shortcuts.menu[3];
   assert.deepEqual(
     [person.shortLabel, person.longLabel, person.icon, person.avatarUrl, person.contactId],
     ['Pay Maria', 'Pay Maria Lopez', 'person', 'https://example.com/m.png', 'addr-1-m'],
   );
+});
+
+test('Contacts can be pinned without taking a menu slot or identifying a person', () => {
+  const pins = homeShortcuts(t);
+  assert.deepEqual(pins.map((s) => s.id), ['scan', 'send', 'receive', 'contacts']);
+  for (const appLock of [true, false]) {
+    const { shortcuts } = plan({ pinned: pins, appLock });
+    assert.deepEqual(shortcuts.pinned, pins);
+    assert.deepEqual(shortcuts.pinned[3], {
+      id: 'contacts', action: 'contacts', shortLabel: 'Contacts', longLabel: 'Contacts', icon: 'contacts', rank: 3,
+    });
+    assert.deepEqual(shortcuts.menu.map((s) => s.id), ['scan', 'receive', 'send', ...(appLock ? [] : ['pay-addr-1-m'])]);
+  }
+  assert.equal(plan({ lastPaid: null, pinned: pins }).shortcuts.menu.length, 3);
 });
 
 test('with the app lock on, no name appears on the Home screen', () => {
@@ -48,12 +63,12 @@ test('only an https picture is fetched; a service gets the storefront', () => {
 });
 
 test('no wallet or kiosk mode greys the tiles and switches every pinned shortcut off', () => {
-  const pinned = [{ id: 'scan', enabled: true }, { id: 'pay-addr-1-m', enabled: true }, { id: 'someone-else', enabled: true }];
+  const pinned = [{ id: 'scan', enabled: true }, { id: 'contacts', enabled: true }, { id: 'pay-addr-1-m', enabled: true }, { id: 'someone-else', enabled: true }];
   for (const [state, message] of [[{ hasWallet: false }, 'Set up a wallet in BuhoGO first'], [{ kiosk: true }, 'Not available while kiosk mode is on']]) {
     const { tiles, shortcuts } = plan({ ...state, pinned });
     assert.equal(tiles.available, false);
     assert.deepEqual(shortcuts.menu, []);
-    assert.deepEqual(shortcuts.disabled, [{ ids: ['scan', 'pay-addr-1-m'], message }]);
+    assert.deepEqual(shortcuts.disabled, [{ ids: ['scan', 'contacts', 'pay-addr-1-m'], message }]);
   }
 });
 
