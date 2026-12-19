@@ -1,3 +1,4 @@
+import { FIXED_SPARK_INVOICE as SPARK, OPEN_SPARK_INVOICE as OTHER_SPARK, SPARK_RECEIVER as RECEIVER } from '../../../scripts/fixtures/sparkRequests.mjs';
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import { brantaFixture, proofUri, ADDRESS as REAL_ADDRESS, OTHER_ADDRESS } from '../../../scripts/fixtures/branta.mjs'
@@ -13,10 +14,41 @@ const owner = (name = 'Coffee', destinations = [destination()]) => ({ platform: 
 const match = (payments = [owner()]) => ({ status: 'match', matchedDestinations: [destination()], payments, verifyUrl: `${ORIGIN}/v1/verify/id#local-secret` })
 beforeEach(clearBrantaCache)
 
-test('environment override is explicitly development-only', () => {
+test('Branta defaults to Production and only an explicit Staging setting switches servers', () => {
   assert.equal(resolveBrantaEnvironment({}), 'Production')
-  assert.equal(resolveBrantaEnvironment({ DEV: false, VITE_BRANTA_ENVIRONMENT: 'Staging' }), 'Production')
-  assert.equal(resolveBrantaEnvironment({ DEV: true, VITE_BRANTA_ENVIRONMENT: 'Staging' }), 'Staging')
+  for (const DEV of [true, false]) {
+    for (const value of ['', 'Production', 'production', 'Localhost', 'https://example.com', 'stagng']) {
+      assert.equal(resolveBrantaEnvironment({ DEV, VITE_BRANTA_ENVIRONMENT: value }), 'Production')
+    }
+    for (const value of ['Staging', 'staging', ' STAGING ']) {
+      assert.equal(resolveBrantaEnvironment({ DEV, VITE_BRANTA_ENVIRONMENT: value }), 'Staging')
+    }
+  }
+})
+test('Branta keeps lookup servers, cached proofs and receipt links separate across environments', async t => {
+  const origins = []
+  const records = new Map()
+  t.mock.method(globalThis, 'fetch', async input => {
+    const origin = new URL(input).origin
+    origins.push(origin)
+    return Response.json([records.get(origin)])
+  })
+  const staging = 'https://staging.guardrail.branta.pro'
+  for (const [environment, origin] of [['Production', ORIGIN], ['Staging', staging]]) {
+    const fixture = await brantaFixture({
+      environment, logo: origin + '/logo.svg', destinations: [{ type: 'spark_invoice', value: SPARK }],
+    })
+    records.set(origin, fixture.wire)
+    const result = await checkWithBranta({ qrText: SPARK, environment })
+    assert.equal(result.status, 'match')
+    const verified = normalizeBrantaResult(result, { kind: 'sparkInvoice', value: SPARK }, { environment })
+    const receipt = brantaReceiptOf(verified)
+    assert.equal(receipt.environment, environment)
+    assert.equal(receipt.logoLightUrl, origin + '/logo.svg')
+    assert.equal(new URL(receipt.verifyUrl).origin, origin)
+    assert.equal(safeBrantaUrl(receipt.verifyUrl, environment === 'Production' ? 'Staging' : 'Production'), '')
+  }
+  assert.deepEqual(origins, [ORIGIN, staging])
 })
 test('proof keys are decoded case-insensitively while proof values and full request remain untouched', () => {
   const input = proofUri(ADDRESS, { encoded: true })
@@ -134,4 +166,54 @@ test('real SDK encrypted wire binds the exact Bitcoin proof and detects encoded-
   assert.equal(normalizeBrantaResult(verified, target).name, 'Kaffeehaus Lindgren')
   const changed = await fixture.verify(proofUri(OTHER_ADDRESS, { encoded: true }), 'tampered')
   assert.equal(changed.status, 'tampered')
+})
+
+test('Branta 4.8 verifies each supported direct destination without a QR secret', async () => {
+  for (const [type, kind, value, payment] of [
+    ['spark_invoice', 'sparkInvoice', SPARK, { sparkInvoice: SPARK, sparkAddress: RECEIVER }],
+    ['spark_invoice', 'sparkInvoice', OTHER_SPARK, { sparkInvoice: OTHER_SPARK, sparkAddress: RECEIVER }],
+    ['ark_address', 'arkade', ARK, { arkadeAddress: ARK }],
+    ['bolt11', 'lightning', INVOICE, { invoice: INVOICE }],
+  ]) {
+    const fixture = await brantaFixture({ destinations: [{ type, value }] })
+    assert.equal(brantaLookupText(payment), value)
+    const result = await fixture.verify(value)
+    const verified = normalizeBrantaResult(result, { kind, value: value.toUpperCase() })
+    assert.equal(verified.name, 'Kaffeehaus Lindgren')
+    assert.ok(verified.verifyUrl)
+    assert.equal(normalizeBrantaResult(result, { kind: 'sparkAddress', value: RECEIVER }), null)
+    assert.equal(normalizeBrantaResult(result, { kind, value: value === SPARK ? OTHER_SPARK : SPARK }), null)
+    assert.equal(fixture.requests.some(r => r.url.toLowerCase().includes(value.toLowerCase())), false)
+    assert.equal(JSON.stringify(brantaReceiptOf(verified)).includes(value), false)
+  }
+  assert.equal(brantaLookupText({ sparkAddress: RECEIVER }), null)
+})
+
+test('combined Spark lookup preserves the proof and requires the same invoice record', async () => {
+  const qrText = proofUri(ADDRESS, { amount: '0.000005' }) + '&spark=' + SPARK
+  const fixture = await brantaFixture({ destinations: [
+    { type: 'bitcoin_address', value: ADDRESS }, { type: 'spark_invoice', value: SPARK },
+  ] })
+  const inputs = []
+  const service = { verify: input => { inputs.push(input); return fixture.verify(input) } }
+  const sparkTarget = { kind: 'sparkInvoice', value: SPARK }
+  assert.equal(brantaLookupText({ rawInput: qrText, sparkInvoice: SPARK }), qrText)
+  const chain = await checkWithBranta({ qrText, service })
+  assert.ok(normalizeBrantaResult(chain, target))
+  assert.equal(normalizeBrantaResult(chain, sparkTarget), null)
+  const result = await checkWithBranta({ qrText, sparkInvoice: SPARK, service })
+  assert.equal(normalizeBrantaResult(result, sparkTarget).name, 'Kaffeehaus Lindgren')
+  assert.deepEqual(inputs, [qrText, qrText, SPARK])
+  const unrelated = await brantaFixture({ name: 'Other business', destinations: [{ type: 'spark_invoice', value: SPARK }] })
+  const mismatch = await checkWithBranta({ qrText, sparkInvoice: SPARK, fresh: true,
+    service: { verify: input => input === SPARK ? unrelated.verify(input) : fixture.verify(input) } })
+  assert.equal(mismatch.status, 'unknown')
+  const changed = await checkWithBranta({ qrText: qrText.replace(ADDRESS, OTHER_ADDRESS), sparkInvoice: SPARK,
+    service: { verify: input => fixture.verify(input, 'tampered') } })
+  assert.equal(changed.status, 'tampered')
+})
+
+test('the current SDK brand takes precedence over a legacy child or parent platform', () => {
+  const verified = normalizeBrantaResult(match([{ ...owner(), brand: { name: 'New name' }, childPlatform: { name: 'Old name' } }]), target)
+  assert.equal(verified.name, 'New name')
 })

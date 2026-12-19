@@ -121,6 +121,12 @@ export function stripWrapperScheme(value) {
   const trimmed = value.trim();
   const lower = trimmed.toLowerCase();
 
+  // Accept an explicit Spark wrapper only around a native payment code.
+  if (lower.startsWith('spark:')) {
+    const code = trimmed.slice('spark:'.length).trim();
+    if (isSparkAddress(code) && !/[?#/]/.test(code)) return code;
+  }
+
   // `lightning:` is always opaque (no `lightning://` form exists) — unwrap it.
   if (lower.startsWith('lightning:')) {
     return trimmed.slice('lightning:'.length).trim();

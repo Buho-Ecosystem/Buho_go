@@ -3085,7 +3085,7 @@ export default {
         case 'expired':
           return this.$t('This payment request has expired. Ask for a new one.');
         case 'token_invoice':
-          return this.$t('This payment request is for a token, which BuhoGO does not support.');
+          return this.$t('This request is for a token. Ask the recipient for a Bitcoin payment request.');
         case 'sender_mismatch':
           return this.$t('This payment request is reserved for a different wallet.');
         case 'sender_unknown':
@@ -4959,7 +4959,14 @@ export default {
       // carries it - and rides along explicitly when this call re-dispatches
       // itself.
       const { sendingWalletId: requestedWalletId = null, ...payload } = paymentData;
+      // A typed invoice handoff and a scanned spark1… string share the
+      // decoder. Never downgrade an explicitly requested invoice to a transfer.
+      const invoiceOnly = payload.type === 'spark_invoice';
       paymentData = payload;
+      if (invoiceOnly) {
+        paymentData.data ||= payload.sparkInvoice || payload.invoice;
+        delete paymentData.invoice;
+      }
 
       // The wallet that pays. Decided on first use - a withdrawal (a receive)
       // never needs one - and decided again when a branch learns the amount,
@@ -4983,7 +4990,7 @@ export default {
       try {
         // A contact handoff is exclusively a payment. Do not let a stale or
         // unexpected destination open authentication, receive or address UI.
-        if (this.paymentOnly && !['lightning_invoice', 'lnurl', 'lightning_address', 'nostr_identifier', 'spark_address', 'arkade_address', 'bitcoin_address'].includes(paymentData.type)) {
+        if (this.paymentOnly && !['lightning_invoice', 'lnurl', 'lightning_address', 'nostr_identifier', 'spark_address', 'spark_invoice', 'arkade_address', 'bitcoin_address'].includes(paymentData.type)) {
           resolved = false;
           this.failSendResolution(this.$t('This link cannot be used for a payment. Ask the recipient for a payment request.'), true, { retryable: false });
           return;
@@ -5279,13 +5286,14 @@ export default {
               return;
             }
           }
-        } else if (paymentData.type === 'spark_address' && paymentData.data) {
+        } else if (invoiceOnly || (paymentData.type === 'spark_address' && paymentData.data)) {
           // A spark-prefixed string is either a durable address or a signed
           // one-time invoice; the prefix cannot tell them apart. Decode to
           // route correctly — transfer() rejects invoice strings by design.
           let dest;
           try {
             dest = decodeSparkDestination(paymentData.data);
+            if (invoiceOnly && dest.kind === 'address') throw new Error('Expected a Spark invoice');
           } catch (decodeErr) {
             console.warn('Spark destination decode failed:', decodeErr?.message);
             resolved = false;
@@ -5304,7 +5312,16 @@ export default {
             // key; otherwise the check runs again at pay time against the
             // connected wallet. "Own" is the paying wallet's: the active
             // wallet's unless "Pay with" says otherwise.
-            const payerWalletId = payerFor(dest.amountSats || 0);
+            const requestedSats = paymentData.bip21
+              ? this.requestAmountSats(paymentData)
+              : Number(paymentData.fixedAmountSats) || 0;
+            if (dest.amountSats && requestedSats && requestedSats !== dest.amountSats) {
+              resolved = false;
+              this.failSendResolution(this.$t('The amounts in this request do not match. Ask the recipient for a new one.'), fromField, { retryable: false });
+              return;
+            }
+            const fixedAmountSats = dest.amountSats || requestedSats;
+            const payerWalletId = payerFor(fixedAmountSats);
             const ownAddress = this.walletStore.getSparkAddress(payerWalletId);
             const problem = sparkInvoiceProblem(dest, {
               ownIdentityPublicKey: ownAddress
@@ -5319,7 +5336,7 @@ export default {
             }
 
             const payerBalance = this.walletBalanceOf(payerWalletId);
-            if (!this.paymentOnly && dest.amountSats > 0 && payerBalance !== null && dest.amountSats > payerBalance) {
+            if (!this.paymentOnly && fixedAmountSats > 0 && payerBalance !== null && fixedAmountSats > payerBalance) {
               resolved = false;
               this.failSendResolution(this.$t('Insufficient balance'), fromField);
               return;
@@ -5330,10 +5347,11 @@ export default {
               // The durable receiver identity — what contacts, transaction
               // linking, and the confirm sheet's recipient lookup use. The
               // single-use invoice string never leaks into any of them.
+              type: 'spark_invoice',
               sparkAddress: dest.receiverAddress,
               sparkInvoice: dest.invoice,
               sparkInvoiceExpiresAt: dest.expiresAt,
-              fixedAmountSats: dest.amountSats || 0,
+              fixedAmountSats,
               description: dest.memo || paymentData.description || '',
             };
           }
@@ -5493,6 +5511,12 @@ export default {
     returnToReview(reason) {
       this.$refs.sendSheetRef?.resetSlide();
       if (!reason || !this.pendingPayment) return;
+      if (reason === 'spark_request') {
+        this.cancelBrantaLookup();
+        this.pendingPayment.branta = { status: BRANTA_STATUS.NONE };
+        this.reviewNotice = this.$t('The payment request changed. Ask the recipient for a new one.');
+        return;
+      }
       if (reason === 'fee') {
         // The route costs more than the quote on the sheet: the new quote
         // replaces it there, and nothing is paid until it is confirmed.
@@ -6106,6 +6130,7 @@ export default {
     routeLabelForPendingPayment(p = this.pendingPayment) {
       if (!p) return null;
       if (p.bitcoinAddress)    return 'Bitcoin on-chain';
+      if (p.sparkInvoice)      return 'Spark invoice';
       if (p.sparkAddress)      return 'Spark transfer';
       if (p.arkadeAddress)     return 'Arkade transfer';
       if (p.invoice)           return 'BOLT11 invoice';
@@ -6328,6 +6353,9 @@ export default {
         // been open past the expiry, and sender pinning could only be
         // finally decided now that the wallet is connected.
         const dest = decodeSparkDestination(invoice);
+        if (dest.kind === 'address' || (dest.amountSats != null && dest.amountSats !== amount)) {
+          throw ownWordsError(this.$t('This payment code cannot be read.'));
+        }
         const ownAddress = await beforePaymentLeaves(provider.getSparkAddress());
         const problem = sparkInvoiceProblem(dest, {
           ownIdentityPublicKey: identityPublicKeyFromSparkAddress(ownAddress),
@@ -6339,6 +6367,7 @@ export default {
           // An encoded amount wins SDK-side; only free-amount invoices take
           // the amount from the sheet.
           amountSats: dest.amountSats > 0 ? null : amount,
+          onPreparedRoute: route => this.brantaReview().assertPrepared(payment, route),
           idempotencyKey,
         });
       }

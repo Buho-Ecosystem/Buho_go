@@ -1,5 +1,5 @@
 /** Public, read-only merchant checks. No destination/proof is logged or exported. */
-import { BrantaService } from '@branta-ops/branta'
+import { BrantaService, DestinationType } from '@branta-ops/branta'
 
 export const BRANTA_STATUS = Object.freeze({
   CHECKING: 'checking', VERIFIED: 'verified', TAMPERED: 'tampered', NONE: 'none',
@@ -12,10 +12,10 @@ export const BRANTA_ORIGINS = Object.freeze({
   Staging: 'https://staging.guardrail.branta.pro',
 })
 export function resolveBrantaEnvironment(env = {}) {
-  return env.DEV === true && env.VITE_BRANTA_ENVIRONMENT === 'Staging' ? 'Staging' : 'Production'
+  const configured = String(env.VITE_BRANTA_ENVIRONMENT ?? '').trim().toLowerCase()
+  return configured === 'staging' ? 'Staging' : 'Production'
 }
 export const BRANTA_ENVIRONMENT = resolveBrantaEnvironment({
-  DEV: import.meta.env?.DEV,
   VITE_BRANTA_ENVIRONMENT: import.meta.env?.VITE_BRANTA_ENVIRONMENT,
 })
 const PROOF = new Set(['branta_id', 'branta_secret'])
@@ -51,11 +51,14 @@ export function brantaLookupText(payment) {
   if (!payment) return null
   const raw = typeof payment.rawInput === 'string' ? payment.rawInput.trim() : ''
   if (hasBrantaParams(raw)) return raw
+  // Only the signed request is verifiable. Its reusable receiver address
+  // is kept separately for contact matching, never for a Branta lookup.
+  if (payment.sparkInvoice) return payment.sparkInvoice
   const invoice = String(payment.invoice || (payment.type === 'lightning_invoice' ? payment.data : '') || '')
     .replace(/^lightning:/i, '').trim()
   if (/^ln(bc|tb|bcrt)/i.test(invoice)) return invoice
   const ark = String(payment.arkadeAddress || (payment.type === 'arkade_address' ? payment.data : '') || '').trim()
-  return /^ark1/i.test(ark) ? ark : null
+  return /^t?ark1/i.test(ark) ? ark : null
 }
 
 /** HTTPS, exact configured Branta origin, credentials forbidden. Fragments stay device-local. */
@@ -77,15 +80,21 @@ export function brantaAvatar(verification) {
 export function sameBrantaDestination(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false
   // Bech32 and BOLT11 may be case folded; base58 and proof-bearing requests may not.
-  const foldable = /^(?:bc1|tb1|bcrt1|lnbc|lntb|lnbcrt|ark1|spark1|sparkt1)/i.test(a)
+  const foldable = /^(?:bc1|tb1|bcrt1|lnbc|lntb|lnbcrt|t?ark1|spark(?:t|s|rt|l)?1)/i.test(a)
   return foldable ? a.toLowerCase() === b.toLowerCase() : a === b
 }
+const BRANTA_TYPES = new Map([
+  ['bitcoin', DestinationType.BitcoinAddress],
+  ['lightning', DestinationType.Bolt11],
+  ['arkade', DestinationType.ArkAddress],
+  ['sparkInvoice', DestinationType.SparkInvoice],
+])
 export function matchesBrantaDestination(destination, target) {
   if (!target || destination?.isEncrypted !== false) return false
   if (!sameBrantaDestination(destination.value, target.value)) return false
   // The destination types Branta records. Any other rail is never a match.
-  const types = { bitcoin: 'bitcoin_address', lightning: 'bolt11', arkade: 'ark_address' }
-  return !!types[target.kind] && destination.type === types[target.kind]
+  const type = BRANTA_TYPES.get(target.kind)
+  return !!type && destination.type === type
 }
 function recordExpiry(payment) {
   // Missing TTL and explicit zero mean no expiry. The SDK coerces raw API
@@ -118,9 +127,10 @@ export function normalizeBrantaResult(result, target, options = {}) {
     && matched.some(match => destination.type === match.type && sameBrantaDestination(destination.value, match.value))
   const owners = list(result.payments).filter(payment => list(payment?.destinations).some(bound))
   const candidates = owners.map(payment => {
-    const child = cleanText(payment.childPlatform?.name)
+    const brand = payment.brand || payment.childPlatform
+    const child = cleanText(brand?.name)
     const name = child || cleanText(payment.platform)
-    const logo = child ? payment.childPlatform
+    const logo = child ? brand
       : { logoUrl: payment.platformLogoUrl, logoLightUrl: payment.platformLogoLightUrl }
     const expiresAt = recordExpiry(payment)
     if (expiresAt === undefined) return null
@@ -159,23 +169,46 @@ export function brantaReceiptOf(verification) {
   return Object.freeze({ name, logoUrl, logoLightUrl, description, checkedAt, environment, verifyUrl })
 }
 
+// SDK 4.8 reads the on-chain proof in a combined QR but ignores the
+// spark= parameter. Verify the untouched QR first, then the selected
+// invoice itself. The same destination ID must occur in both records.
+// Never promote a sibling Bitcoin match or send a reusable Spark address.
+async function verifyRequest(client, value, sparkInvoice, signal) {
+  const proof = await client.verify(value, undefined, signal)
+  if (!sparkInvoice || value === sparkInvoice || proof?.status !== 'match' || signal?.aborted) return proof
+  const target = { kind: 'sparkInvoice', value: sparkInvoice }
+  if (proof.matchedDestinations?.some(d => matchesBrantaDestination(d, target))) return proof
+  const ids = new Set()
+  for (const payment of proof.payments || []) {
+    if (!payment.destinations?.some(d => d.isEncrypted === false)) continue
+    for (const d of payment.destinations) {
+      if (d.type === DestinationType.SparkInvoice && d.id) ids.add(d.id)
+    }
+  }
+  if (!ids.size) return { status: 'unknown' }
+  const result = await client.verify(sparkInvoice, undefined, signal)
+  if (result?.status !== 'match') return result
+  const matches = result.matchedDestinations?.filter(d => matchesBrantaDestination(d, target)) || []
+  return matches.length && matches.every(d => ids.has(d.id)) ? result : { status: 'unknown' }
+}
+
 const services = new Map()
 const cache = new Map()
-/** SDK 4.4 returns match/unknown/tampered/incomplete (a verify that times out after 30 s is incomplete); transport errors are ordinary unavailable checks. */
+/** SDK 4.8 returns match/unknown/tampered/incomplete (a verify that times out after 30 s is incomplete); transport errors are ordinary unavailable checks. */
 export async function checkWithBranta({
-  qrText, signal, service: injected, environment = BRANTA_ENVIRONMENT, now = Date.now, fresh = false,
+  qrText, sparkInvoice = null, signal, service: injected, environment = BRANTA_ENVIRONMENT, now = Date.now, fresh = false,
 } = {}) {
   const value = typeof qrText === 'string' ? qrText.trim() : ''
   if (!value) return { status: 'unknown' }
   if (invalidBrantaInput(value)) return { status: 'tampered' }
   if (signal?.aborted) return { status: 'unknown' }
-  const key = `${environment}:${value}`
+  const key = JSON.stringify([environment, value, sparkInvoice])
   const cached = cache.get(key)
   if (!fresh && cached && now() - cached.at < BRANTA_MAX_AGE_MS) return cached.result
   try {
     if (!injected && !services.has(environment)) services.set(environment, new BrantaService({ environment }))
     const client = injected || services.get(environment)
-    const result = await client.verify(value, undefined, signal)
+    const result = await verifyRequest(client, value, sparkInvoice, signal)
     if (signal?.aborted) return { status: 'unknown' }
     if (!['match', 'unknown', 'tampered', 'incomplete'].includes(result?.status)) return { status: 'unknown' }
     if (result.status === 'match' || result.status === 'unknown') {
