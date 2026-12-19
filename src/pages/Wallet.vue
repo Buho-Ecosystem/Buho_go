@@ -1153,6 +1153,9 @@ export default {
      */
     openActionWouldInterrupt() {
       return this.paymentFlow?.active || this.isSendingPayment
+        // The sheets own their drafts. Hiding Send resets its text, and
+        // reopening Receive resets the amount, note and generated invoice.
+        || this.showSendModal || this.showReceiveModal
         || this.sendResolving || this.clipboardResolving
         || this.showSendSheet || this.showWithdrawSheet
         || this.showRequestMoney
@@ -3903,7 +3906,10 @@ export default {
 
       if (action.kind === 'pay') {
         const contact = findShortcutContact(this.addressBookStore.entries, action.contactId);
-        if (!contact) {
+        // A cached iOS menu item may outlive App lock or a contact edit.
+        const ios = Capacitor.getPlatform() === 'ios';
+        if (ios && this.walletStore.biometricsEnabled) return;
+        if (!contact || (ios && !this.addressBookStore.isEntryPayable(contact))) {
           this.$q.notify({ type: 'info', message: this.$t('This contact was removed'), timeout: 3000 });
           return;
         }
@@ -3927,8 +3933,6 @@ export default {
 
     /** Sheets an open action replaces: nothing in them is lost that the person cannot reopen. */
     closeSheetsForOpenAction() {
-      this.showSendModal = false;
-      this.showReceiveModal = false;
       this.showRedeemScanner = false;
       this.showWalletSwitcher = false;
       this.showMenu = false;

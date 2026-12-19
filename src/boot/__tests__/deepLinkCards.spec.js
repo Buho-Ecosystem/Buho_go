@@ -22,7 +22,7 @@ import { profileInvoiceFixture } from '../../../scripts/fixtures/profileInvoice.
 const NPUB = 'npub1az708q3kd9zy6z6f44zav5ygvdwelkzspf6mtusttx47lft2z38sghk0w7';
 const NPROFILE = 'nprofile1qqsw308nsgmxj3zdpdy663wk2zyx8mulmpgq5ad47g94n2l044dpgnchl3h4r';
 
-function harness({ activeWallet = null, kiosk = false, launchUrl = null, isReady } = {}) {
+function harness({ activeWallet = null, kiosk = false, paymentActive = false, launchUrl = null, isReady } = {}) {
   const listeners = {};
   const pushes = [];
   const notices = [];
@@ -42,12 +42,13 @@ function harness({ activeWallet = null, kiosk = false, launchUrl = null, isReady
     '../services/addressRequestIntake.js': { offerAddressRequest: () => false },
     '../services/nwcConnectionIntake.js': nwcIntake,
     '../services/openActionIntake.js': openActionIntake,
-    '../services/quickAccess.js': { reportShortcutUsed: (id) => shortcutsUsed.push(id) },
+    '../services/quickAccess.js': { listenForQuickActions: async fn => { listeners.quickAction = fn; }, reportShortcutUsed: (id) => shortcutsUsed.push(id) },
     '../providers/WalletFactory': {
       parsePaymentDestination: (input) => (input.startsWith('lightning:')
         ? { valid: true, type: input.startsWith('lightning:ln') ? 'lightning_invoice' : 'lightning_address', data: input.slice('lightning:'.length) }
         : { valid: false, type: 'unknown' }),
     },
+    '../stores/paymentFlow': { usePaymentFlowStore: () => ({ active: paymentActive }) },
     '../stores/wallet': { useWalletStore: () => walletStore },
     '../utils/walletHydration': { triggerWalletStoreHydration: () => {} },
     '../utils/nostrLookup': { classifyIdentifier: () => null },
@@ -74,6 +75,7 @@ function harness({ activeWallet = null, kiosk = false, launchUrl = null, isReady
     pushes, notices, walletStore, shortcutsUsed,
     start: () => module.exports.default({ router }),
     open: (url) => listeners.appUrlOpen({ url }),
+    quickAction: (url, time) => listeners.quickAction(url, time),
     advance: (ms) => { clock += ms; },
   };
 }
@@ -215,6 +217,13 @@ test('a Quick Settings tile or a launcher shortcut opens one screen on Home (#44
   assert.deepEqual(h.shortcutsUsed, ['pay-addr-1-x'], 'the launcher learns which shortcut was used');
   assert.equal(h.notices.length, 0, 'never "BuhoGO can\'t open this link"');
 
+  const paying = harness({ activeWallet: { id: 'w' }, paymentActive: true });
+  await paying.start();
+  paying.open('buhogo://open/contacts?src=shortcut');
+  await settle();
+  assert.equal(paying.walletStore.pendingOpenAction, undefined);
+  assert.deepEqual(paying.pushes, [], 'keep the contact payment on its current route');
+
   const kiosk = harness({ activeWallet: { id: 'w' }, kiosk: true });
   await kiosk.start();
   kiosk.open('buhogo://open/send?src=tile');
@@ -279,4 +288,60 @@ test('a locked kiosk never pays from a payment link', async () => {
   h.open(PAY_LINK);
   assert.equal(h.walletStore.pendingDeepLink, null);
   assert.deepEqual(h.pushes, []);
+});
+
+test('iOS shortcuts keep their original tap time and wait for unlock', async () => {
+  const h = harness({ activeWallet: { id: 'w' } });
+  setAppLocked(true);
+  try {
+    await h.start();
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    const time = Date.now();
+    h.quickAction('buhogo://open/contacts?src=shortcut', time);
+    await settle();
+    assert.deepEqual(h.pushes, []);
+    setAppLocked(false);
+    await settle();
+    assert.deepEqual(h.pushes, ['/wallet']);
+    assert.equal(h.walletStore.pendingOpenAction.receivedAt, time);
+    h.quickAction('buhogo://open/scan?src=shortcut', time - 121000);
+    await settle();
+    assert.equal(h.walletStore.pendingOpenAction.kind, 'contacts');
+    assert.equal(h.pushes.length, 1);
+  } finally {
+    resetAppLock();
+  }
+});
+
+test('all four iOS shortcuts use the same cold and warm intake and never create payment data', async () => {
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  setAppLocked(false);
+  try {
+    for (const screen of ['scan', 'receive', 'send', 'contacts']) {
+      const url = 'buhogo://open/' + screen + '?src=shortcut';
+      const h = harness({ activeWallet: { id: 'w' } });
+      await h.start();
+      h.quickAction(url, Date.now());
+      h.quickAction(url, Date.now());
+      await settle();
+      assert.equal(h.walletStore.pendingOpenAction.kind, screen);
+      assert.equal(h.walletStore.pendingDeepLink, null);
+      assert.deepEqual(h.pushes, ['/wallet']);
+      h.advance(routing.DEEP_LINK_DEDUPE_MS + 1);
+      h.quickAction(url, Date.now());
+      await settle();
+      assert.equal(h.pushes.length, 2);
+      for (const state of [{}, { activeWallet: { id: 'w' }, kiosk: true }]) {
+        const blocked = harness(state);
+        await blocked.start();
+        blocked.quickAction(url, Date.now());
+        await settle();
+        assert.equal(blocked.walletStore.pendingOpenAction, undefined);
+        assert.equal(blocked.walletStore.pendingDeepLink, null);
+        assert.deepEqual(blocked.pushes, []);
+      }
+    }
+  } finally {
+    resetAppLock();
+  }
 });

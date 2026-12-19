@@ -36,7 +36,8 @@ function harness(file, launchInput, kiosk = false) {
     } },
     '../services/nwcConnectionIntake.js': nwcIntake,
     '../services/openActionIntake.js': openActionIntake,
-    '../services/quickAccess.js': { reportShortcutUsed() {} },
+    '../services/quickAccess.js': { async listenForQuickActions() {}, reportShortcutUsed() {} },
+    '../stores/paymentFlow': { usePaymentFlowStore: () => ({ active: false }) },
     '../services/addressRequestIntake.js': { offerAddressRequest: input => {
       if (!isAddressRequest(input)) return false;
       session.open(input);

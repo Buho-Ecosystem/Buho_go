@@ -72,7 +72,7 @@ export default defineComponent({
     // ever opened. No-ops on kiosk devices.
     useAddressBookSync()
     // Quick Settings tiles and launcher shortcuts follow the app's state
-    // (wallet, kiosk mode, app lock, contacts, language). Android only.
+    // (wallet, kiosk mode, app lock, contacts, language) on Android and iOS.
     useQuickAccessSync()
     // Quick pay and "Last paid" follow the payments History lists as paid.
     useContactLastPaid()
