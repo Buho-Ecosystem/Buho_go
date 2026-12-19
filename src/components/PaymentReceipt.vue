@@ -58,6 +58,7 @@
             {{ t('Review another payment') }}
           </button>
           <button v-else type="button" @click="close">{{ t('Done') }}</button>
+          <button v-if="!paid && !draft" type="button" @click="$emit('support')">{{ t('Report a problem') }}</button>
         </footer>
       </section>
     </div>
@@ -76,6 +77,7 @@ import { formatFiatAmount, formatSatoshis } from '../utils/amountFormatting.js'
 import { lnurlDomain } from '../utils/addressUtils.js'
 import { SEEN } from '../services/trackedSend.js'
 
+defineEmits(['support'])
 const props = defineProps({ suspended: Boolean })
 const { proxy } = getCurrentInstance()
 const t = proxy.$t.bind(proxy)

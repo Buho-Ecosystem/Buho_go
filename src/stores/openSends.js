@@ -108,10 +108,10 @@ export const useOpenSendsStore = defineStore('openSends', {
     },
 
     /** The outcome is known: the record goes. */
-    close(id, state) {
+    close(id, state, { remember = true } = {}) {
       const record = this.sends.find(entry => entry.id === id);
       if (!record) return false;
-      if (state) this.resolved = [{ ...record, state }, ...this.resolved].slice(0, 20);
+      if (remember && state) this.resolved = [{ ...record, state }, ...this.resolved].slice(0, 20);
       this.sends = this.sends.filter((entry) => entry.id !== id);
       this._persist();
       return true;

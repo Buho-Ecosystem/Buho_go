@@ -111,8 +111,33 @@ export function buildSupportReport({ entries, period, now, app = {}, wallets = {
     'Times below are universal time (UTC).',
     '',
   ];
-  const lines = entries.map((entry) => `${universal(entry.at)}  ${entry.level.padEnd(5)}  ${entry.source.padEnd(8)}  ${entry.text}`);
-  return [...header, ...lines, ''].join('\n');
+  const describe = entry => {
+    const span = entry.count > 1
+      ? ' [first ' + universal(entry.first) + ', duration ' + Math.round((entry.at - entry.first) / 1000) + 's]'
+      : '';
+    return `${universal(entry.at)}  ${entry.level.padEnd(5)}  ${entry.source.padEnd(8)}  ${entry.text}${span}`;
+  };
+  const totals = { critical: 0, error: 0, warn: 0 };
+  let limited = 0;
+  let latestPayment;
+  let latestProblem;
+  for (const entry of entries) {
+    if (entry.source === 'send' || entry.source === 'receive') latestPayment = entry;
+    if (entry.text.startsWith('Further events suppressed')) limited += entry.count || 1;
+    if (Object.hasOwn(totals, entry.level)) {
+      totals[entry.level] += entry.count || 1;
+      latestProblem = entry;
+    }
+  }
+  const summary = [
+    'Summary',
+    `Critical  ${totals.critical}   Errors  ${totals.error}   Warnings  ${totals.warn}   Rate-limited events  ${limited}`,
+    ...(latestPayment ? ['Last payment event  ' + describe(latestPayment)] : []),
+    ...(latestProblem ? ['Last problem  ' + describe(latestProblem)] : []),
+    '',
+    'Timeline (UTC) · repeated events appear at their last occurrence',
+  ];
+  return [...header, ...summary, ...entries.map(describe), ''].join('\n');
 }
 
 /** The file's name: sorts by day, says what it is in a crowded folder, and carries its code. */

@@ -72,9 +72,10 @@ test('what stays is still a log line: codes, counts, times and plain words', () 
     'relay gave no answer (NO_ANSWER) after 3 tries',
     'sync: operator did not answer within 20 s',
     'request failed: 400 on /api/v1/payments',
-    'sent 2500 sats, fee 3, status Completed',
+    'status Completed',
     'unable to sync wallet, error again after connect',
   ]) assert.equal(cleanLogText(line), line)
+  assert.equal(cleanLogText('sent 2500 sats amount=9000'), 'sent [amount] amount=[removed]')
   // A payment request says what it was; two lines about one hash can still be matched.
   assert.match(cleanLogText(`invoice ${SECRETS['a payment request']} expired`), /^invoice lnbc…\(\d+ chars\) expired$/)
   const [first, second, other] = [`paid ${HEX_KEY}`, `settled ${HEX_KEY.toUpperCase()}`, `paid ${HEX_KEY.replace('9f', 'aa')}`].map(cleanLogText)

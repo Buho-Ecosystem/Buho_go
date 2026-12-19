@@ -294,6 +294,17 @@
         </template>
       </SettingsSection>
 
+      <SettingsSection v-if="!walletStore.isKioskRestricted">
+        <SettingsRow
+          icon="tabler:lifebuoy"
+          :tile="TILE.gray"
+          :label="$t('Report a problem')"
+          data-audit="settings-support-log"
+          @click="showSupportLog = true"
+        />
+        <template #footer>{{ $t('When something goes wrong, you can send us what happened.') }}</template>
+      </SettingsSection>
+
       <!-- ─────────────── ADVANCED ───────────────
            Exchange rates, the business check and removing wallets, on their
            own page so reaching them is already deliberate. -->
@@ -391,13 +402,6 @@
               @click="openExchangeRates"
             />
             <template #footer>{{ $t('Where BuhoGO gets Bitcoin prices.') }}</template>
-          </SettingsSection>
-
-          <!-- The log a person can hand to support. In Advanced, so reaching
-               it is already deliberate. -->
-          <SettingsSection>
-            <SettingsRow icon="tabler:lifebuoy" :label="$t('Log for support')" data-audit="settings-support-log" @click="showSupportLog = true" />
-            <template #footer>{{ $t('When something goes wrong, you can send us what happened.') }}</template>
           </SettingsSection>
 
           <!-- The existing device preference, with a short description.

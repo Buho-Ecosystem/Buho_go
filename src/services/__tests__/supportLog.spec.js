@@ -1,7 +1,7 @@
 /** The support log: kept across restarts, bounded by rotation, never in the way (services/supportLog.js). */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CHANNEL_SEGMENTS, createSupportLog, FLUSH_MS, MAX_AGE_MS, SDK_FLUSH_MS, SEGMENT_CHARS, SUPPORT_LOG_PREFIX } from '../supportLog.js'
+import { CHANNEL_SEGMENTS, createSupportLog, FLUSH_MS, MAX_AGE_MS, SDK_FLUSH_MS, SEGMENT_BYTES, SUPPORT_LOG_PREFIX } from '../supportLog.js'
 
 function memory({ quota = Infinity } = {}) {
   const data = new Map()
@@ -59,16 +59,16 @@ test('the log never grows past its budget: the oldest segment goes, the newest l
   const storage = memory(), time = clock()
   const log = open(storage, time)
   const line = number => `line ${String(number).padStart(6, '0')} ${'x'.repeat(180)}`
-  for (let number = 0; number < 4000; number += 1) { log.record('spark', 'info', line(number)); time.advance(10) }
+  for (let number = 0; number < 6000; number += 1) { log.record('spark', 'info', line(number)); time.advance(200) }
   log.flush()
-  const budget = CHANNEL_SEGMENTS.app * SEGMENT_CHARS
+  const budget = CHANNEL_SEGMENTS.app * SEGMENT_BYTES
   const kept = [...storage.data.entries()].filter(([name]) => name.startsWith(`${SUPPORT_LOG_PREFIX}:app:`))
   assert.ok(kept.length <= CHANNEL_SEGMENTS.app, `${kept.length} segments`)
   assert.ok(kept.reduce((sum, [, value]) => sum + value.length, 0) <= budget)
-  for (const [, value] of kept) assert.ok(value.length <= SEGMENT_CHARS)
+  for (const [, value] of kept) assert.ok(value.length <= SEGMENT_BYTES)
   const entries = open(storage, time).read()
-  assert.equal(entries.at(-1).text, line(3999), 'the newest line is there')
-  assert.ok(entries.length > 300 && entries.length < 4000)
+  assert.equal(entries.at(-1).text, line(5999), 'the newest line is there')
+  assert.ok(entries.length > 300 && entries.length < 6000)
   // Whole and in order: no line cut in half, none out of place.
   entries.forEach((entry, index) => { if (index) assert.equal(Number(entry.text.slice(5, 11)), Number(entries[index - 1].text.slice(5, 11)) + 1) })
 })
@@ -83,7 +83,7 @@ test('a talkative SDK never pushes out the app\'s own record', () => {
   const entries = open(storage, time).read()
   assert.equal(entries.filter(entry => entry.source === 'send').length, 1, 'the payment')
   assert.equal(entries.filter(entry => entry.level === 'warn').length, 1, 'and the SDK\'s own warning')
-  const most = Object.values(CHANNEL_SEGMENTS).reduce((sum, count) => sum + count, 0) * SEGMENT_CHARS
+  const most = Object.values(CHANNEL_SEGMENTS).reduce((sum, count) => sum + count, 0) * SEGMENT_BYTES
   assert.ok(storage.size() <= most + 200, 'the whole log has a ceiling')
   // An SDK warning is not the app's emergency: it waits with the SDK's other lines, and never past SDK_FLUSH_MS.
   const calm = memory(), later = clock()
@@ -143,7 +143,7 @@ test('what is older than the log keeps is dropped when the app starts', () => {
   log.flush()
   const texts = open(storage, time).read().map(entry => entry.text)
   assert.ok(texts.includes('new 2'))
-  assert.ok(texts.filter(text => text.startsWith('old')).length < 60, 'only what shares a segment with newer lines is left')
+  assert.ok(texts.filter(text => text.startsWith('old')).length === 0, 'even expired lines in a mixed segment are gone')
 })
 
 test('clear empties it for good, and it goes on writing afterwards', () => {
@@ -175,10 +175,10 @@ test('it never throws: no storage, a full one, a broken one, damaged contents', 
   inMemory.record('app', 'error', 'kept in memory')
   assert.equal(inMemory.read().length, 1)
   // A storage with little room: the oldest lines make way and the newest are written.
-  const small = memory({ quota: 3 * SEGMENT_CHARS })
+  const small = memory({ quota: 3 * SEGMENT_BYTES })
   const squeezed = open(small, time)
-  for (let number = 0; number < 2000; number += 1) squeezed.record('app', 'warn', `tight ${number} ${'w'.repeat(200)}`)
-  assert.ok(small.size() <= 3 * SEGMENT_CHARS)
+  for (let number = 0; number < 2000; number += 1) { squeezed.record('app', 'warn', `tight ${number} ${'w'.repeat(200)}`); time.advance(200) }
+  assert.ok(small.size() <= 3 * SEGMENT_BYTES)
   assert.equal(open(small, time).read().at(-1).text.startsWith('tight 1999'), true)
   // A storage that refuses everything.
   const broken = { getItem() { throw new Error('denied') }, setItem() { throw new Error('denied') }, removeItem() { throw new Error('denied') } }
@@ -190,4 +190,71 @@ test('it never throws: no storage, a full one, a broken one, damaged contents', 
   damaged.data.set(`${SUPPORT_LOG_PREFIX}:app:0`, `garbage\n${(1_800_000_000_000).toString(36)}\tinfo\tspark\twallet a41f9c connected\n\t\t\t`)
   assert.deepEqual(open(damaged, time).read().map(entry => entry.text), ['wallet a41f9c connected'])
   assert.doesNotThrow(() => open({ ...memory(), getItem: () => '{not json' }, time).record('app', 'info', 'x'))
+})
+
+test('alternating errors preserve the payment, first and last times, counts and a bounded number of writes', () => {
+  const storage = memory(), time = clock()
+  const log = open(storage, time)
+  const start = time.now()
+  log.record('send', 'warn', 'payment not confirmed')
+  for (let i = 0; i < 10_000; i++) {
+    log.record('network', 'error', i % 2 ? 'offline' : 'timed out')
+    time.advance(10)
+  }
+  log.flush()
+  const entries = open(storage, time).read()
+  assert.equal(entries.length, 3)
+  assert.equal(entries[0].source, 'send')
+  assert.equal(entries[1].first, start)
+  assert.equal(entries[1].at, start + 99980)
+  assert.equal(entries[1].count, 5000)
+  assert.equal(entries[2].count, 5000)
+  assert.ok(storage.writes < 60, storage.writes + ' writes')
+})
+
+test('different messages from a noisy component are counted without silencing other sources or severities', () => {
+  const storage = memory(), time = clock()
+  const log = open(storage, time)
+  for (let i = 0; i < 10000; i++) log.record('relay', 'warn', 'attempt ' + i)
+  log.record('sync', 'warn', 'sync delayed')
+  log.record('relay', 'critical', 'stopped')
+  log.record('action', 'info', 'History opened')
+  log.flush()
+  const events = open(storage, time).read()
+  assert.equal(events.filter(e => e.source === 'relay' && e.level === 'warn').length, 61)
+  assert.equal(events.find(e => e.text.startsWith('Further events')).count, 9940)
+  assert.deepEqual(events.slice(-3).map(e => e.text), ['sync delayed', 'stopped', 'History opened'])
+})
+
+test('startup protects the previous session even after rotation, with no duplicates, and expiry includes the snapshot', () => {
+  const storage = memory(), time = clock()
+  const first = open(storage, time)
+  first.record('app', 'critical', 'problem before restart')
+  const log = open(storage, time)
+  log.protectPrevious()
+  assert.equal(log.read().length, 1)
+  for (let i = 0; i < 1800; i++) {
+    time.advance(200)
+    log.record('app', 'critical', i + ' ' + 'ä'.repeat(350))
+  }
+  log.flush()
+  const regular = [...storage.data].filter(([key]) => key.includes(':critical:')).map(([, value]) => value)
+  assert.ok(regular.every(segment => Buffer.byteLength(segment) <= SEGMENT_BYTES))
+  assert.ok(!regular.join('').includes('before restart'))
+  assert.equal(log.read().filter(e => e.text.includes('before restart')).length, 1)
+  time.advance(MAX_AGE_MS + 1)
+  log.prune()
+  assert.deepEqual(log.read(), [])
+  assert.ok(![...storage.data.values()].join('').includes('before restart'))
+  assert.ok(Object.values(CHANNEL_SEGMENTS).reduce((a, b) => a + b, 0) * SEGMENT_BYTES + 1_000_000 <= 10_000_000)
+})
+
+test('an older three-channel index can acquire new categories without losing them on restart', () => {
+  const storage = memory(), time = clock()
+  storage.setItem(SUPPORT_LOG_PREFIX + ':index', JSON.stringify({ app: { first: 0, last: 0 } }))
+  const log = open(storage, time)
+  log.record('action', 'info', 'History opened')
+  log.record('receive', 'info', 'Invoice created')
+  log.record('send', 'warn', 'payment not confirmed')
+  assert.deepEqual(open(storage, time).read().map(e => e.source), ['action', 'receive', 'send'])
 })
