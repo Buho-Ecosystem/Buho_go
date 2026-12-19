@@ -23,7 +23,18 @@ import tillCodes from './tillCodes.js';
 import kioskPos from './kioskPos.js';
 import settingsLayout from './settingsLayout.js';
 import contacts from './contacts.js';
+import contactDestinations from './contactDestinations.js';
+import sendDestinations from './sendDestinations.js';
+import transferDestinations from './transferDestinations.js';
 export default {
+  ...contactDestinations,
+  "This payment has not appeared in History yet.": "This payment has not appeared in History yet.",
+  ...sendDestinations,
+  ...transferDestinations,
+  "Saved Bitcoin address": "Saved Bitcoin address",
+  "View receipt": "View receipt",
+  "View history": "View history",
+
   ...lightningAddress,
   ...emoji,
   ...brantaReview,

@@ -57,7 +57,7 @@
 
             <div class="iform-seclabel at-seclabel">{{ $t('To') }}</div>
             <div class="iform-group">
-              <button type="button" class="iform-line" @click="push('destination')">
+              <button type="button" class="iform-line" @click="openDestination">
                 <template v-if="draft.destination">
                   <span class="iform-line-tile at-dest-tile">
                     <WalletBrandMark v-if="destinationWallet" :type="destinationWallet.type" :size="16" color="currentColor" />
@@ -174,10 +174,7 @@
             <div v-if="candidate" class="iform-group at-candidate">
               <div class="iform-line">
                 <span class="iform-line-tile at-dest-tile"><Icon :icon="destinationIcon(candidate)" width="17" height="17" /></span>
-                <span class="iform-line-label">
-                  {{ destinationText(candidate) }}
-                  <small>{{ destinationDetail(candidate) }}</small>
-                </span>
+                <span class="iform-line-label">{{ destinationText(candidate) }}</span>
                 <q-spinner v-if="candidateState === 'checking'" size="18px" class="at-check" />
               </div>
             </div>
@@ -200,12 +197,12 @@
             <template v-if="contactDestinations.length">
               <div class="iform-seclabel at-seclabel">{{ $t('Contacts') }}</div>
               <div class="iform-group">
-                <button v-for="c in contactDestinations" :key="c.entry.id || c.destination.address" type="button" class="iform-line" @click="choose(c.destination)">
-                  <ContactAvatar class="at-contact-avatar" :entry="c.entry" />
-                  <span class="iform-line-label">
-                    {{ c.entry.name }}
-                    <small>{{ destinationText({ ...c.destination, name: '' }) }}</small>
+                <button v-for="c in contactDestinations" :key="c.entry.id || c.destination.address" type="button" class="iform-line" @click="choose(c.destination, duplicateIds.has(c.entry.id))">
+                  <span class="at-contact">
+                    <ContactAvatar class="at-contact-avatar" :entry="c.entry" />
+                    <ContactPaymentBadge :entry="c.entry" :size="16" />
                   </span>
+                  <span class="iform-line-label">{{ c.label }}</span>
                   <Icon v-if="isChosen(c.destination)" icon="tabler:check" width="18" height="18" class="at-check" />
                 </button>
               </div>
@@ -236,6 +233,18 @@
       </template>
     </div>
   </q-dialog>
+  <PaymentAddressSheet
+    v-if="draft.destination?.address"
+    :key="draft.destination.address"
+    v-model="addressOpen"
+    :address="draft.destination.address"
+    :address-type="draft.destination.kind"
+    :title="$t('Transfer destination')"
+  >
+    <template #actions>
+      <button type="button" class="at-change" @click="changeDestination">{{ $t('Change Destination') }}</button>
+    </template>
+  </PaymentAddressSheet>
 </template>
 
 <script>
@@ -244,6 +253,8 @@ import { formatNumber } from '../../utils/amountFormatting.js';
 import AmountKeypad from '../AmountKeypad.vue';
 import QrScanSheet from '../QrScanSheet.vue';
 import WalletBrandMark from '../WalletBrandMark.vue';
+import ContactPaymentBadge from '../AddressBook/ContactPaymentBadge.vue';
+import PaymentAddressSheet from '../PaymentAddressSheet.vue';
 import ContactAvatar from '../AddressBook/ContactAvatar.vue';
 import { useWalletStore } from '../../stores/wallet';
 import { useAutoWithdrawStore } from '../../stores/autoWithdraw';
@@ -264,13 +275,14 @@ import {
   thresholdSuggestions,
   transferAmount,
 } from '../../utils/autoTransfer.js';
+import { contactDisplayName, duplicateContactIds } from '../../utils/contactDisplay.js';
 import { destinationLabel, formatRuleAmount, formatSats, reasonText } from '../../utils/autoTransferCopy.js';
 
 const emptyDraft = () => ({ walletId: null, threshold: null, keep: null, destination: null, feeSpeed: 'medium' });
 
 export default {
   name: 'AutoTransferSheet',
-  components: { Icon, AmountKeypad, QrScanSheet, WalletBrandMark, ContactAvatar },
+  components: { Icon, AmountKeypad, QrScanSheet, WalletBrandMark, ContactAvatar, ContactPaymentBadge, PaymentAddressSheet },
   props: {
     modelValue: { type: Boolean, default: false },
     /** The wallet whose rule is edited, or the one a new rule starts with. */
@@ -296,6 +308,7 @@ export default {
       candidateAttempt: 0,
       // What the address read in this sheet takes: { address, minSats, maxSats }.
       addressLimits: null,
+      addressOpen: false,
       scanning: false,
       saving: false,
     };
@@ -435,9 +448,12 @@ export default {
         if (!read) continue;
         const destination = { ...read, name: entry.name };
         if (destinationProblem({ source: this.wallet, destination, wallets: this.walletStore.wallets })) continue;
-        out.push({ entry, destination });
+        out.push({ entry, destination, label: contactDisplayName(entry, this.ctx.t) });
       }
-      return out.sort((a, b) => a.entry.name.localeCompare(b.entry.name));
+      return out.sort((a, b) => a.label.localeCompare(b.label));
+    },
+    duplicateIds() {
+      return duplicateContactIds(this.contactDestinations.map(c => c.entry), this.ctx.t);
     },
     candidateMessage() {
       if (!this.candidateState) return '';
@@ -466,6 +482,8 @@ export default {
         : { ...emptyDraft(), walletId: startWallet };
     },
     reset() {
+      this.candidateAttempt++;
+      this.addressOpen = false;
       this.view = 'rule';
       this.candidate = null;
       this.candidateState = null;
@@ -488,6 +506,7 @@ export default {
       this.view = view;
     },
     pop() {
+      this.candidateAttempt++;
       this.view = 'rule';
     },
 
@@ -505,6 +524,14 @@ export default {
     compact(sats) {
       return formatNumber(sats, { compact: true });
     },
+    openDestination() {
+      if (this.draft.destination?.address) this.addressOpen = true;
+      else this.push('destination');
+    },
+    changeDestination() {
+      this.addressOpen = false;
+      this.push('destination');
+    },
     destinationText(destination) {
       return destinationLabel(destination, this.ctx);
     },
@@ -514,10 +541,6 @@ export default {
           ? this.$t('My wallet · free')
           : this.$t('My wallet');
       }
-      if (destination.name) return destinationLabel({ ...destination, name: '' }, this.ctx);
-      if (destination.kind === DESTINATION_KIND.BITCOIN) return this.$t('Bitcoin address');
-      if (destination.kind === DESTINATION_KIND.SPARK) return this.$t('Spark address');
-      if (destination.kind === DESTINATION_KIND.ARKADE) return this.$t('Arkade address');
       return '';
     },
     destinationIcon(destination) {
@@ -577,16 +600,20 @@ export default {
       if (!current || current.kind !== destination.kind) return false;
       return destination.kind === DESTINATION_KIND.WALLET ? current.walletId === destination.walletId : current.address === destination.address;
     },
-    choose(destination) {
+    choose(destination, duplicate = false) {
+      const replacing = this.draft.destination && !this.isChosen(destination);
       this.draft.destination = destination;
       this.pop();
+      // Inspect a replacement or ambiguous name before returning to the editor.
+      if ((replacing || duplicate) && destination.address) this.addressOpen = true;
     },
     async paste() {
+      const attempt = ++this.candidateAttempt;
       let text = '';
       try {
         text = await readClipboardCrossPlatform();
       } catch { /* nothing to read */ }
-      await this.takeText(text);
+      if (attempt === this.candidateAttempt) await this.takeText(text);
     },
     /** A pasted or scanned destination: recognized, allowed, and for a Lightning address, answering. */
     async takeText(text) {
@@ -605,7 +632,7 @@ export default {
       }
       if (read.kind === DESTINATION_KIND.LIGHTNING) {
         this.candidateState = 'checking';
-        const problem = await this.lightningAddressProblem(read.address);
+        const problem = await this.lightningAddressProblem(read.address, attempt);
         if (attempt !== this.candidateAttempt) return;
         if (problem) {
           this.candidateState = problem;
@@ -622,7 +649,7 @@ export default {
      * give when a transfer runs. An address that can be paid also says how
      * much it takes at a time, which the rule is then held against.
      */
-    async lightningAddressProblem(address) {
+    async lightningAddressProblem(address, attempt) {
       if (!lightningAddressUrl(address)) return 'silent';
       try {
         // The check a transfer makes, so an address accepted here is one the
@@ -630,7 +657,7 @@ export default {
         const { payRequest } = await fetchAddressPayRequest(address, { timeoutMs: 8000 });
         const asks = readPayerRequest(payRequest?.payerData);
         if (asks.identifierRequired || asks.unmetRequired.length) return 'details';
-        this.addressLimits = { address, ...payRequestLimits(payRequest) };
+        if (attempt === this.candidateAttempt) this.addressLimits = { address, ...payRequestLimits(payRequest) };
         return null;
       } catch {
         return 'silent';
@@ -707,5 +734,7 @@ body.body--dark .at-warn { color: #F5C451; }
   cursor: pointer;
 }
 .at-candidate { margin-bottom: 2px; }
+.at-change { min-height: 44px; width: 100%; background: none; border: 0; color: var(--brand-accent-text); font-weight: 650; cursor: pointer; }
+.at-contact { display: inline-flex; position: relative; flex-shrink: 0; }
 .at-contact-avatar { width: 32px; height: 32px; flex-shrink: 0; }
 </style>

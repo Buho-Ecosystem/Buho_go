@@ -90,6 +90,12 @@ try {
     await shot(`receive-${dark ? 'dark' : 'light'}`);
     await page.locator('.receive-card .cta').nth(1).click();
     await page.locator('.copy-menu').waitFor();
+    const options = page.locator('.copy-menu .copy-option');
+    const names = (await options.allTextContents()).map(text => text.trim());
+    assert.equal(names[0], 'Payment request');
+    assert.ok(names.includes('Bitcoin address') && names.includes('Arkade address'));
+    assert.ok(names.every(name => ['Payment request', 'Lightning invoice', 'Bitcoin address', 'Arkade address'].includes(name)));
+    assert.equal(await options.locator('.copy-option-mark').count(), names.length);
     await shot(`copy-${dark ? 'dark' : 'light'}`);
     await page.locator('.copy-menu .q-item').filter({ hasText: 'Payment request' }).click();
     assert.match(await page.evaluate(() => window.copiedText), /amount=0\.000021/);

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
 import * as Vue from 'vue';
+import * as transferCopy from '../../utils/autoTransferCopy.js';
 import * as merchantUtils from '../../utils/kioskMerchant.js';
 import * as kioskDiscount from '../../utils/kioskDiscount.js';
 import * as kioskIcons from '../../utils/kioskIcons.js';
@@ -55,7 +56,7 @@ async function mountOwner(ctx, { enabled = true, setupCompleted = enabled, walle
     '../utils/walletNames.js': { walletTypeLabel: value => value.type },
     '../utils/fiatCurrencies.js': { SELECTABLE_FIAT_CURRENCIES: ['EUR', 'USD'] },
     '../utils/kioskMerchant.js': merchantUtils, '../utils/kioskIcons.js': kioskIcons, '../components/kiosk/KioskIconPicker.vue': {}, '../utils/kioskDiscount.js': kioskDiscount, '../utils/kioskDiscountLabel.js': kioskDiscountLabel, '../components/kiosk/KioskProductDiscountFields.vue': {},
-    '../utils/autoTransferCopy.js': { destinationLabel: () => '', statusText: () => ({ text: '' }) },
+    '../utils/autoTransferCopy.js': transferCopy,
     '../directives/balanceUpdating.js': { default: {} },
   };
   const module = { exports: {} };
@@ -226,4 +227,20 @@ test('a wallet removed during PIN setup is not announced ready or enabled', asyn
   assert.equal(vm.setupStep, 'defaults');
   assert.equal(vm.firstPin, '');
   assert.equal(calls.some(call => call[0] === 'enable'), false);
+});
+
+test('register payouts show the destination on demand and preserve failure warnings', async ctx => {
+  const { vm } = await mountOwner(ctx);
+  const rule = Vue.reactive({ destination: { kind: 'bitcoin', address: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh' }, enabled: true, threshold: { sats: 200000 }, events: [] });
+  vm.autoTransfer.getConfig = () => rule;
+  assert.equal(vm.transferDestination, 'External Bitcoin address');
+  assert.equal(vm.transferStatus, '');
+  vm.openTransferDestination();
+  assert.equal(vm.payoutAddressOpen, true);
+  assert.equal(vm.autoTransferOpen, false);
+  vm.editTransferRule();
+  assert.equal(vm.payoutAddressOpen, false);
+  assert.equal(vm.autoTransferOpen, true);
+  rule.events.push({ outcome: 'failed', reason: 'offline' });
+  assert.equal(vm.transferStatus, "Couldn't send");
 });

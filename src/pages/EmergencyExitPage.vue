@@ -91,7 +91,7 @@
 
         <template v-if="exit.stage === 'done'">
           <IdentityGroup :title="$t('Where the money is now')" :footer="spendHint">
-            <IdentityRow :label="exit.destination.address" mono-label wrap :interactive="false" :chevron="false" />
+            <IdentityRow :label="$t('View Bitcoin address')" icon="tabler:currency-bitcoin" @click="showExitAddress = true" />
             <IdentityRow :label="$t('Copy address')" icon="tabler:copy" :chevron="false" @click="copyText(exit.destination.address)" />
             <IdentityRow :label="$t('View on mempool.space')" icon="tabler:external-link" :chevron="false" @click="openExplorer" />
           </IdentityGroup>
@@ -145,6 +145,7 @@
       </q-card>
     </q-dialog>
 
+    <PaymentAddressSheet v-if="exit?.destination?.address" v-model="showExitAddress" :address="exit.destination.address" address-type="bitcoin" />
     <q-dialog v-model="destinationOpen" position="bottom" :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'">
       <q-card class="identity-surface exit-destination" :class="$q.dark.isActive ? 'card_dark_style' : 'card_light_style'">
         <div class="sheet-grab" aria-hidden="true"><span></span></div>
@@ -182,6 +183,7 @@ import { Icon } from '@iconify/vue';
 import VueQrcode from '@chenfengyuan/vue-qrcode';
 import IdentityNav from '../components/identity/IdentityNav.vue';
 import IdentityGroup from '../components/identity/IdentityGroup.vue';
+import PaymentAddressSheet from '../components/PaymentAddressSheet.vue';
 import IdentityRow from '../components/identity/IdentityRow.vue';
 import HowExitWorksSheet from '../components/exit/HowExitWorksSheet.vue';
 import { useWalletStore } from '../stores/wallet';
@@ -212,7 +214,7 @@ const BLOCK_MS = 10 * 60 * 1000;
  */
 export default {
   name: 'EmergencyExitPage',
-  components: { Icon, VueQrcode, IdentityNav, IdentityGroup, IdentityRow, HowExitWorksSheet },
+  components: { Icon, VueQrcode, IdentityNav, IdentityGroup, IdentityRow, PaymentAddressSheet, HowExitWorksSheet },
   setup() {
     return { wallet: useWalletStore(), kits: useExitKitStore(), exits: useEmergencyExitStore() };
   },
@@ -223,6 +225,7 @@ export default {
       startError: '',
       confirmOpen: false,
       destinationOpen: false,
+      showExitAddress: false,
       destinationInput: '',
       destinationError: '',
       savingDestination: false,

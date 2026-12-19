@@ -45,7 +45,7 @@
            previous one can never land on it. Every other route renders as
            before. -->
       <router-view v-slot="{ Component, route }">
-        <component :is="Component" :key="route.path.startsWith('/transaction/') ? route.fullPath : undefined" />
+        <component :is="Component" :key="route.path.startsWith('/transaction/') || route.path === '/transactions' ? route.fullPath : undefined" />
       </router-view>
       <ContactPaymentHost :suspended="paymentSuspended" />
     </q-page-container>

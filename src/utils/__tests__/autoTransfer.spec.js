@@ -183,20 +183,53 @@ test('suggested amounts are the next round steps above the balance', () => {
 
 // ---- The words (utils/autoTransferCopy.js) ---------------------------------
 
-import { attentionCopy, destinationLabel, eventRow, formatRuleAmount, reasonText, ruleSentence, statusText, whenText } from '../autoTransferCopy.js';
+import { attentionCopy, destinationLabel, eventRow, formatRuleAmount, reasonText, statusText, transferCaption, transferSummary, whenText } from '../autoTransferCopy.js';
 import { formatFiatAmount } from '../amountFormatting.js';
 
 const t = (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? name);
 const ctx = { t, locale: 'en-US', bip177: false, wallets: [shop, savings], now: 10_000_000 };
 
-test('a rule reads as one sentence, in the units it was typed in', () => {
-  const rule = { threshold: { sats: 500_000 }, keep: { fiat: 50, currency: 'USD' }, destination: { kind: 'wallet', walletId: 'savings' } };
-  assert.equal(ruleSentence(rule, 'Shop', ctx), 'When Shop holds more than 500,000\u00a0sats, move everything above $50.00 to Savings.');
-  assert.equal(ruleSentence({ ...rule, keep: null }, 'Shop', ctx), 'When Shop holds more than 500,000\u00a0sats, move everything to Savings.');
+test('a rule summary preserves the units and amount it was typed in', () => {
+  assert.equal(formatRuleAmount({ sats: 500_000 }, ctx), '500,000\u00a0sats');
+  assert.equal(formatRuleAmount({ fiat: 50, currency: 'USD' }, ctx), '$50.00');
+  assert.equal(formatRuleAmount(null, ctx), '');
   assert.equal(formatRuleAmount({ sats: 1234 }, { bip177: true }), '₿\u00a01,234');
   assert.equal(formatRuleAmount({ fiat: 500, currency: 'EUR' }), formatFiatAmount(500, 'EUR'), 'written by the one formatter, as the phone writes money');
-  assert.equal(destinationLabel({ kind: 'bitcoin', address: BTC }), 'bc1qxy2k…hx0wlh');
-  assert.equal(destinationLabel({ kind: 'lightning', address: LN, name: 'Satoshi' }), 'Satoshi');
+});
+
+test('rule lists and notices name the route without showing raw payment identifiers', () => {
+  const d = { kind: 'bitcoin', address: BTC };
+  assert.equal(destinationLabel(d, ctx), 'Bitcoin address');
+  assert.equal(destinationLabel({ ...d, name: BTC }, ctx), 'Bitcoin address');
+  assert.equal(destinationLabel(d, { ...ctx, kiosk: true }), 'External Bitcoin address');
+  assert.equal(destinationLabel({ kind: 'lightning', address: LN }, ctx), LN);
+  assert.equal(destinationLabel({ kind: 'wallet', walletId: savings.id }, ctx), 'Savings');
+  assert.equal(destinationLabel({ kind: 'lightning', address: LN, name: 'Satoshi' }, ctx), 'Satoshi');
+  assert.equal(transferSummary(d, ctx), 'To Bitcoin address · …hx0wlh');
+  assert.equal(transferSummary({ ...d, name: 'Kitchen' }, ctx), 'To Kitchen');
+  assert.equal(transferCaption({ walletId: shop.id, destinationName: BTC }, ctx), 'From Shop to a Bitcoin address');
+  assert.equal(transferCaption({ walletId: shop.id, destinationName: 'Savings' }, ctx), 'From Shop to Savings');
+  assert.equal(transferCaption({ walletId: 'removed', destinationName: BTC }, ctx), 'To a Bitcoin address');
+});
+
+test('a failed transfer names the source and an uncertain one never invites retry', () => {
+  const source = { walletName: 'Shop', balanceSats: 1200 };
+  const failed = { outcome: 'failed', reason: 'offline' };
+  const rule = { enabled: true, destination: { kind: 'bitcoin', address: BTC }, events: [failed] };
+  const copy = attentionCopy(rule, source, ctx);
+  assert.equal(copy.line, 'Auto-Transfer failed · Shop');
+  assert.equal(copy.title, 'Transfer failed');
+  assert.equal(copy.canRetry, true);
+  const event = { outcome: 'failed', reason: 'unconfirmed' };
+  for (const pausedReason of [null, PAUSED.FAILURES]) {
+    const pending = { ...rule, events: [event], enabled: !pausedReason, pausedReason };
+    const uncertain = attentionCopy(pending, source, ctx);
+    assert.equal(uncertain.canRetry, false);
+    assert.equal(uncertain.title, 'Transfer not confirmed');
+    assert.doesNotMatch(uncertain.text, /bc1|stays|failed/i);
+    assert.equal(statusText(pending, ctx).text, uncertain.title);
+    assert.equal(eventRow(event, ctx).title, uncertain.title);
+  }
 });
 
 test('a status is a few words; times are relative and translated', () => {
@@ -251,6 +284,7 @@ test('Home and Recent describe an unknown run without promising a balance or inv
   const copy = attentionCopy(rule, { walletName: 'Shop', balanceSats: 15962 }, ctx);
   assert.equal(copy.canRetry, false);
   assert.equal(copy.sendId, 'run');
+  assert.equal(copy.line, 'Auto-Transfer not confirmed · Shop');
   assert.match(copy.text, /Check History/);
   assert.doesNotMatch(JSON.stringify(copy), /failed|stays|15,962|couldn.t/i);
   assert.equal(statusText(rule, ctx).text, 'Transfer not confirmed');

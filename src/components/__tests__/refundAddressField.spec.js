@@ -24,6 +24,7 @@ import { transformSync } from 'esbuild'
 import * as Vue from 'vue'
 import * as ServerRenderer from 'vue/server-renderer'
 import * as amountFormatting from '../../utils/amountFormatting.js'
+import * as paymentDestination from '../../utils/paymentDestination.js'
 import * as payingWallets from '../../utils/payingWallets.js'
 import * as refundAddress from '../../utils/refundAddress.js'
 import * as lud18 from '../../utils/lud18.js'
@@ -44,6 +45,7 @@ const deps = {
   '../stores/wallet': { useWalletStore: () => walletState },
   '../providers/WalletFactory': { WALLET_TYPE_LABELS: { spark: 'Spark', nwc: 'NWC', lnbits: 'LNbits', arkade: 'Arkade' } },
   '../utils/amountFormatting.js': amountFormatting,
+  '../utils/paymentDestination.js': paymentDestination,
   '../utils/payingWallets.js': payingWallets,
   '../utils/fiatCurrencies.js': { FIAT_SYMBOLS: {} },
   '../utils/fiatRates.js': { fiatRatesService: { freshRate: () => 0 } },

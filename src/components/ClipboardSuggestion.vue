@@ -19,7 +19,7 @@
                resolved behind it and the confirm sheet is the next thing
                the user sees. No sheet opens in between to show a spinner. -->
           <span class="clipboard-strip-label">{{ busy ? $t('Fetching…') : $t(labelKey) }}</span>
-          <span class="clipboard-strip-value">{{ abbreviated }}</span>
+          <span v-if="detail" dir="ltr" class="clipboard-strip-value">{{ detail }}</span>
         </span>
         <button v-if="!busy" type="button" class="clipboard-strip-use" @click="use">{{ $t(actionKey) }}</button>
         <span v-else class="clipboard-strip-spinner" aria-hidden="true"></span>
@@ -42,7 +42,6 @@
 </template>
 
 <script>
-import { offerActionKey } from '../utils/clipboardSuggestion.js';
 import { ref } from 'vue';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
@@ -50,7 +49,8 @@ import { useWalletStore } from '../stores/wallet';
 import { readClipboardForSuggestion } from '../utils/shopClipboard.js';
 import { createClipboardOfferSession } from '../utils/clipboardOfferSession.js';
 import {
-  abbreviateDestination,
+  offerActionKey,
+  offerDetail,
   createClipboardOfferMemory,
   isSuggestibleDestination,
   offerLabelKey,
@@ -129,8 +129,8 @@ export default {
   },
 
   computed: {
-    abbreviated() {
-      return abbreviateDestination(this.offered);
+    detail() {
+      return offerDetail(this.offered, this.wallet.activeWalletType);
     },
     actionKey() { return offerActionKey(this.offered, this.wallet.activeWalletType); },
     labelKey() {
@@ -304,7 +304,7 @@ export default {
 }
 
 .clipboard-strip-value {
-  font: 12px/1.35 var(--font-mono);
+  font: 500 13px/1.35 Manrope, sans-serif;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }

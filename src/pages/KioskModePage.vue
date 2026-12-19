@@ -377,7 +377,7 @@
             v-if="transferRule"
             :label="transferDestination || $t('Destination')"
             :caption="transferStatus"
-            @click="autoTransferOpen = true"
+            @click="openTransferDestination"
           />
           <IdentityRow
             v-else
@@ -452,6 +452,21 @@
       :changing="true"
       @done="pin => run(() => walletStore.changeKioskPin(pin))"
     />
+    <PaymentAddressSheet
+      v-if="transferRule?.destination?.address"
+      v-model="payoutAddressOpen"
+      :address="transferRule.destination.address"
+      :address-type="transferRule.destination.kind"
+      :title="$t('Transfer destination')"
+    >
+      <template #actions>
+        <dl class="ko-payout-rule">
+          <div><dt>{{ $t('When balance exceeds') }}</dt><dd>{{ formatRuleAmount(transferRule.threshold, transferContext) }}</dd></div>
+          <div v-if="transferRule.keep"><dt>{{ $t('Keep in {wallet}', { wallet: receivingWallet?.name }) }}</dt><dd>{{ formatRuleAmount(transferRule.keep, transferContext) }}</dd></div>
+        </dl>
+        <button type="button" class="ko-plain" @click="editTransferRule">{{ $t('Edit Rule') }}</button>
+      </template>
+    </PaymentAddressSheet>
     <AutoTransferSheet
       v-model="autoTransferOpen"
       :wallet-id="walletStore.kioskWalletId || ''"
@@ -667,6 +682,7 @@ import KioskWalletSheet from '../components/kiosk/KioskWalletSheet.vue'
 import KioskPinSheet from '../components/kiosk/KioskPinSheet.vue'
 import KioskPinPad from '../components/KioskPinPad.vue'
 import KioskWithdraw from '../components/kiosk/KioskWithdraw.vue'
+import PaymentAddressSheet from '../components/PaymentAddressSheet.vue'
 import AutoTransferSheet from '../components/autoTransfer/AutoTransferSheet.vue'
 import IdentityGroup from '../components/identity/IdentityGroup.vue'
 import IdentityRow from '../components/identity/IdentityRow.vue'
@@ -690,7 +706,7 @@ import {
 import { formatAmount, formatNumber } from '../utils/amountFormatting.js'
 import { formatPaymentAmountDraft } from '../utils/paymentAmountInput.js'
 import { shareContent } from '../utils/share.js'
-import { destinationLabel, statusText as transferStatusText } from '../utils/autoTransferCopy.js'
+import { destinationLabel, formatRuleAmount, statusText as transferStatusText } from '../utils/autoTransferCopy.js'
 const normalize = value =>
   String(value || '')
     .normalize('NFD')
@@ -725,6 +741,7 @@ export default {
     KioskWithdraw,
     HiddenAmount,
     AutoTransferSheet,
+    PaymentAddressSheet,
     IdentityGroup,
     IdentityRow
   },
@@ -746,6 +763,7 @@ export default {
       walletSheetOpen: false,
       pinSheetOpen: false,
       autoTransferOpen: false,
+      payoutAddressOpen: false,
       withdrawOpen: false,
       menuOpen: false,
       editorOpen: false,
@@ -949,15 +967,19 @@ export default {
       }
     },
     transferDestination() {
-      return this.transferRule ? destinationLabel(this.transferRule.destination, this.transferContext) : ''
+      return this.transferRule ? destinationLabel(this.transferRule.destination, { ...this.transferContext, kiosk: true }) : ''
     },
     transferStatus() {
-      return this.transferRule ? transferStatusText(this.transferRule, this.transferContext).text : ''
+      if (!this.transferRule) return ''
+      // Keep actionable exceptions (paused or failed) without repeating the threshold.
+      const status = transferStatusText(this.transferRule, this.transferContext)
+      return status.tone === 'warn' || status.tone === 'muted' ? status.text : ''
     }
   },
   watch: {
     '$route.query.view'(next, previous) {
       this.error = ''
+      this.payoutAddressOpen = false
       this.menuOpen = false
       this.detailsOpen = false
       if (next !== 'receipt' && previous !== 'receipt') {
@@ -1002,6 +1024,15 @@ export default {
     this.firstPin = ''
   },
   methods: {
+    formatRuleAmount,
+    openTransferDestination() {
+      if (this.transferRule?.destination?.address) this.payoutAddressOpen = true
+      else this.autoTransferOpen = true
+    },
+    editTransferRule() {
+      this.payoutAddressOpen = false
+      this.autoTransferOpen = true
+    },
     async initialize() {
       this.loading = true
       this.loadError = false
@@ -2001,4 +2032,7 @@ export default {
     overflow: visible;
   }
 }
+.ko-payout-rule { margin: 8px 0; width: 100%; }
+.ko-payout-rule div { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--border-card); }
+.ko-payout-rule dd { margin: 0 0 0 auto; font-weight: 700; }
 </style>

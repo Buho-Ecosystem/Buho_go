@@ -55,11 +55,11 @@
                 :key="'recent-' + entry.id"
                 type="button"
                 class="quickpay-bubble"
-                :aria-label="$t('Pay {name}', { name: entry.name })"
+                :aria-label="$t('Pay {name}', { name: contactDisplayName(entry, $t) })"
                 @click="payContact(entry)"
               >
                 <ContactAvatar class="quickpay-avatar" :entry="entry" />
-                <span>{{ entry.name }}</span>
+                <span>{{ contactDisplayName(entry, $t) }}</span>
               </button>
             </div>
           </template>
@@ -142,6 +142,7 @@ import { Icon } from '@iconify/vue'
 import { useChatRuntime } from '../../composables/useChatRuntime'
 import { useMessagesStore } from '../../stores/messages'
 import MessagesSheet from '../chat/MessagesSheet.vue'
+import { contactDisplayName } from '../../utils/contactDisplay.js'
 import { badgeText } from '../chat/threadRows.js'
 
 export default {
@@ -189,6 +190,7 @@ export default {
     }
   },
   methods: {
+    contactDisplayName,
     ...mapActions(useAddressBookStore, [
       'setSearchQuery',
       'clearSearch'

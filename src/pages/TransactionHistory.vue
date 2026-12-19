@@ -30,6 +30,13 @@
       </q-btn>
     </div>
 
+    <div v-if="requestedWallet && historyWallet" class="history-owner" role="status">
+      {{ historyWallet.name || $t('Wallet') }}
+      <span v-if="requestedPayment && activeFilter === 'all' && !isLoading && !focusedPayment">
+        {{ $t('This payment has not appeared in History yet.') }}
+      </span>
+    </div>
+
     <!-- Filter Tabs -->
     <div class="filter-section">
       <q-tabs
@@ -459,7 +466,7 @@
                     class="tx-row"
                     :class="[
                       $q.dark.isActive ? 'tx-row-dark' : 'tx-row-light',
-                      { 'tx-row-pending': tx.status === 'pending' }
+                      { 'tx-row-pending': tx.status === 'pending', 'tx-row-focused': tx === focusedPayment }
                     ]"
                     @click="viewTransaction(tx)"
                   >
@@ -739,9 +746,9 @@
         aria-hidden="true"
       />
       <div class="empty-title" :class="$q.dark.isActive ? 'empty_title_dark' : 'empty_title_light'">
-        {{ activeFilter === 'all' ? $t('No transactions yet') : $t('No transactions found') }}
+        {{ requestedPayment ? $t('History') : activeFilter === 'all' ? $t('No transactions yet') : $t('No transactions found') }}
       </div>
-      <div class="empty-subtitle" :class="$q.dark.isActive ? 'empty_subtitle_dark' : 'empty_subtitle_light'">
+      <div v-if="!requestedPayment" class="empty-subtitle" :class="$q.dark.isActive ? 'empty_subtitle_dark' : 'empty_subtitle_light'">
         {{
           activeFilter === 'all'
             ? $t('Send or receive your first payment and it will show up here.')
@@ -783,6 +790,7 @@ import { zapInfoFromTx } from '../utils/zaps';
 import { zapperDisplayName, zapperPicture } from '../services/zapperProfiles';
 import { NOSTRICH_HEAD_ICON } from '../utils/nostrIcon.js';
 import { splitAddressForDisplay } from '../utils/addressUtils.js';
+import { activityTitle, isRawPaymentIdentifier } from '../utils/paymentDestination.js';
 import { getTxDescription, getTxMessage as resolveTxMessage, isPlaceholderDescription } from '../utils/txMessage.js';
 import { readCachedTransactions, mergeCachedTransactions } from '../utils/txCache.js';
 import { payAgainTarget } from '../utils/payAgain.js';
@@ -829,6 +837,11 @@ export default {
       isLoading: true,
       isRefreshing: false,
       activeFilter: 'all',
+      // Capture the route owner for the entire lifetime of this read. Follow-up
+      // links must never switch the active wallet or fall through to another one.
+      initialWalletId: null,
+      requestedWallet: typeof this.$route?.query?.wallet === 'string' ? this.$route.query.wallet : '',
+      requestedPayment: typeof this.$route?.query?.payment === 'string' ? this.$route.query.payment : '',
       transactions: [],
       // Last known list, shown while the first fresh batch loads.
       cachedTransactions: [],
@@ -895,17 +908,17 @@ export default {
       return EARN_BRAND.logo;
     },
 
-    /**
-     * The wallet this page is rendering. TransactionHistory always shows
-     * exactly one wallet's list (this.walletState.activeWalletId,
-     * refreshed at the top of loadTransactions), so every metadata
-     * read/write here is scoped to it. This is what stops a note/tag/
-     * contact written from this page leaking onto another wallet's
-     * transaction that happens to share the same provider-assigned id
-     * (see transactionMetadata.js).
-     */
     historyWalletId() {
-      return this.walletState?.activeWalletId || null;
+      return this.requestedWallet || this.initialWalletId || this.walletStore?.activeWalletId;
+    },
+
+    historyWallet() {
+      return this.walletStore?.wallets.find(wallet => wallet.id === this.historyWalletId);
+    },
+
+    focusedPayment() {
+      if (!this.requestedPayment || !this.requestedWallet) return null;
+      return this.filteredTransactions.find(tx => tx.type === 'outgoing' && tx.id === this.requestedPayment && (!tx.walletId || tx.walletId === this.requestedWallet)) || null;
     },
 
     // Keep an explicitly opened receipt visible even when Pay with chose
@@ -1005,7 +1018,7 @@ export default {
         timeWindowSeconds: 3600,
         descriptionSimilarity: 0.75,
         minGroupSize: 4,
-        enabled: true
+        enabled: !this.focusedPayment
       });
 
       // Time sections anchor rows: a bare "02:16" on a row from three days
@@ -1094,9 +1107,7 @@ export default {
       return this.pendingBitcoinDeposits.filter(d => this.manualClaimAllowed(d));
     },
 
-    activeWalletName() {
-      return this.walletStore?.activeWallet?.name || 'Wallet';
-    }
+
   },
   async created() {
     this.walletStore = useWalletStore();
@@ -1113,7 +1124,12 @@ export default {
     // saved wallets are loaded, while the wallet may still be connecting.
     await this.walletStore.whenHydrated();
     try { this.walletState = JSON.parse(localStorage.getItem('buhoGO_wallet_state')) || {}; } catch { /* defaults */ }
-    this.cachedTransactions = readCachedTransactions(this.walletStore.activeWalletId);
+    this.initialWalletId = this.walletStore.activeWalletId;
+    if (this.requestedWallet && !this.historyWallet) {
+      this.$router.replace('/wallet');
+      return;
+    }
+    this.cachedTransactions = readCachedTransactions(this.historyWalletId);
     this.expireStaleInvoices();
     // An invoice's deadline passes while the list sits open; re-judge
     // pending ones against the clock so "Awaiting payment" flips to
@@ -1142,12 +1158,15 @@ export default {
   },
 
   watch: {
+    focusedPayment(tx) {
+      if (tx) this.$nextTick(() => this.$el?.querySelector?.('.tx-row-focused')?.scrollIntoView({ block: 'nearest' }));
+    },
     claimNeedsManual(needed) {
       if (!needed && !this.isClaimingDeposit) this.showClaimDialog = false;
     },
     'walletStore.depositsRefreshSignal'() {
       const walletId = this.walletStore.activeWalletId;
-      if (this.walletStore.lastDepositsRefreshWalletId !== walletId) return;
+      if (this.historyWalletId !== walletId || this.walletStore.lastDepositsRefreshWalletId !== walletId) return;
       this.pendingBitcoinDeposits = this.pendingBitcoinDeposits.filter(d => !this.walletStore.isDepositClaimed(d.txId, d.outputIndex));
       this.loadPendingDeposits();
       this.loadTransactions();
@@ -1281,7 +1300,7 @@ export default {
       // zapper attached ("Great note! ⚡"). Its description is machine
       // payload, so the shared resolver must not see it.
       const zap = this.getTxZap(tx);
-      if (zap) return zap.note || '';
+      if (zap) return isRawPaymentIdentifier(zap.note) ? '' : zap.note || '';
       return resolveTxMessage(tx);
     },
 
@@ -1406,12 +1425,13 @@ export default {
 
       // A Branta-verified business is who was paid, as on the confirm sheet.
       const business = this.getTxVerifiedBusiness(tx);
-      if (business?.name) return { full: business.name, kind: 'name' };
+      if (business?.name && !isRawPaymentIdentifier(business.name)) return { full: business.name, kind: 'name' };
 
       const contact = this.getContactForTransaction(tx);
-      if (contact) return { full: contact.name, kind: 'name' };
+      if (contact?.name && !isRawPaymentIdentifier(contact.name)) return { full: contact.name, kind: 'name' };
 
-      const label = this.getTxMetadataLabel(tx);
+      const candidate = this.getTxMetadataLabel(tx);
+      const label = isRawPaymentIdentifier(candidate) ? '' : candidate;
       // An Auto-Transfer stamps its destination's name; the row says where it went.
       if (this.getTxMetadataSource(tx) === 'auto-transfer') {
         return { full: label ? this.$t('To {name}', { name: label }) : this.$t('Auto-Transfer'), kind: 'name' };
@@ -1435,25 +1455,11 @@ export default {
         return { full: zapperDisplayName(zap) || this.$t('Zap received'), kind: 'name' };
       }
 
-      // Sends answer "who did I pay", so the address outranks the memo.
-      const counterparty = this.getTxCounterparty(tx);
-      if (counterparty) return { full: counterparty, kind: 'address' };
-
-      const message = this.getTxMessage(tx);
-      if (message) return { full: message, kind: 'message' };
-
-      if (this.isBitcoinTransaction(tx)) {
-        return {
-          full: tx.type === 'incoming' ? this.$t('Bitcoin received') : this.$t('Bitcoin sent'),
-          kind: 'generic'
-        };
-      }
-      // Nothing identified this payment: no contact, no address, no text.
-      // Direction is already carried three ways — the signed amount, its
-      // colour, and the arrow badge on the avatar — so naming it again
-      // here would spend the row's most prominent line on a fact the
-      // reader has already read.
-      return { full: this.$t('Bitcoin payment'), kind: 'generic' };
+      return activityTitle({
+        address: this.getTxCounterparty(tx),
+        message: this.getTxMessage(tx),
+        incoming: tx.type === 'incoming',
+      }, this.$t.bind(this));
     },
 
     /**
@@ -1523,7 +1529,7 @@ export default {
       // The title already carries the localised reward label, so the raw
       // (untranslated) invoice memo must never be echoed underneath it.
       if (this.isEarnRewardTx(tx)) {
-        return comment ? `“${comment}” · ${time}` : time;
+        return comment && !isRawPaymentIdentifier(comment) ? `“${comment}” · ${time}` : time;
       }
 
       const message = this.txTitle(tx).kind === 'message'
@@ -1686,7 +1692,7 @@ export default {
         // 1. A contact already resolved for any member transaction names
         // the whole group, same as the row avatar right above it.
         const contact = this.getContactForGroup(group);
-        if (contact?.name) {
+        if (contact?.name && !isRawPaymentIdentifier(contact.name)) {
           return contact.name;
         }
 
@@ -1702,7 +1708,7 @@ export default {
         // prefers the stable counterpartyKey stamped in normalizeForList.
         // A Lightning address is immediately recognisable, so show it
         // as-is instead of falling through to the description.
-        if (group.recipient && group.recipient.includes('@')) {
+        if (group.recipient?.includes('@') && !isRawPaymentIdentifier(group.recipient)) {
           return group.recipient;
         }
 
@@ -1710,7 +1716,7 @@ export default {
         // unless the description is one of the placeholder memos, which
         // names nobody and would read as "3 payments from BuhoGO Payment".
         let recipient = group.recipient || '';
-        if (!recipient || recipient.length > 20 || recipient.startsWith('lnbc')) {
+        if (isRawPaymentIdentifier(recipient) || !recipient || recipient.length > 20 || recipient.startsWith('lnbc')) {
           recipient = isPlaceholderDescription(group.description) ? '' : group.description;
         }
 
@@ -1807,7 +1813,7 @@ export default {
     async loadTransactions() {
       // Keep what is on screen (or the last known list) while this loads;
       // the skeleton is only for a wallet with nothing to show yet.
-      const walletId = this.walletStore.activeWalletId;
+      const walletId = this.historyWalletId;
       const previous = this.transactions.length ? this.transactions.slice() : readCachedTransactions(walletId);
       this.cachedTransactions = previous;
       this.isLoading = previous.length === 0;
@@ -1824,11 +1830,11 @@ export default {
         }
 
         // Phase 1: Load first batch (fast, always happens)
-        await this.loadFirstBatch();
+        await this.loadWalletBatch();
 
         this.transactions.sort((a, b) => b.settled_at - a.settled_at);
         this.cachedTransactions = [];
-        if (this.walletStore.activeWalletId === walletId) mergeCachedTransactions(walletId, this.transactions);
+        if (this.historyWalletId === walletId && this.historyWallet) mergeCachedTransactions(walletId, this.transactions);
 
         this.processZapTransactions();
 
@@ -1865,20 +1871,18 @@ export default {
       this.transactions = [];
     },
 
-    async loadFirstBatch() {
-      console.log('Loading first batch of transactions...');
-
-      if (this.walletStore.isActiveWalletSpark) {
-        await this.loadSparkTransactionsBatch();
-      } else if (this.walletStore.isActiveWalletArkade) {
-        await this.loadArkadeTransactionsBatch();
-      } else if (this.walletStore.isActiveWalletLNBits) {
-        await this.loadLNBitsTransactionsBatch();
-      } else {
-        await this.loadNWCTransactionsBatch();
+    async loadWalletBatch() {
+      const owner = this.historyWallet;
+      if (!owner) {
+        this.hasMoreTransactions = false;
+        return;
       }
-
-      console.log(`First batch loaded: ${this.transactions.length} transactions`);
+      switch (owner.type) {
+        case 'spark': return this.loadSparkTransactionsBatch();
+        case 'arkade': return this.loadArkadeTransactionsBatch();
+        case 'lnbits': return this.loadLNBitsTransactionsBatch();
+        default: return this.loadNWCTransactionsBatch();
+      }
     },
 
     async loadRemainingBatchesInBackground() {
@@ -1899,15 +1903,7 @@ export default {
 
           const beforeCount = this.transactions.length;
 
-          if (this.walletStore.isActiveWalletSpark) {
-            await this.loadSparkTransactionsBatch();
-          } else if (this.walletStore.isActiveWalletArkade) {
-            await this.loadArkadeTransactionsBatch();
-          } else if (this.walletStore.isActiveWalletLNBits) {
-            await this.loadLNBitsTransactionsBatch();
-          } else {
-            await this.loadNWCTransactionsBatch();
-          }
+          await this.loadWalletBatch();
 
           const afterCount = this.transactions.length;
           const fetchedInBatch = afterCount - beforeCount;
@@ -2017,7 +2013,7 @@ export default {
       }
 
       // Ensure Spark wallet is connected
-      const provider = await this.walletStore.ensureSparkConnected();
+      const provider = await this.walletStore.ensureSparkConnected(this.historyWalletId);
 
       if (!provider) {
         throw new Error('Could not connect to Spark wallet');
@@ -2047,7 +2043,7 @@ export default {
     },
 
     async loadNWCTransactionsBatch() {
-      const activeWallet = this.walletStore.activeWallet;
+      const activeWallet = this.historyWallet;
       if (!activeWallet?.nwcUrl) {
         throw new Error('No active NWC wallet found');
       }
@@ -2098,7 +2094,7 @@ export default {
 
     async loadLNBitsTransactionsBatch() {
       // Ensure LNbits wallet is connected
-      const activeWallet = this.walletStore.activeWallet;
+      const activeWallet = this.historyWallet;
       if (!activeWallet) {
         throw new Error('No active LNbits wallet found');
       }
@@ -2145,7 +2141,7 @@ export default {
      * are no further batches to page through.
      */
     async loadArkadeTransactionsBatch() {
-      const activeWallet = this.walletStore.activeWallet;
+      const activeWallet = this.historyWallet;
       if (!activeWallet) {
         this.hasMoreTransactions = false;
         return;
@@ -2217,15 +2213,7 @@ export default {
 
       this.isLoadingMore = true;
       try {
-        if (this.walletStore.isActiveWalletSpark) {
-          await this.loadSparkTransactionsBatch();
-        } else if (this.walletStore.isActiveWalletArkade) {
-          await this.loadArkadeTransactionsBatch();
-        } else if (this.walletStore.isActiveWalletLNBits) {
-          await this.loadLNBitsTransactionsBatch();
-        } else {
-          await this.loadNWCTransactionsBatch();
-        }
+        await this.loadWalletBatch();
       } catch (error) {
         console.error('Error loading more transactions:', error);
       } finally {
@@ -2549,8 +2537,8 @@ export default {
     viewTransaction(tx) {
       // Carry the owning wallet so the details page resolves the tx
       // against THIS wallet instead of whatever is active by then.
-      const walletId = this.walletState.activeWalletId || '';
-      this.$router.push(`/transaction/${tx.id}?wallet=${encodeURIComponent(walletId)}`);
+      const walletId = this.historyWalletId || '';
+      this.$router.push(`/transaction/${encodeURIComponent(tx.id)}?wallet=${encodeURIComponent(walletId)}`);
     },
 
     // ==========================================
@@ -2558,7 +2546,7 @@ export default {
     // ==========================================
 
     async loadPendingDeposits() {
-      if (!this.walletStore.isActiveWalletSpark) return;
+      if (this.historyWalletId !== this.walletStore.activeWalletId || !this.walletStore.isActiveWalletSpark) return;
       const walletId = this.walletStore.activeWalletId;
       const read = ++this.depositRead;
       const current = () => read === this.depositRead && walletId === this.walletStore.activeWalletId;
@@ -2933,6 +2921,16 @@ export default {
 }
 
 /* Filter Section */
+.history-owner {
+  padding: 6px 16px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.history-owner span { display: block; }
+.tx-slide .tx-row-focused { box-shadow: inset 3px 0 var(--brand-accent); }
+
 .filter-section {
   flex: 0 0 auto;
 }

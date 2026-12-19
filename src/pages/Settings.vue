@@ -973,7 +973,7 @@
 import {useWalletStore} from '../stores/wallet'
 import {useUnseenReceiptsStore} from '../stores/unseenReceipts.js'
 import {useAutoWithdrawStore} from '../stores/autoWithdraw'
-import { destinationLabel } from '../utils/autoTransferCopy.js'
+import { transferSummary } from '../utils/autoTransferCopy.js'
 import {useBitcoinPreferencesStore} from '../stores/bitcoinPreferences'
 import {useIdentityStore} from '../stores/identity'
 import {useProfileStore} from '../stores/profile'
@@ -2244,7 +2244,7 @@ export default {
       const rule = useAutoWithdrawStore().getConfig(walletId);
       if (!rule) return '';
       if (!rule.enabled) return this.$t('Paused');
-      return this.$t('To {name}', { name: destinationLabel(rule.destination, { wallets: this.wallets }) });
+      return transferSummary(rule.destination, { wallets: this.wallets, t: this.$t.bind(this) });
     },
 
     /** The wallet's rule, or the setup sheet for a new one. */
