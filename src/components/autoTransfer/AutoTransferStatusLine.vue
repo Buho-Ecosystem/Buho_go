@@ -1,17 +1,14 @@
 <!--
-  AutoTransferStatusLine: a rule that needs the person, said in one written
-  line on Home ("Auto-Transfer couldn't send to Savings"). Tapping it opens
-  a sheet: what happened, that the money stayed, and what to do (Try Again,
-  Change Destination, Pause Rule). Nothing to dismiss: the line leaves once
-  the rule sends again or is paused.
+  Home opens the payment receipt for an unanswered transfer. Only a
+  confirmed failure or a skipped run can lead to the action sheet.
 
   A background transfer never opens an alert over what the person is
   doing; this line is the only place it speaks up.
 -->
 <template>
-  <button v-if="entry" type="button" class="at-line" data-audit="auto-transfer-line" @click="open = true">
+  <button v-if="entry" type="button" class="at-line" data-audit="auto-transfer-line" @click="showStatus">
     <Icon icon="tabler:arrow-autofit-right" width="16" height="16" class="at-line__icon" />
-    <span class="at-line__text">{{ copy.line }}</span>
+    <span class="at-line__text">{{ copy.sendId && walletStore.balanceHidden ? copy.title : copy.line }}</span>
     <Icon icon="tabler:chevron-right" width="14" height="14" class="at-line__chevron" />
   </button>
 
@@ -38,6 +35,7 @@ import { computed, getCurrentInstance, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Icon } from '@iconify/vue'
 import { useWalletStore } from '../../stores/wallet'
+import { useOpenSendsStore } from '../../stores/openSends'
 import { useAutoWithdrawStore } from '../../stores/autoWithdraw'
 import { attentionCopy } from '../../utils/autoTransferCopy.js'
 
@@ -62,6 +60,11 @@ const copy = computed(() => {
 
 // The sheet closes by itself once nothing needs the person.
 watch(entry, (value) => { if (!value) open.value = false })
+
+function showStatus() {
+  if (copy.value?.sendId && useOpenSendsStore().showReceipt(copy.value.sendId)) return
+  open.value = true
+}
 
 async function tryAgain() {
   trying.value = true

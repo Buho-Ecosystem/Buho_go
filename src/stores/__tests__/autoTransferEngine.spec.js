@@ -97,7 +97,7 @@ function setup({ rule = {}, rates, rateAge, shopType = 'spark', deps } = {}) {
     transferBetweenWallets: async (from, to, amount, memo, stamp) => { sent.push(['wallet', from, to, amount, stamp]); return { transactionId: 'int-tx' }; },
     // The store's tracked send, over the engine's own ledger.
     // `seen` answers how an earlier run ended, when a spec sets it.
-    ...trackedSendsFor(aw.openSends, async (record) => (walletStore.seen ? walletStore.seen(record) : { state: 'unknown' })),
+    ...trackedSendsFor(aw.openSends, async (record) => (walletStore.seen ? walletStore.seen(record) : { state: 'unknown' }), (record, state) => aw.settleRun(record, state)),
   };
   aw.configs = { [id]: rules.normalizeRule({ enabled: true, threshold: { sats: 1_000 }, destination: { kind: 'lightning', address: LN }, ...rule }) };
   return { aw, id, read, sent, provider, walletStore };
@@ -258,7 +258,11 @@ test('a run without an answer holds the rule until the wallet says how it ended;
       // The wallet says the earlier run was not made: the rule runs again.
       walletStore.seen = async () => ({ state: 'failed' });
       await aw.checkAndExecute(id, 50_000, walletStore);
-      assert.equal(attempts, 2, 'tried again once the wallet said it failed');
+      assert.equal(attempts, 1, 'settlement never spends against an old balance');
+      assert.equal(aw.configs[id].failureStreak, 1);
+      t.mock.timers.tick(16_000);
+      await aw.checkAndExecute(id, 50_000, walletStore);
+      assert.equal(attempts, 2, 'another run needs a fresh balance after the confirmed failure');
       continue;
     }
     for (let i = 0; i < 5; i++) { t.mock.timers.tick(16_000); await aw.checkAndExecute(id, 50_000, walletStore); }
@@ -470,4 +474,49 @@ test('an amount outside what the address takes: below its minimum the rule waits
     assert.equal(aw.configs[id].failureStreak, 1);
     assert.equal(moved().length, before);
   }
+});
+
+test('a missing answer at four failures does not pause a rule and a late answer updates that run once', async () => {
+  for (const state of ['settled', 'failed']) {
+    const { aw, id, provider, walletStore } = setup({ rule: { failureStreak: 4 } });
+    provider.getBalance = async () => ({ balance: 50_000 });
+    let calls = 0;
+    provider.payLightningAddress = async () => { calls++; throw paymentOutcome.unconfirmedPayment('no reply'); };
+    await aw.checkAndExecute(id, 50_000, walletStore);
+    const [record] = aw.openSends.live;
+    assert.equal(aw.configs[id].events[0].sendId, record.id);
+    assert.equal(aw.configs[id].events[0].outcome, 'unknown');
+    assert.equal(aw.configs[id].failureStreak, 4);
+    assert.equal(aw.configs[id].enabled, true);
+    walletStore.getDisplayBalance = () => ({ balance: 50_000 });
+    await aw.tryNow(id, walletStore);
+    assert.equal(calls, 1);
+    walletStore.seen = async () => ({ state });
+    await walletStore.settleOpenSends();
+    aw.settleRun(record, state);
+    const rule = aw.configs[id];
+    assert.equal(rule.events.length, 1);
+    assert.equal(rule.events[0].outcome, state === 'settled' ? 'sent' : 'failed');
+    assert.equal(rule.failureStreak, state === 'settled' ? 0 : 5);
+    assert.equal(rule.enabled, state === 'settled');
+    assert.equal(calls, 1);
+  }
+});
+
+test('restart links a legacy unconfirmed event to the saved run without replaying it', async () => {
+  const { aw, id } = setup({ rule: { failureStreak: 1 } });
+  const record = aw.openSends.begin(openSendRules.describeSend({
+    payment: { lightningAddress: LN }, walletId: id, walletType: 'lnbits', amountSats: 1000, context: 'auto-transfer',
+  }));
+  aw.openSends.keep(record.id);
+  aw.configs[id].events = [{ at: record.createdAt, amount: 1000, outcome: 'failed', reason: 'unconfirmed' }];
+  await aw.persistConfigs();
+  const restored = load({ openSends: aw.openSends });
+  await restored.initialize();
+  assert.equal(restored.configs[id].failureStreak, 0);
+  assert.equal(restored.configs[id].events[0].sendId, record.id);
+  restored.settleRun({ ...record, id: 'another' }, 'failed');
+  assert.equal(restored.configs[id].events[0].outcome, 'unknown');
+  restored.settleRun(record, 'settled');
+  assert.deepEqual(events(restored, id), [['sent', 1000]]);
 });

@@ -18,7 +18,7 @@ import { payWithNwc } from '../services/nwcPayment.js'
 import { useOpenSendsStore } from './openSends'
 import { describeSend } from '../utils/openSends.js'
 import { openSendFactsOf } from '../utils/nwcWallet.js'
-import { isUnconfirmedPayment } from '../utils/paymentOutcome.js'
+import { isUnconfirmedPayment, PAYMENT_FAILED } from '../utils/paymentOutcome.js'
 import { fiatRatesService } from '../utils/fiatRates.js'
 import {
   DESTINATION_KIND,
@@ -148,6 +148,20 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         }
       }
       this.configs = configs
+      // Recover a run interrupted between the handover and the event write.
+      for (const record of useOpenSendsStore().live) {
+        if (record.context !== 'auto-transfer' || record.state !== 'unknown') continue
+        const rule = configs[record.walletId]
+        if (!rule || rule.events.some(event => event.sendId === record.id)) continue
+        const previous = rule.events[0]
+        if (previous?.outcome === OUTCOME.FAILED && previous.reason === 'unconfirmed'
+          && previous.amount === record.amountSats && previous.at >= record.createdAt) {
+          rule.events.shift()
+          rule.failureStreak = Math.max(0, rule.failureStreak - 1)
+        }
+        rule.events = addEvent(rule.events, { at: record.createdAt, amount: record.amountSats, outcome: OUTCOME.UNKNOWN, sendId: record.id })
+        changed = true
+      }
       if (changed) this.persistConfigs()
     },
 
@@ -388,9 +402,14 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
           this._stopAtLimit(walletId, error.amountSats, refused)
           return
         }
+        if (error?.code === 'PAYMENT_REVIEW_CLOSED' || error?.code === 'PAYMENT_ALREADY_SENDING') return
+        if (isUnconfirmedPayment(error)) {
+          _lastTriggerTime.set(walletId, Date.now() - COOLDOWN_MS + UNCONFIRMED_HOLD_MS)
+          this._record(walletId, { at: Date.now(), outcome: OUTCOME.UNKNOWN, amount, sendId: error.sendId })
+          return
+        }
         console.error('[Auto-Transfer] Failed:', error?.message || error)
-        const holdMs = isUnconfirmedPayment(error) ? UNCONFIRMED_HOLD_MS : FAILURE_RETRY_MS
-        _lastTriggerTime.set(walletId, Date.now() - COOLDOWN_MS + holdMs)
+        _lastTriggerTime.set(walletId, Date.now() - COOLDOWN_MS + FAILURE_RETRY_MS)
         this._record(walletId, { at: Date.now(), outcome: OUTCOME.FAILED, amount, reason: failureReason(error) })
       } finally {
         _running.delete(walletId)
@@ -501,7 +520,9 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       const open = useOpenSendsStore()
       if (!open.hasOpen(walletId, 'auto-transfer')) return false
       await Promise.resolve(walletStore.settleOpenSends?.()).catch(() => {})
-      return open.hasOpen(walletId, 'auto-transfer')
+      // Even if it settled, this balance predates that answer. Wait for a
+      // new verified balance instead of running the rule with stale money.
+      return true
     },
 
     /**
@@ -516,6 +537,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
           : walletType === WALLET_TYPES.ARKADE ? 'arkadeAddress' : 'lightningAddress'
       const openSend = describeSend({ payment: { [field]: address }, walletId: wallet.id, walletType, amountSats: amount, context: 'auto-transfer' })
       const result = await walletStore.trackedSend(openSend, (hand) => this._payAddress(walletStore, wallet, walletType, rule, amount, quote, invoice, hand))
+      if (result?.status === 'failed') throw Object.assign(new Error('Transfer failed'), { code: PAYMENT_FAILED })
       // A run that ended with an earlier payment carries that payment's hash.
       return result && result.id === undefined ? { id: result.paymentHash || null } : result
     },
@@ -570,12 +592,28 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         // ensureLNBitsConnected heals a connection a 401 marked as lost.
         const provider = await walletStore.ensureLNBitsConnected(walletId)
         const result = await provider.payInvoice({ invoice })
-        return { id: result.payment_hash || result.id || null }
+        return { id: result.paymentHash || result.payment_hash || result.id || null, status: result.status }
       }
       // The wallet's one connection, rebuilt if it was dropped (#395).
       const nwc = await walletStore.nwcConnection(walletId)
       const result = await payWithNwc(nwc, invoice, walletStore.nwcPayOptions(walletId))
       return { id: result.payment_hash || result.paymentHash || result.preimage || null }
+    },
+
+    /** Update this run exactly once, including after relaunch or an edit. */
+    settleRun(record, state) {
+      const { walletId, id, walletType, paymentHash } = record
+      const rule = this.configs[walletId]
+      const event = rule?.events.find(item => item.sendId === id && item.outcome === OUTCOME.UNKNOWN)
+      if (!event || !['settled', 'failed'].includes(state)) return
+      const success = state === 'settled'
+      const txId = walletType === 'spark' ? id : paymentHash
+      const final = success
+        ? { ...event, outcome: OUTCOME.SENT, txId }
+        : { ...event, outcome: OUTCOME.FAILED, reason: 'other' }
+      const events = rule.events.map(item => item === event ? final : item)
+      this._record(walletId, final, { success, events })
+      _lastTriggerTime.set(walletId, success ? Date.now() : Date.now() - COOLDOWN_MS + FAILURE_RETRY_MS)
     },
 
     /** History names the row after the destination ("To Savings") by this source. */
@@ -599,10 +637,10 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
      * Add an event to the wallet's rule as it is now (it may have been
      * edited while the transfer ran). Failures in a row pause the rule.
      */
-    _record(walletId, event, { success = false } = {}) {
+    _record(walletId, event, { success = false, events = null } = {}) {
       const rule = this.configs[walletId]
       if (!rule) return
-      const next = { ...rule, events: addEvent(rule.events, event) }
+      const next = { ...rule, events: events || addEvent(rule.events, event) }
       if (success) {
         next.failureStreak = 0
         next.lastTriggeredAt = event.at

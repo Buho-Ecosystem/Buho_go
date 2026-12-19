@@ -23,6 +23,7 @@
   <!-- Global payment-error dialog. Wired to walletStore.paymentError so
        any page or store can surface a failure via showPaymentError(). -->
   <PaymentErrorDialog />
+  <PaymentReceipt :suspended="locked" />
   <!-- Bitcoin that arrives while the app is open: the "Bitcoin received"
        screen on Home, a toast elsewhere. Silent behind the app lock. -->
   <IncomingPaymentHost :suspended="locked" />
@@ -40,6 +41,7 @@ import { triggerWalletStoreHydration, readPersistedWalletState } from 'src/utils
 import { useAddressBookSync } from 'src/composables/useAddressBookSync'
 import { useQuickAccessSync } from 'src/composables/useQuickAccessSync'
 import { useContactLastPaid } from 'src/composables/useContactLastPaid'
+import PaymentReceipt from 'src/components/PaymentReceipt.vue'
 import PaymentErrorDialog from 'src/components/PaymentErrorDialog.vue'
 import ToastHost from 'src/components/toasts/ToastHost.vue'
 import IncomingPaymentHost from 'src/components/IncomingPaymentHost.vue'
@@ -54,7 +56,7 @@ import { setAppLocked, leavingForPicker, backFromPickerTooLate } from 'src/utils
 export default defineComponent({
   name: 'App',
 
-  components: { PaymentErrorDialog, UpdateExperience, AddressRequestSheet, ToastHost, IncomingPaymentHost },
+  components: { PaymentReceipt, PaymentErrorDialog, UpdateExperience, AddressRequestSheet, ToastHost, IncomingPaymentHost },
 
   setup () {
     const store = useWalletStore()

@@ -1694,6 +1694,11 @@ async function startBatch() {
         }
       }
     } catch (error) {
+      if (error?.code === 'PAYMENT_REVIEW_CLOSED') {
+        result.status = 'skipped'
+        result.error = t('Payment skipped')
+        continue
+      }
       console.error('Batch send payment failed:', error)
       // A payment whose outcome is unknown may have gone through: it is
       // neither counted as failed nor offered by "Retry Failed", which

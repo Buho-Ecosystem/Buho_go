@@ -226,6 +226,7 @@ import { useExitKitStore } from './exitKit';
 import { useEmergencyExitStore } from './emergencyExit';
 import { useOpenSendsStore } from './openSends';
 import { normalizeScheduledDiscount } from '../utils/kioskDiscount.js';
+import { isAppLocked } from '../utils/appLock.js';
 import { createTrackedSend } from '../services/trackedSend.js';
 import { createOpenSendLookup } from '../services/openSendLookup.js';
 import { isActive as isActiveExit } from '../utils/exitLedger.js';
@@ -1010,6 +1011,7 @@ export const useWalletStore = defineStore('wallet', {
      *                                  amountSats, t).
      */
     showPaymentError(error, ctx = {}) {
+      if (error?.sendId && !this.isKioskRestricted && useOpenSendsStore().showReceipt(error.sendId)) return;
       const t = ctx.t || ((key) => key);
       const built = buildPaymentError(error, { useBip177Format: this.useBip177Format, ...ctx }, t);
       // No server answered: say whether the phone is offline, its network
@@ -3551,6 +3553,7 @@ export const useWalletStore = defineStore('wallet', {
       delete this.nwcStatus[walletId];
       try { useExitKitStore().remove(walletId); } catch { /* metadata only */ }
       await useAutoWithdrawStore().forgetWallet(walletId);
+      useOpenSendsStore().forget(walletId);
       if (this.kioskWalletId === walletId) this.kioskWalletId = null;
       return removedAddresses;
     },
@@ -3855,14 +3858,24 @@ export const useWalletStore = defineStore('wallet', {
      * read into its wallet's balance and history; nothing is sent.
      */
     async settleOpenSends() {
-      await this._trackedSends().settle((record) => {
-        Promise.resolve(this.refreshWalletData(record.walletId)).catch(() => {});
-      });
+      await this._trackedSends().settle();
     },
 
     _trackedSends() {
       if (!trackedSends) {
-        trackedSends = createTrackedSend({ ledger: useOpenSendsStore(), lookup: createOpenSendLookup(this) });
+        const ledger = useOpenSendsStore();
+        trackedSends = createTrackedSend({
+          ledger,
+          lookup: createOpenSendLookup(this),
+          review: (record, draft) => !this.isKioskRestricted && !isAppLocked() && ledger.review(record, draft),
+          canProceed: draft => !this.isKioskRestricted && !isAppLocked()
+            && this.wallets.some(wallet => wallet.id === draft.walletId)
+            && (draft.context !== 'batch' || this.activeWalletId === draft.walletId),
+          onResolved: (record, state) => {
+            if (record.context === 'auto-transfer') useAutoWithdrawStore().settleRun(record, state);
+            Promise.resolve(this.refreshWalletData(record.walletId)).catch(() => {});
+          },
+        });
       }
       return trackedSends;
     },
@@ -4268,6 +4281,7 @@ export const useWalletStore = defineStore('wallet', {
       // Clear auto-withdraw configs
       const autoWithdrawStore = useAutoWithdrawStore();
       await autoWithdrawStore.clearAll();
+      useOpenSendsStore().forget();
 
       await this.persistState({ requireDurable: true });
     },
@@ -4503,7 +4517,7 @@ export const useWalletStore = defineStore('wallet', {
      */
     _transferError(error, fromWallet, toWallet, phase = 'transfer') {
       const friendly = new Error(this._friendlyTransferError(error, fromWallet, toWallet, phase));
-      for (const field of ['code', 'feeSats', 'limitSats', 'minSats', 'maxSats']) {
+      for (const field of ['code', 'sendId', 'feeSats', 'limitSats', 'minSats', 'maxSats']) {
         if (error?.[field] !== undefined) friendly[field] = error[field];
       }
       return friendly;
@@ -4583,26 +4597,20 @@ export const useWalletStore = defineStore('wallet', {
           throw this._transferError(sparkError, fromWallet, toWallet);
         }
       } else {
-        // Lightning path: create invoice on destination, pay from source
+        // Ask for a new invoice only after the recipient check.
+        let phase = 'invoice';
         try {
-          invoice = stamp.invoice || await this.createInvoiceOnWallet(toWalletId, amountSats, transferMemo);
-          if (stamp.invoice && Number(new Invoice({ pr: String(invoice) }).satoshi) !== amountSats) {
-            throw new Error('The invoice is not for the amount of the transfer');
-          }
-        } catch (invoiceError) {
-          console.error('Invoice creation error:', invoiceError);
-          throw this._transferError(invoiceError, fromWallet, toWallet, 'invoice');
-        }
+          paymentResult = await this.trackedSend(openSend, async (hand) => {
+            invoice = stamp.invoice || await this.createInvoiceOnWallet(toWalletId, amountSats, transferMemo);
+            if (stamp.invoice && Number(new Invoice({ pr: String(invoice) }).satoshi) !== amountSats) {
+              throw new Error('The invoice is not for the amount of the transfer');
+            }
+            phase = 'pay';
+            // Keep the receiving half from being announced as income.
+            try {
+              this.noteInternalTransfer(toWalletId, new Invoice({ pr: String(invoice) }).paymentHash || null);
+            } catch { /* unidentified: not suppressed */ }
 
-        // The receiving half will settle this invoice: identify that
-        // receipt by its payment hash so it is not announced as income
-        // (every wallet type's receipts are matched by hash).
-        try {
-          this.noteInternalTransfer(toWalletId, new Invoice({ pr: String(invoice) }).paymentHash || null);
-        } catch { /* unidentified: not suppressed */ }
-
-        try {
-          paymentResult = await this.trackedSend(openSend, (hand) => {
             // What the payment is looked up by later, should no answer come.
             hand.noteInvoice(openSendFactsOf(invoice));
             if (fromType === 'spark' || fromType === 'lnbits' || fromType === 'arkade') {
@@ -4621,12 +4629,15 @@ export const useWalletStore = defineStore('wallet', {
           });
         } catch (payError) {
           console.error('Payment error:', payError);
-          throw this._transferError(payError, fromWallet, toWallet, 'pay');
+          throw this._transferError(payError, fromWallet, toWallet, phase);
         }
       }
 
-      // Step 3: Refresh balances for both wallets
-      await Promise.all([
+      if (paymentResult?.status === 'failed') {
+        throw Object.assign(new Error('Transfer failed'), { code: 'PAYMENT_FAILED' });
+      }
+      // A balance refresh failure cannot turn a completed transfer into a failed one.
+      await Promise.allSettled([
         this.refreshWalletData(fromWalletId),
         this.refreshWalletData(toWalletId)
       ]);
@@ -5009,6 +5020,7 @@ export const useWalletStore = defineStore('wallet', {
      * Clear all wallet data
      */
     clearAll() {
+      useOpenSendsStore().forget();
       // Everything in flight belongs to wallets that are about to vanish.
       sparkPhraseEpoch += 1;
       for (const wallet of this.wallets) {

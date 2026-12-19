@@ -3544,6 +3544,7 @@ export default {
           payment: { bitcoinAddress: destinationAddress }, walletId: walletId || this.walletStore.activeWalletId, walletType: 'spark', amountSats,
           context: this.paymentIntent?.context || 'send',
         });
+        if (openSend) openSend.fee = { sats: fee.totalFeeSats };
         const result = await this.walletStore.trackedSend(openSend, (hand) => provider.withdrawToL1({
           amountSats,
           destinationAddress,
@@ -3585,6 +3586,10 @@ export default {
         this.refreshPayerBalance(walletId);
         this._monitorL1Withdrawal(result.requestId, walletId, paidContactId);
       } catch (error) {
+        if (error?.code === 'PAYMENT_REVIEW_CLOSED') {
+          if (this.pendingPayment === payment) this.clearSendSheet();
+          return;
+        }
         console.error('Withdrawal failed:', error);
         // Sent off, and nobody has said how it ended. A second payment to a
         // Bitcoin address cannot be taken back: the slide is never offered
@@ -5631,7 +5636,7 @@ export default {
       return true;
     },
 
-    async confirmPayment() {
+    async confirmPayment(fee = null) {
       if (!this.canConfirmPayment) {
         // An amount outside the limits is never dropped without a word: it
         // goes back to the review with the limit said.
@@ -5711,6 +5716,7 @@ export default {
           invoice: payment.invoice ? readInvoice(payment.invoice) : null,
           context: this.paymentIntent?.context || 'send',
         });
+        if (openSend) openSend.fee = fee;
         result = await this.walletStore.trackedSend(openSend, (hand) => {
           if (walletType === 'spark') return this.sendSparkPayment(amount, comment, payout, sendingWalletId, payerData, payment, hand);
           if (walletType === 'arkade') return this.sendArkadePayment(amount, comment, payout, sendingWalletId, payerData, payment);
@@ -6038,6 +6044,13 @@ export default {
           this.returnToReview(error.reason);
           return;
         }
+        if (error?.code === 'PAYMENT_REVIEW_CLOSED') {
+          if (this.pendingPayment === payment) {
+            this.clearSendSheet();
+            this.returnAfterPayment();
+          }
+          return;
+        }
         console.error('Payment failed:', error);
         // Handed to the wallet, and nobody has said how it ended: it may have
         // gone through, so it is neither failed nor offered for another try.
@@ -6167,7 +6180,7 @@ export default {
      * fields that `confirmPayment` reads. On failure we reset the slide
      * thumb so the user can try again without dismissing the sheet.
      */
-    async onSendSheetConfirm({ amountSats, comment, payout = null }) {
+    async onSendSheetConfirm({ amountSats, comment, payout = null, fee = null }) {
       if (this.isEstimatingFee || this.brantaConfirming || this.pendingPayment?.brantaMismatch) return;
       if (this.paymentOnly && (this.preparationState !== 'ready' || !this.isContextualAttemptCurrent() || !this.paymentSheetWalletCanPay || this.isSendingPayment)) return;
       if (this.pendingPayment) {
@@ -6206,7 +6219,7 @@ export default {
         // the recipient's currency) so the invoice fetch uses Option A.
         this.sendPayout = payout || null;
 
-        await this.confirmPayment();
+        await this.confirmPayment(fee);
 
         // On success confirmPayment plays the CTA completion animation, shows the
         // success screen, and closes the sheet itself. On failure pendingPayment

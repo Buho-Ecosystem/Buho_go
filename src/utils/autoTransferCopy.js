@@ -119,6 +119,7 @@ export function ruleSentence(rule, walletName, ctx) {
 export function statusText(rule, ctx) {
   const status = ruleStatus(rule);
   if (status.kind === 'attention') {
+    if (status.event?.outcome === OUTCOME.UNKNOWN) return { text: ctx.t('Transfer not confirmed'), tone: 'warn' };
     if (rule.pausedReason === PAUSED.FAILURES) return { text: ctx.t('Paused after failed tries'), tone: 'warn' };
     if (isStuckWait(status.event)) return { text: ctx.t("Can't check the balance"), tone: 'warn' };
     return { text: status.event?.outcome === OUTCOME.FAILED ? ctx.t('Couldn\'t send') : ctx.t('Can\'t send'), tone: 'warn' };
@@ -146,6 +147,9 @@ export function pausedText(rule, ctx) {
 /** One line of recent activity: { title, detail, value, tone }. */
 export function eventRow(event, ctx, names = {}) {
   const when = whenText(event.at, ctx);
+  if (event.outcome === OUTCOME.UNKNOWN) {
+    return { title: formatSats(event.amount, ctx), detail: when, value: ctx.t('Not confirmed'), tone: 'warn' };
+  }
   if (event.outcome === OUTCOME.SENT) {
     return { title: formatSats(event.amount, ctx), detail: when, value: ctx.t('Sent'), tone: 'good' };
   }
@@ -163,6 +167,15 @@ export function attentionCopy(rule, { walletName, balanceSats = 0 }, ctx) {
   if (status.kind !== 'attention') return null;
   const destination = destinationLabel(rule.destination, ctx) || ctx.t('the destination');
   const reason = reasonText(status.event?.reason, { t: ctx.t, wallet: walletName, destination, detail: status.event?.detail ?? null, bip177: ctx.bip177 });
+  if (status.event?.outcome === OUTCOME.UNKNOWN) {
+    return {
+      line: ctx.t('Auto-Transfer · {amount} not confirmed', { amount: formatSats(status.event.amount, ctx) }),
+      title: ctx.t('Transfer not confirmed'),
+      text: ctx.t('The money may have moved. Check History before sending it yourself. This rule will wait for confirmation.'),
+      canRetry: false,
+      sendId: status.event.sendId,
+    };
+  }
   if (isStuckWait(status.event)) {
     return {
       line: ctx.t("Auto-Transfer can't check {name}'s balance", { name: walletName }),

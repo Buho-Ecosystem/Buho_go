@@ -636,6 +636,8 @@ async function doTransfer() {
     haptics.success();
     emit('transfer-complete', { fromWallet: state.fromWallet, toWallet: state.toWallet, amount: state.movedSats });
   } catch (e) {
+    if (e?.code === 'PAYMENT_REVIEW_CLOSED') return close();
+    if (e?.sendId) close();
     // Surface the failure in the global payment-error dialog so the
     // transfer-fail screen looks the same as every other payment
     // surface. The inline banner that used to live on step 3 has

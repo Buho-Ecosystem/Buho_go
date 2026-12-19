@@ -13,6 +13,7 @@ import identities from './identities.js';
 import lnbits from './lnbits.js';
 import nwc from './nwc.js';
 import walletRemoval from './walletRemoval.js';
+import paymentReceipts from './paymentReceipts.js';
 import autoTransfer from './autoTransfer.js';
 import boltCard from './boltCard.js';
 import walletApps from './walletApps.js';
@@ -76,6 +77,7 @@ export default {
   ...lnbits,
   ...nwc,
   ...walletRemoval,
+  ...paymentReceipts,
   ...autoTransfer,
   ...boltCard,
   ...walletApps,
