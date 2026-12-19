@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { iosShortcutMenu } from '../utils/quickAccessPlan.js';
 
 /**
  * Quick access: the Quick Settings tiles (issue #445) and the launcher
@@ -63,9 +64,7 @@ export async function getPinnedShortcuts() {
  */
 export async function applyShortcuts(shortcuts) {
   if (iosQuickAccessSupported()) {
-    // No avatar URLs, full names, pinned shortcuts or address book on iOS.
-    const menu = shortcuts.menu.map(({ action, shortLabel, contactId }) => ({ action, shortLabel, contactId }));
-    await QuickAccessPlugin.applyShortcuts({ menu });
+    await QuickAccessPlugin.applyShortcuts({ menu: iosShortcutMenu(shortcuts.menu) });
   } else if (quickAccessSupported()) {
     await QuickAccessPlugin.applyShortcuts(shortcuts);
   }

@@ -312,3 +312,36 @@ test('iOS shortcuts keep their original tap time and wait for unlock', async () 
     resetAppLock();
   }
 });
+
+test('all four iOS shortcuts use the same cold and warm intake and never create payment data', async () => {
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  setAppLocked(false);
+  try {
+    for (const screen of ['scan', 'receive', 'send', 'contacts']) {
+      const url = 'buhogo://open/' + screen + '?src=shortcut';
+      const h = harness({ activeWallet: { id: 'w' } });
+      await h.start();
+      h.quickAction(url, Date.now());
+      h.quickAction(url, Date.now());
+      await settle();
+      assert.equal(h.walletStore.pendingOpenAction.kind, screen);
+      assert.equal(h.walletStore.pendingDeepLink, null);
+      assert.deepEqual(h.pushes, ['/wallet']);
+      h.advance(routing.DEEP_LINK_DEDUPE_MS + 1);
+      h.quickAction(url, Date.now());
+      await settle();
+      assert.equal(h.pushes.length, 2);
+      for (const state of [{}, { activeWallet: { id: 'w' }, kiosk: true }]) {
+        const blocked = harness(state);
+        await blocked.start();
+        blocked.quickAction(url, Date.now());
+        await settle();
+        assert.equal(blocked.walletStore.pendingOpenAction, undefined);
+        assert.equal(blocked.walletStore.pendingDeepLink, null);
+        assert.deepEqual(blocked.pushes, []);
+      }
+    }
+  } finally {
+    resetAppLock();
+  }
+});

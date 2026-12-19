@@ -1,7 +1,7 @@
 /**
  * What the Quick Settings tiles and the launcher shortcuts should show right
  * now (issues #445, #446). Pure: composables/useQuickAccessSync.js gathers the
- * app's state, this decides, services/quickAccess.js carries it to Android.
+ * app's state, this decides, services/quickAccess.js carries it to Android and iOS.
  *
  * The rules:
  * - Both work only with a wallet and outside kiosk mode. Otherwise the tiles
@@ -17,6 +17,7 @@
  * for the action they open. A contact's is `pay-<key>`, see shortcutKeysOf.
  */
 
+import { isRawPaymentIdentifier } from './paymentDestination.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
@@ -152,6 +153,19 @@ export function planQuickAccess({ hasWallet, kiosk, appLock, lastPaid, contacts,
       disabled: removed.length ? [{ ids: removed, message: t('This contact was removed') }] : [],
     },
   };
+}
+
+/**
+ * iOS receives just the four menu entries. Imported contacts sometimes use a
+ * payment destination as their name. Keep those out of the system menu, along
+ * with profile URLs, long labels and the rest of the address book.
+ */
+export function iosShortcutMenu(menu) {
+  return menu.flatMap(({ action, shortLabel, contactId }) => {
+    if (action !== 'pay') return [{ action, shortLabel }];
+    if (isRawPaymentIdentifier(shortLabel) || /@|:\/\/|\bnpub1[a-z0-9]{7,}/i.test(shortLabel)) return [];
+    return [{ action, shortLabel, contactId }];
+  });
 }
 
 /** Settings lists actions in reading order, independent of the launcher's rank. */
