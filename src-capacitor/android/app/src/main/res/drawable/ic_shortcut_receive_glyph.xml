@@ -5,9 +5,9 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:pathData="M5,4h4a1,1 0,0 1,1 1v4a1,1 0,0 1,-1 1h-4a1,1 0,0 1,-1 -1v-4a1,1 0,0 1,1 -1zM7,17v0.01M15,4h4a1,1 0,0 1,1 1v4a1,1 0,0 1,-1 1h-4a1,1 0,0 1,-1 -1v-4a1,1 0,0 1,1 -1zM7,7v0.01M5,14h4a1,1 0,0 1,1 1v4a1,1 0,0 1,-1 1h-4a1,1 0,0 1,-1 -1v-4a1,1 0,0 1,1 -1zM17,7v0.01M14,14h3M20,14v0.01M14,14v3M14,20h3M17,17h3M20,17v3"
-        android:strokeColor="@color/quick_access_icon_glyph"
-        android:strokeWidth="2"
+        android:pathData="M19 5 5 19M18 19H5V6"
+        android:strokeColor="@color/quick_access_green"
+        android:strokeWidth="2.2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:fillColor="#00000000" />

@@ -83,6 +83,33 @@ const component = (dependencies = {}) => evaluate('../Wallet.vue', {
   ...dependencies,
 }).default;
 
+test('the Contacts shortcut opens the address book only when the wallet can leave its current flow', () => {
+  const { methods, computed } = component();
+  const routes = [];
+  const vm = {
+    ...methods,
+    $: { isUnmounted: false },
+    $router: { push: path => routes.push(path) },
+    walletStore: { activeWallet: null },
+    showMenu: true,
+    get openActionWouldInterrupt() { return computed.openActionWouldInterrupt.call(this); },
+  };
+  const open = () => vm.runOpenAction({ kind: 'contacts' });
+  open();
+  vm.walletStore.activeWallet = { id: 'personal' };
+  vm.walletStore.kioskEnabled = true;
+  open();
+  vm.walletStore.kioskEnabled = false;
+  vm.showSendSheet = true;
+  open();
+  assert.deepEqual(routes, []);
+  assert.equal(vm.showMenu, true);
+  vm.showSendSheet = false;
+  open();
+  assert.equal(vm.showMenu, false);
+  assert.deepEqual(routes, ['/address-book']);
+});
+
 function balanceHarness() {
   const notices = [];
   const options = evaluate('../../stores/wallet.js', {

@@ -267,7 +267,7 @@
         />
         <template #footer>
           {{ $t('Haptics let you feel a tap for payments, errors and other key moments.') }}
-          <template v-if="showQuickAccessRow">{{ $t('Quick access opens Send, Receive or Scan QR in one tap from outside the app.') }}</template>
+          <template v-if="showQuickAccessRow">{{ $t('Quick access opens Scan QR, Send, Receive or Contacts in one tap.') }}</template>
         </template>
       </SettingsSection>
 

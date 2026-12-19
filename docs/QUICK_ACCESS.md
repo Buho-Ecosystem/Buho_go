@@ -1,10 +1,19 @@
 # Quick access
 
-Opening BuhoGO straight on Send, Receive or the scanner from outside the
-app, on Android: two Quick Settings tiles and the long-press menu on the app
-icon, whose entries can also be dragged onto the Home screen (issues #444,
-#445, #446). Settings → Preferences → Quick access explains both and offers
-Add buttons.
+On Android, open **Settings → Preferences → Quick access** to choose where
+to add a shortcut. Android asks for confirmation and reports which actions
+are already present.
+
+| Location | Available actions |
+|---|---|
+| Quick Settings | Scan QR, Send, Receive |
+| Home screen | Scan QR, Send, Receive, Contacts |
+| Touch and hold the BuhoGO icon | Scan QR, Receive, Send, then the last eligible person paid when App lock is off |
+
+Quick Settings shows the action first and BuhoGO as the subtitle where
+Android has room. The system tints the tile icons. Send and Receive use
+opposing arrows in the BuhoGO mark, and Scan QR frames the full mark.
+Launcher shortcuts use distinct backgrounds and support themed icons.
 
 ## One way in
 
@@ -19,6 +28,7 @@ buhogo://open/<kind>[?contact=<address-book id>]&src=<tile|shortcut>
 | `send` | The Send sheet, as Home's Send button |
 | `receive` | Receive, as Home's Receive button |
 | `scan` | The Send sheet with the camera already open |
+| `contacts` | The address book with no recipient selected |
 | `pay` | Paying one saved contact, as their row in the address book. `contact` is a key from `shortcutKeysOf` (`utils/quickAccessPlan.js`) |
 | `quick-access` | Settings with the Quick access sheet (long-pressing a tile) |
 
@@ -95,7 +105,7 @@ were added belongs to this phone.
 | File | Role |
 |---|---|
 | `QuickAccessPlugin.java` | Publishes shortcuts, offers pins and tiles, reports use for ranking |
-| `SendTileService.java`, `ReceiveTileService.java` | The tiles (`ActionTileService.java`) |
+| `SendTileService.java`, `ReceiveTileService.java`, `ScanTileService.java` | The tiles (`ActionTileService.java`) |
 | `QuickAccessSettingsActivity.java` | Long-press on a tile: opens Quick access in Settings |
 | `ShortcutIcons.java` | Bundled icons, and a contact's picture: https only, 2 MB, one 8 s deadline, failures not retried for 10 min |
 | `res/drawable*/ic_shortcut_*`, `ic_tile_*` | Adaptive icons with a monochrome layer, pre-8 fallbacks |

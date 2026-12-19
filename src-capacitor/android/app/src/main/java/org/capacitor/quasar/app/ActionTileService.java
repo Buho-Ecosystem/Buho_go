@@ -64,7 +64,7 @@ abstract class ActionTileService extends TileService {
         tile.setState(QuickAccessState.tilesAvailable(this) ? Tile.STATE_INACTIVE : Tile.STATE_UNAVAILABLE);
         tile.setLabel(QuickAccessState.tileLabel(this, kind(), getString(defaultLabel())));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.setSubtitle(getString(R.string.app_name));
+            tile.setSubtitle(getString(R.string.quick_access_brand));
         }
         tile.updateTile();
     }

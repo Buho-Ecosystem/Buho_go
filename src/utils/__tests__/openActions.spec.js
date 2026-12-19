@@ -16,6 +16,9 @@ import {
 } from '../openActions.js';
 
 test('reads the links the tiles and shortcuts send', () => {
+  assert.deepEqual(parseOpenAction('buhogo://open/contacts?src=shortcut&contact=someone&amount=100'), {
+    kind: 'contacts', contactId: null, source: 'shortcut',
+  });
   assert.deepEqual(parseOpenAction('buhogo://open/send?src=tile'), { kind: 'send', contactId: null, source: 'tile' });
   assert.deepEqual(parseOpenAction('BUHOGO://open/Receive/'), { kind: 'receive', contactId: null, source: null });
   assert.deepEqual(parseOpenAction('buhogo://open/scan?src=shortcut'), { kind: 'scan', contactId: null, source: 'shortcut' });
@@ -51,6 +54,7 @@ test('an unreadable open link is still ours, so it is consumed rather than calle
 });
 
 test('each action reports the shortcut it was published under', () => {
+  assert.equal(shortcutIdForAction({ kind: 'contacts' }), 'contacts');
   assert.equal(shortcutIdForAction({ kind: 'scan' }), 'scan');
   assert.equal(shortcutIdForAction({ kind: 'pay', contactId: 'addr-1-x' }), 'pay-addr-1-x');
   assert.equal(shortcutIdForAction({ kind: 'quick-access' }), null);

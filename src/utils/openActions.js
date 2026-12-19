@@ -18,7 +18,7 @@
  */
 
 /** What an action can open. `quick-access` is the settings sheet for the tiles and shortcuts. */
-export const OPEN_ACTION_KINDS = Object.freeze(['send', 'receive', 'scan', 'pay', 'quick-access']);
+export const OPEN_ACTION_KINDS = Object.freeze(['send', 'receive', 'scan', 'contacts', 'pay', 'quick-access']);
 
 /** Where an action came from. Unknown sources are dropped to null, never trusted. */
 const SOURCES = new Set(['tile', 'shortcut']);
@@ -81,7 +81,7 @@ export function parseOpenAction(url) {
 export function shortcutIdForAction(action) {
   if (!action) return null;
   if (action.kind === 'pay') return action.contactId ? `pay-${action.contactId}` : null;
-  return ['send', 'receive', 'scan'].includes(action.kind) ? action.kind : null;
+  return ['send', 'receive', 'scan', 'contacts'].includes(action.kind) ? action.kind : null;
 }
 
 /**
