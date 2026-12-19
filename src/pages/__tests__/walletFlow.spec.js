@@ -100,11 +100,14 @@ test('the Contacts shortcut opens the address book only when the wallet can leav
   vm.walletStore.kioskEnabled = true;
   open();
   vm.walletStore.kioskEnabled = false;
-  vm.showSendSheet = true;
-  open();
-  assert.deepEqual(routes, []);
-  assert.equal(vm.showMenu, true);
-  vm.showSendSheet = false;
+  for (const sheet of ['showSendModal', 'showReceiveModal', 'showSendSheet', 'isSendingPayment']) {
+    vm[sheet] = true;
+    open();
+    assert.deepEqual(routes, [], sheet);
+    assert.equal(vm.showMenu, true);
+    assert.equal(vm[sheet], true);
+    vm[sheet] = false;
+  }
   open();
   assert.equal(vm.showMenu, false);
   assert.deepEqual(routes, ['/address-book']);

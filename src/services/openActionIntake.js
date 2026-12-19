@@ -24,10 +24,10 @@ let latest = 0;
  * @param {string} url
  * @param {object} store  the wallet store
  * @param {{ currentRoute: object, push: Function }} router
- * @param {{ now?: () => number, reportShortcutUsed?: (id: string) => void, unlocked?: () => Promise<void> }} [options]
+ * @param {{ now?: () => number, reportShortcutUsed?: (id: string) => void, unlocked?: () => Promise<void>, busy?: () => boolean }} [options]
  * @returns {boolean} true when the link was an open link
  */
-export function offerOpenAction(url, store, router, { now = Date.now, reportShortcutUsed, unlocked = whenAppUnlocked } = {}) {
+export function offerOpenAction(url, store, router, { now = Date.now, reportShortcutUsed, unlocked = whenAppUnlocked, busy = () => false } = {}) {
   if (!isOpenActionUrl(url)) return false;
 
   const parsed = parseOpenAction(url);
@@ -43,7 +43,7 @@ export function offerOpenAction(url, store, router, { now = Date.now, reportShor
   }
 
   const action = { ...parsed, receivedAt: now(), seq: ++latest };
-  deliver(action, store, router, { now, unlocked })
+  deliver(action, store, router, { now, unlocked, busy })
     .catch((err) => console.warn('[open-action] Could not open the screen:', err?.message || err));
   return true;
 }
@@ -60,11 +60,12 @@ export function isOpenActionCurrent(action, now = Date.now()) {
   return action?.seq === latest && !isOpenActionStale(action, now);
 }
 
-async function deliver(action, store, router, { now, unlocked }) {
+async function deliver(action, store, router, { now, unlocked, busy }) {
   // A link that started the app can come before the saved wallets are read.
   await Promise.resolve(store.whenHydrated?.()).catch(() => { /* checked below */ });
   await unlocked();
-  if (!isOpenActionCurrent(action, now())) return;
+  // Guard before router.push can unmount another page and its draft.
+  if (!isOpenActionCurrent(action, now()) || busy()) return;
 
   if (action.kind === 'quick-access') {
     router.push({ path: '/settings', query: { section: 'quick-access' } }).catch(() => { /* navigation rejection is non-fatal */ });

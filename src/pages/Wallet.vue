@@ -1153,6 +1153,9 @@ export default {
      */
     openActionWouldInterrupt() {
       return this.paymentFlow?.active || this.isSendingPayment
+        // The sheets own their drafts. Hiding Send resets its text, and
+        // reopening Receive resets the amount, note and generated invoice.
+        || this.showSendModal || this.showReceiveModal
         || this.sendResolving || this.clipboardResolving
         || this.showSendSheet || this.showWithdrawSheet
         || this.showRequestMoney
@@ -3927,8 +3930,6 @@ export default {
 
     /** Sheets an open action replaces: nothing in them is lost that the person cannot reopen. */
     closeSheetsForOpenAction() {
-      this.showSendModal = false;
-      this.showReceiveModal = false;
       this.showRedeemScanner = false;
       this.showWalletSwitcher = false;
       this.showMenu = false;

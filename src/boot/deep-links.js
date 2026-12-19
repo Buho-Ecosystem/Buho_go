@@ -1,6 +1,7 @@
 import { offerKioskPayment } from '../services/kioskPaymentIntake.js';
 import { offerAddressRequest } from '../services/addressRequestIntake.js';
 import { offerNwcConnection, offerPairingReturn } from '../services/nwcConnectionIntake.js';
+import { usePaymentFlowStore } from '../stores/paymentFlow'
 import { offerOpenAction } from '../services/openActionIntake.js';
 import { reportShortcutUsed } from '../services/quickAccess.js';
 import { boot } from 'quasar/wrappers'
@@ -96,6 +97,16 @@ function cantOpenLink() {
   })
 }
 
+// A shortcut may arrive on a contact payment, a form or a chat composer.
+// Wallet.vue also checks its own sheets when it consumes the queued action.
+function busyWithDraft() {
+  if (usePaymentFlowStore().active) return true
+  if (typeof document === 'undefined') return false
+  if (document.querySelector('.q-dialog[role="dialog"]')) return true
+  return Array.from(document.querySelectorAll('textarea, input:not([type="hidden"])'))
+    .some(field => field.clientHeight && !field.readOnly && field.value !== field.defaultValue)
+}
+
 function handleDeepLink(incoming, router, walletStore) {
   // A BuhoGO payment link carries a request; from here on it is read as if
   // that request had come as a link of its own. One BuhoGO cannot read is
@@ -121,7 +132,7 @@ function handleDeepLink(incoming, router, walletStore) {
   if (offerKioskPayment(url, walletStore, router)) return
 
   // A Quick Settings tile or a launcher shortcut: open one screen.
-  if (offerOpenAction(url, walletStore, router, { reportShortcutUsed })) return
+  if (offerOpenAction(url, walletStore, router, { reportShortcutUsed, busy: busyWithDraft })) return
 
   // A wallet's connection link ("Connect" in Alby Hub and others) adds that
   // wallet, and so does a Hub's return after approving BuhoGO. Neither needs

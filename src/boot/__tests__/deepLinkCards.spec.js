@@ -22,7 +22,7 @@ import { profileInvoiceFixture } from '../../../scripts/fixtures/profileInvoice.
 const NPUB = 'npub1az708q3kd9zy6z6f44zav5ygvdwelkzspf6mtusttx47lft2z38sghk0w7';
 const NPROFILE = 'nprofile1qqsw308nsgmxj3zdpdy663wk2zyx8mulmpgq5ad47g94n2l044dpgnchl3h4r';
 
-function harness({ activeWallet = null, kiosk = false, launchUrl = null, isReady } = {}) {
+function harness({ activeWallet = null, kiosk = false, paymentActive = false, launchUrl = null, isReady } = {}) {
   const listeners = {};
   const pushes = [];
   const notices = [];
@@ -48,6 +48,7 @@ function harness({ activeWallet = null, kiosk = false, launchUrl = null, isReady
         ? { valid: true, type: input.startsWith('lightning:ln') ? 'lightning_invoice' : 'lightning_address', data: input.slice('lightning:'.length) }
         : { valid: false, type: 'unknown' }),
     },
+    '../stores/paymentFlow': { usePaymentFlowStore: () => ({ active: paymentActive }) },
     '../stores/wallet': { useWalletStore: () => walletStore },
     '../utils/walletHydration': { triggerWalletStoreHydration: () => {} },
     '../utils/nostrLookup': { classifyIdentifier: () => null },
@@ -214,6 +215,13 @@ test('a Quick Settings tile or a launcher shortcut opens one screen on Home (#44
   assert.equal(h.walletStore.pendingOpenAction.contactId, 'addr-1-x');
   assert.deepEqual(h.shortcutsUsed, ['pay-addr-1-x'], 'the launcher learns which shortcut was used');
   assert.equal(h.notices.length, 0, 'never "BuhoGO can\'t open this link"');
+
+  const paying = harness({ activeWallet: { id: 'w' }, paymentActive: true });
+  await paying.start();
+  paying.open('buhogo://open/contacts?src=shortcut');
+  await settle();
+  assert.equal(paying.walletStore.pendingOpenAction, undefined);
+  assert.deepEqual(paying.pushes, [], 'keep the contact payment on its current route');
 
   const kiosk = harness({ activeWallet: { id: 'w' }, kiosk: true });
   await kiosk.start();
