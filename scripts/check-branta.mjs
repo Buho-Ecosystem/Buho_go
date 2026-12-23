@@ -291,9 +291,9 @@ try {
       const unit = (await sheet().locator('.unit-pill').innerText()).trim();
       assert.ok(denomination === 'btc' ? unit === 'BTC' : denomination === 'fiat' ? unit === 'EUR' : bip177 ? unit.includes('₿') : /sats/i.test(unit));
       const fee = await sheet().locator('.fee-row-value').innerText();
-      if (denomination === 'fiat') assert.match(fee, /<.*0\.01.*EUR/); else assert.ok(fee.includes(formatted(7)));
+      if (denomination === 'fiat') assert.match(fee, /<.*€.*0[.,]01|<.*0[.,]01.*€/); else assert.ok(fee.includes(formatted(7)));
       const total = await sheet().locator('.payment-total-row').innerText(); assert.ok(total.includes(formatted(2407)));
-      assert.ok(denomination === 'btc' ? total.includes('BTC') : denomination === 'fiat' ? total.includes('EUR') : bip177 ? total.includes('₿') : /sats/i.test(total));
+      assert.ok(denomination === 'btc' ? total.includes('BTC') : denomination === 'fiat' ? total.includes('€') : bip177 ? total.includes('₿') : /sats/i.test(total));
       await shot(`05-amount-${locale}-${denomination}-${bip177 ? 'bip177' : 'sats'}`); await scenario.close();
     }
     const scenario = await open({ denomination: 'btc', answer: () => ({ json: [] }) }); await detect({ type: 'lightning_invoice', data: AMOUNTLESS, rawInput: AMOUNTLESS }); await ready();
