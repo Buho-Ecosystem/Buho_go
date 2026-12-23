@@ -15,8 +15,8 @@ importers:
         specifier: ~4.8.0
         version: 4.8.0
       '@breeztech/breez-sdk-spark':
-        specifier: 0.26.1
-        version: 0.26.1
+        specifier: 0.32.0
+        version: 0.32.0
       '@capacitor-mlkit/barcode-scanning':
         specifier: 8.0.1
         version: 8.0.1(@capacitor/core@8.3.1)
@@ -741,8 +741,8 @@ packages:
   '@branta-ops/branta@4.8.0':
     resolution: {integrity: sha512-x7AFMLIJM+uymfeJxqTpPJwVwhptMqEvnISOqHjqOjl6IcykSfGdcOncZyZgs8kwhOX2M0Vwi0uv1uEQ8nXThQ==}
 
-  '@breeztech/breez-sdk-spark@0.26.1':
-    resolution: {integrity: sha512-mPHW7N+OZMay1uJ0ARAkczgiXB+iJGvuTsVxVsHLyP/S8OdidoxZVfLQm4ItOgyFaJAVFqKvQdsf7G40+3o1FA==}
+  '@breeztech/breez-sdk-spark@0.32.0':
+    resolution: {integrity: sha512-mxMDGE+/4dUEhOKlBzX1VymKy5zgI4mNUnkNAPpZ8s6yMLbZMbhZzopo+w8ZxSWYdSy2FqJ0C/U06pErE0mrqQ==}
     engines: {node: '>=22'}
 
   '@bufbuild/protobuf@2.11.0':
@@ -5045,7 +5045,7 @@ snapshots:
 
   '@branta-ops/branta@4.8.0': {}
 
-  '@breeztech/breez-sdk-spark@0.26.1':
+  '@breeztech/breez-sdk-spark@0.32.0':
     optionalDependencies:
       better-sqlite3: 12.11.1
       pg: 8.23.0

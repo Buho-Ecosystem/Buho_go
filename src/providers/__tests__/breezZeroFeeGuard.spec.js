@@ -75,7 +75,7 @@ async function test(name, fn) {
 console.log('breez spark-rail zero-fee guard');
 
 await test('spark-address send refuses a nonzero quoted fee before sending', async () => {
-  const sdk = sdkQuoting({ type: 'sparkAddress', fee: '10' });
+  const sdk = sdkQuoting({ type: 'sparkAddress', fee: 10n });
   await assert.rejects(
     () => providerWith(sdk).transferToSparkAddress(SPARK_ADDRESS, 100),
     /10 sat fee.*fee-free/,
@@ -84,7 +84,7 @@ await test('spark-address send refuses a nonzero quoted fee before sending', asy
 });
 
 await test('spark-address send proceeds on a zero or absent fee', async () => {
-  for (const fee of ['0', 0, undefined]) {
+  for (const fee of [0n, undefined]) {
     const sdk = sdkQuoting({ type: 'sparkAddress', fee });
     const result = await providerWith(sdk).transferToSparkAddress(SPARK_ADDRESS, 100);
     assert.deepEqual(result, { id: 'p-1', status: 'completed' });
@@ -93,7 +93,7 @@ await test('spark-address send proceeds on a zero or absent fee', async () => {
 });
 
 await test('spark-invoice send refuses a nonzero quoted fee before sending', async () => {
-  const sdk = sdkQuoting({ type: 'sparkInvoice', fee: '7', extra: { sparkInvoiceDetails: { invoice: SPARK_INVOICE, amount: '500' } } });
+  const sdk = sdkQuoting({ type: 'sparkInvoice', fee: 7n, extra: { sparkInvoiceDetails: { invoice: SPARK_INVOICE, amount: 500n } } });
   await assert.rejects(
     () => providerWith(sdk).fulfillSparkInvoice(SPARK_INVOICE),
     /7 sat fee.*fee-free/,
@@ -102,7 +102,7 @@ await test('spark-invoice send refuses a nonzero quoted fee before sending', asy
 });
 
 await test('spark-invoice send proceeds on a zero fee', async () => {
-  const sdk = sdkQuoting({ type: 'sparkInvoice', fee: '0', extra: { sparkInvoiceDetails: { invoice: SPARK_INVOICE, amount: '500' } } });
+  const sdk = sdkQuoting({ type: 'sparkInvoice', fee: 0n, extra: { sparkInvoiceDetails: { invoice: SPARK_INVOICE, amount: 500n } } });
   const result = await providerWith(sdk).fulfillSparkInvoice(SPARK_INVOICE);
   assert.deepEqual(result, { id: 'p-1', status: 'completed' });
   assert.equal(sdk.sends, 1);

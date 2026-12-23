@@ -70,6 +70,7 @@ Still on a BuhoGO from GitHub or Zapstore older than 1.9.1? It was signed with a
 
 - BuhoGO remembers an unconfirmed payment across restarts and checks for it when you retry the same payment. Check History before changing the amount, wallet or address format. Those changes can start a separate payment.
 - A wallet running an emergency exit stops sending. You can still pay from another wallet.
+- Fixed an emergency exit that could not be sent when its fee money came in more than one transfer. The page now asks for the right rest, and says that fee money left over arrives with your money.
 - Fixed Lightning addresses that only work in lowercase, removed contacts reappearing and payments missing from a contact’s page.
 - Fixed dark mode colours and German and Spanish wording on the new screens.
 - Fixed BTC amount entry coming out one unit too low for some amounts, such as 0.00000029 BTC. The decimal key of your phone's keypad now works whatever language the app is in, and decimal commas and grouped amounts no longer turn into a different amount.

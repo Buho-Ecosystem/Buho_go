@@ -257,7 +257,7 @@ try {
         config.lnurlDomain = 'lnurl-audit.example';
         config.backgroundTasksEnabled = false;
         config.realTimeSyncServerUrl = undefined;
-        config.maxDepositClaimFee = { type: 'fixed', amount: 0 };
+        config.maxDepositClaimFee = { onchain: { type: 'fixed', amount: 0 } };
         let builder = mod.SdkBuilder.new(config, {
           type: 'mnemonic', mnemonic: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
         });

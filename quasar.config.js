@@ -300,12 +300,12 @@ export default defineConfig((ctx) => {
           '*.svg',
           'manifest.json',
         ]
-        // The ~12.5 MB Breez SDK wasm lives under assets/ and sits just under
-        // the size cap below, so without this it would be precached and
-        // pushed to every visitor at install time, wallet or no wallet. It is
-        // cached on the first Spark connect instead (see the worker's
-        // breez-wasm route), so only devices actually running a Spark wallet
-        // pay for it once, and those stay offline-capable afterwards.
+        // The Breez SDK wasm (~12.8 MB) lives under assets/ too and must stay
+        // out: precached, it would be pushed to every visitor at install time,
+        // wallet or no wallet. It is cached on the first Spark connect instead
+        // (see the worker's breez-wasm route), so only devices actually running
+        // a Spark wallet pay for it once, and those stay offline-capable
+        // afterwards.
         cfg.globIgnores = [...(cfg.globIgnores || []), '**/breez_sdk_spark_wasm_bg*.wasm']
         // Everything in assets/ is content-hashed, so the URL itself is the
         // version; skip the revision query parameter on those fetches.
