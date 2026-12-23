@@ -80,7 +80,8 @@ import { SEEN } from '../services/trackedSend.js'
 defineEmits(['support'])
 const props = defineProps({ suspended: Boolean })
 const { proxy } = getCurrentInstance()
-const t = proxy.$t.bind(proxy)
+// Looked up on each call: vue-i18n puts $t on the component after setup has run.
+const t = (key, params) => proxy.$t(key, params)
 const wallet = useWalletStore()
 const contacts = useAddressBookStore()
 const ledger = useOpenSendsStore()
