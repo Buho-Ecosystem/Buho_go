@@ -541,9 +541,10 @@ function translateTechJargon(msg, t) {
     return t('The app is out of date. Please update and try again.');
   }
 
-  // The Spark SDK looks at the expiry before it prepares a payment.
+  // The Spark SDK judges the expiry by the phone's clock. The app often made
+  // the request seconds ago, so a clock that runs fast is as likely as age.
   if (lower.includes('invoice has expired')) {
-    return t('This payment request has expired. Ask for a new one.');
+    return t('This payment request has expired. If a new one does too, check the date and time on your phone.');
   }
 
   if (lower.includes('too small to claim')) {

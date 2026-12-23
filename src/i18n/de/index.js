@@ -2956,6 +2956,7 @@ export default {
   "Failed to create invoice": "Rechnung konnte nicht erstellt werden",
   "This payment code cannot be read.": "Dieser Zahlungscode kann nicht gelesen werden.",
   "This payment request has expired. Ask for a new one.": "Diese Zahlungsanfrage ist abgelaufen. Bitte um eine neue.",
+  "This payment request has expired. If a new one does too, check the date and time on your phone.": "Diese Zahlungsanfrage ist abgelaufen. Passiert das auch mit einer neuen, prüfe Datum und Uhrzeit auf deinem Handy.",
   "The payment request changed. Ask the recipient for a new one.": "Die Zahlungsanfrage hat sich geändert. Bitte den Empfänger um eine neue Anfrage.",
   "The amounts in this request do not match. Ask the recipient for a new one.": "Die Beträge in dieser Anfrage stimmen nicht überein. Bitte den Empfänger um eine neue Anfrage.",
   "This request is for a token. Ask the recipient for a Bitcoin payment request.": "Diese Anfrage ist für einen Token. Bitte den Empfänger um eine Zahlungsanfrage für Bitcoin.",

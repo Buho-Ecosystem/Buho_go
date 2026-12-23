@@ -184,5 +184,5 @@ test('Spark out of reach is recognised, named, and never a refused payment', asy
 test('an expired invoice is refused before anything is sent, in plain words', async () => {
   const error = await refusal(() => connected().payInvoice({ invoice: EXPIRED_INVOICE, maxFee: 10 }));
   assert.equal(sparkRefusedPayment(error), true);
-  assert.equal(buildPaymentError(error, { context: 'payment' }).reason, 'This payment request has expired. Ask for a new one.');
+  assert.equal(buildPaymentError(error, { context: 'payment' }).reason, 'This payment request has expired. If a new one does too, check the date and time on your phone.');
 });

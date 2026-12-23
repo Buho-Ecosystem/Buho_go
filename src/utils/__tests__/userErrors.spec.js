@@ -123,7 +123,7 @@ test('unreachableReason names Spark only when the Spark SDK reported the failure
 
 test('what the Spark SDK refuses by name is said in our words, in every language', () => {
   for (const [text, context, reason] of [
-    ['Invalid input: Invoice has expired', 'payment', 'This payment request has expired. Ask for a new one.'],
+    ['Invalid input: Invoice has expired', 'payment', 'This payment request has expired. If a new one does too, check the date and time on your phone.'],
     ['Deposit too small to claim: the fee would exceed the amount.', 'l1', 'The claim fee exceeds the deposit amount.'],
   ]) {
     const e = buildPaymentError(new Error(text), { context, walletType: 'spark' });

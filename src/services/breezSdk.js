@@ -372,6 +372,8 @@ export async function probeAccountActivity(mnemonic, { accountNumber, network = 
           setTimeout(() => reject(new Error('probe sync timeout')), syncTimeoutMs)
         ),
       ]);
+      // The SDK answers after a failed first sync too, and says so here.
+      if (info?.lastSyncError) synced = false;
     } catch (e) {
       synced = false;
       info = await sdk.getInfo({});
