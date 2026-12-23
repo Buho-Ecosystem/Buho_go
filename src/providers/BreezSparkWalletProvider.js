@@ -61,7 +61,7 @@ import { classifyTransportFailure } from '../utils/userErrors.js';
 import { FEE_RESERVE_MIN_SATS, unquotedFeeLimitSats } from '../utils/payingWallets.js';
 import { readInvoice } from '../utils/nwcWallet.js';
 import { assertMaySend } from '../utils/sendingHold.js';
-import { PAYMENT_COMPLETION_TIMEOUT_MS, PAYMENT_FAILED, assertOnline, beforePaymentLeaves, isUnconfirmedPayment, unconfirmedPayment, withinPaymentDeadline } from '../utils/paymentOutcome.js';
+import { PAYMENT_BALANCE_NOT_READY, PAYMENT_COMPLETION_TIMEOUT_MS, PAYMENT_FAILED, assertOnline, beforePaymentLeaves, isUnconfirmedPayment, unconfirmedPayment, withinPaymentDeadline } from '../utils/paymentOutcome.js';
 
 /**
  * One fresh synchronization per SDK instance at a time. Keyed by the SDK
@@ -131,6 +131,20 @@ function sparkRefusedWithdrawal(error) {
   const message = String(error?.message || error || '').toLowerCase();
   return sparkRefusedPayment(error) || message.includes('insufficient') || message.includes('balance') || message.includes('quote');
 }
+
+/**
+ * True when Spark could not put the amount together. It pays with whole
+ * pieces of the balance and exchanges them in the background for sizes that
+ * fit. An exchange cut short, as when the app is closed right after a
+ * payment, keeps its pieces for up to five minutes. The SDK chooses the
+ * pieces before it sends, so the payment has not left.
+ */
+const isBalanceNotReady = (error) => /\bfailed to select leaves\b/i.test(String(error?.message || error || ''));
+
+const balanceNotReady = (cause) => Object.assign(
+  new Error(String(cause?.message || cause)),
+  { code: PAYMENT_BALANCE_NOT_READY, neverSent: true, cause },
+);
 
 /** A new key for one payment, where the platform can make one. */
 function newIdempotencyKey() {
@@ -984,28 +998,11 @@ export class BreezSparkWalletProvider extends WalletProvider {
       }
     }
 
-    const doPrepare = () => this.sdk.prepareSendPayment({
+    const prepareResponse = await this._askToPrepare({
       paymentRequest: { type: 'input', input },
       amount: amountSats != null ? BigInt(Math.round(amountSats)) : undefined,
       ...(feePolicy ? { feePolicy } : {}),
     });
-
-    const prepare = async () => {
-      try {
-        return await doPrepare();
-      } catch (error) {
-        // "Failed to select leaves" = the wallet is mid-optimization; a sync
-        // then one retry resolves it. Prepare moves no funds — safe to retry.
-        if (String(error?.message || '').toLowerCase().includes('failed to select leaves')) {
-          try { await this.sdk.syncWallet({}); } catch (e) { /* best-effort */ }
-          return doPrepare();
-        }
-        throw error;
-      }
-    };
-    // Preparing moves nothing: a service that never answers ends as a
-    // plain failure, so neither a quote nor a send waits on it for good.
-    const prepareResponse = await beforePaymentLeaves(prepare());
 
     this._preparedSends.set(key, { prepareResponse, at: Date.now() });
     if (this._preparedSends.size > 12) {
@@ -1013,6 +1010,29 @@ export class BreezSparkWalletProvider extends WalletProvider {
       this._preparedSends.delete(oldest);
     }
     return prepareResponse;
+  }
+
+  /**
+   * The SDK's prepare. It moves nothing: a service that never answers ends
+   * as a plain failure, so neither a quote nor a send waits on it for good,
+   * and a balance that was not ready is asked for once more after a sync.
+   */
+  async _askToPrepare(request) {
+    const prepare = () => this.sdk.prepareSendPayment(request);
+    const prepareTwice = async () => {
+      try {
+        return await prepare();
+      } catch (error) {
+        if (!isBalanceNotReady(error)) throw error;
+        try { await this.sdk.syncWallet({}); } catch { /* best-effort */ }
+        return prepare();
+      }
+    };
+    try {
+      return await beforePaymentLeaves(prepareTwice());
+    } catch (error) {
+      throw isBalanceNotReady(error) ? balanceNotReady(error) : error;
+    }
   }
 
   /**
@@ -1051,8 +1071,15 @@ export class BreezSparkWalletProvider extends WalletProvider {
       );
     } catch (error) {
       if (isUnconfirmedPayment(error) || refused(error)) throw error;
+      if (isBalanceNotReady(error)) throw balanceNotReady(error);
       throw unconfirmedPayment(error, found);
     }
+  }
+
+  /** A send that ended in `error`. One stopped before it left says nothing about the connection. */
+  _noteSendError(error) {
+    if (error?.code === 'PAYMENT_REVIEW_REQUIRED' || error?.code === PAYMENT_BALANCE_NOT_READY) return;
+    this.setError(error);
   }
 
   async getLightningSendFeeEstimate(invoice, amountSats = null) {
@@ -1212,8 +1239,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
           : PAYMENT_STATUS.PENDING
       };
     } catch (error) {
-      // A caller asking for another review is not a wallet failure.
-      if (error?.code !== 'PAYMENT_REVIEW_REQUIRED') this.setError(error);
+      this._noteSendError(error);
       throw error;
     }
   }
@@ -1324,7 +1350,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
         payerData: invoice.payerData,
       };
     } catch (error) {
-      this.setError(error);
+      this._noteSendError(error);
       throw error;
     }
   }
@@ -1416,7 +1442,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
         status: payment.status || PAYMENT_STATUS.COMPLETED
       };
     } catch (error) {
-      this.setError(error);
+      this._noteSendError(error);
       throw error;
     }
   }
@@ -1489,7 +1515,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
       };
     } catch (error) {
       if (error?.code === 'PAYMENT_REVIEW_REQUIRED') this._consumePrepared(invoice);
-      else this.setError(error);
+      this._noteSendError(error);
       throw error;
     }
   }
@@ -2089,7 +2115,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
         if (deductFeeFromWithdrawalAmount) {
           request.feePolicy = 'feesIncluded';
         }
-        prep = await beforePaymentLeaves(this.sdk.prepareSendPayment(request));
+        prep = await this._askToPrepare(request);
       }
 
       if (prep?.paymentMethod?.type !== 'bitcoinAddress') {
@@ -2138,7 +2164,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
         amount: amountSats
       };
     } catch (error) {
-      if (error?.code === 'BREEZ_NO_QUOTE' || error?.code === 'BREEZ_FEE_DRIFT') {
+      if (error?.code === 'BREEZ_NO_QUOTE' || error?.code === 'BREEZ_FEE_DRIFT' || error?.code === PAYMENT_BALANCE_NOT_READY) {
         throw error; // already user-facing; don't let the substring mapper rewrite it
       }
       // Sent off with no word on how it ended: kept as it is, by its code.

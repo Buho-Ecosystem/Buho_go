@@ -25,7 +25,7 @@
 import { isCounterpartyError } from './errorOrigin.js';
 import { formatAmount, formatNumber } from './amountFormatting.js';
 import { nwcErrorText } from './nwcErrors.js';
-import { PAYMENT_NOT_STARTED, PAYMENT_UNCONFIRMED, isUnconfirmedPayment } from './paymentOutcome.js';
+import { PAYMENT_BALANCE_NOT_READY, PAYMENT_NOT_STARTED, PAYMENT_UNCONFIRMED, isUnconfirmedPayment } from './paymentOutcome.js';
 
 const REASON_MAX_LENGTH = 280;
 
@@ -437,6 +437,8 @@ export function translateErrorCode(error, t, { walletName = '', useBip177Format 
     // handed over: nothing left, so trying again is safe.
     case PAYMENT_NOT_STARTED:
       return t("The wallet didn't answer in time. Nothing was sent.");
+    case PAYMENT_BALANCE_NOT_READY:
+      return t("Some of your Bitcoin isn't ready to send yet. Nothing was sent. Try again in a few minutes.");
     // The same payment was handed over a moment ago and is still out
     // (services/trackedSend): nothing was sent a second time.
     case 'PAYMENT_ALREADY_SENDING':

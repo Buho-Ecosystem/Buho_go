@@ -242,6 +242,7 @@ test('a pay request that cannot be paid is explained by BuhoGO, and says nothing
   const cases = [
     [{ code: 'LNURL_REFUSED' }, "The recipient's service declined. Nothing was sent."],
     [{ code: 'PAYMENT_NOT_STARTED' }, "The wallet didn't answer in time. Nothing was sent."],
+    [{ code: 'PAYMENT_BALANCE_NOT_READY' }, "Some of your Bitcoin isn't ready to send yet. Nothing was sent. Try again in a few minutes."],
     [{ code: 'LNURL_NOT_PAY_REQUEST' }, "This link can't receive a payment."],
     [{ code: 'LNURL_PAY_REQUEST_INVALID' }, "The recipient's payment details aren't valid. Ask them for another way to pay."],
     [{ code: 'LNURL_AMOUNT_OUT_OF_RANGE', minSats: 1000, maxSats: 2500000 }, `This recipient accepts ₿\u00a0${(1000).toLocaleString()} to ₿\u00a0${(2500000).toLocaleString()}.`],

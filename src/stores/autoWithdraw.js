@@ -18,7 +18,7 @@ import { payWithNwc } from '../services/nwcPayment.js'
 import { useOpenSendsStore } from './openSends'
 import { describeSend } from '../utils/openSends.js'
 import { openSendFactsOf } from '../utils/nwcWallet.js'
-import { isUnconfirmedPayment, PAYMENT_FAILED } from '../utils/paymentOutcome.js'
+import { isUnconfirmedPayment, PAYMENT_BALANCE_NOT_READY, PAYMENT_FAILED } from '../utils/paymentOutcome.js'
 import { fiatRatesService } from '../utils/fiatRates.js'
 import {
   DESTINATION_KIND,
@@ -403,6 +403,12 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
           return
         }
         if (error?.code === 'PAYMENT_REVIEW_CLOSED' || error?.code === 'PAYMENT_ALREADY_SENDING') return
+        // Passes by itself: a wait, which must not count towards the pause
+        // after failures. The cooldown spaces the tries.
+        if (error?.code === PAYMENT_BALANCE_NOT_READY) {
+          this._skip(walletId, 'balance_not_ready')
+          return
+        }
         if (isUnconfirmedPayment(error)) {
           _lastTriggerTime.set(walletId, Date.now() - COOLDOWN_MS + UNCONFIRMED_HOLD_MS)
           this._record(walletId, { at: Date.now(), outcome: OUTCOME.UNKNOWN, amount, sendId: error.sendId })

@@ -14,6 +14,7 @@ export default {
   "Can't check the balance": "Guthaben kann nicht geprüft werden",
   "Auto-Transfer can't check {name}'s balance": "Auto-Transfer kann das Guthaben von {name} nicht prüfen",
   "Waiting for an exchange rate.": "Wartet auf einen Wechselkurs.",
+  "Some of the balance isn't ready to send yet.": "Ein Teil des Guthabens kann gerade noch nicht gesendet werden.",
   "Too little to move.": "Zu wenig zum Verschieben.",
   "{name} can't pay this destination right now.": "{name} kann dieses Ziel gerade nicht bezahlen.",
   "{name} can't receive payments.": "{name} kann keine Zahlungen empfangen.",
