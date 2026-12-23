@@ -67,5 +67,11 @@ for (const [method, pay] of Object.entries(SENDS)) {
   })
 }
 
+await test('bitcoin: refused while the fee is quoted, where Spark first puts the amount together, is no lost connection', async () => {
+  const { provider } = harness('bitcoin', { prepare: () => NOT_READY })
+  await assert.rejects(provider.getWithdrawalFeeQuote(2400, 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq'), { code: PAYMENT_BALANCE_NOT_READY })
+  assert.equal(provider.isConnected, true)
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

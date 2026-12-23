@@ -2045,7 +2045,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
       if (msg.includes('insufficient') || msg.includes('balance')) {
         throw new Error('No withdrawal fee quote available right now. Please try again.');
       }
-      this.setError(error);
+      this._noteSendError(error);
       throw error;
     }
 

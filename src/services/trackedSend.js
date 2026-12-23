@@ -168,7 +168,12 @@ export function createTrackedSend({ ledger, lookup, review, canProceed, onResolv
       } else if (retry) {
         // A refusal of a replay says nothing about the original payment.
         if (error?.code === PAYMENT_FAILED) resolve(record, SEEN.FAILED);
-        else ledger.keep(record.id);
+        else {
+          ledger.keep(record.id);
+          // "Nothing was sent" is true of this try alone: the payment itself
+          // stays what the earlier try left it, not confirmed.
+          if (error?.neverSent) throw unconfirmedPayment(error, { sendId: record.id, paymentHash: record.paymentHash || null });
+        }
       } else if (knowsPaymentKeys(send.walletType) && error?.code !== PAYMENT_FAILED) {
         // Turned down before it left, as far as the wording tells. The same
         // payment keeps its key: should it have left after all, the wallet
