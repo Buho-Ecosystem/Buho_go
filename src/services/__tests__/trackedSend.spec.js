@@ -141,6 +141,20 @@ test('a refusal keeps the key on a wallet that knows keys, and closes the record
   assert.equal(ledger.find(lnbits), null, 'turned down by its server: the next try simply pays');
 });
 
+test('a replay that did not leave keeps an unconfirmed payment unconfirmed, under its one key', async () => {
+  const spark = sparkWallet();
+  const { ledger, trackedSend } = app(new Map(), { spark });
+  const keys = [];
+  await assert.rejects(trackedSend(toAnn(), async ({ key }) => { keys.push(key); throw unconfirmedPayment('no answer'); }), isUnconfirmedPayment);
+  // The first try may still hold the balance: "nothing was sent" would only speak for this one.
+  await assert.rejects(
+    trackedSend(toAnn(), async ({ key }) => { keys.push(key); throw Object.assign(new Error('Failed to select leaves'), { code: 'PAYMENT_BALANCE_NOT_READY', neverSent: true }); }),
+    (error) => isUnconfirmedPayment(error) && error.sendId === keys[0],
+  );
+  assert.equal(keys[0], keys[1]);
+  assert.deepEqual(ledger.live.map((record) => record.state), ['unknown']);
+});
+
 test('only the wallet\'s own word makes an earlier try failed, and then the next try is a new payment', async () => {
   const spark = sparkWallet();
   const { ledger, trackedSend } = app(new Map(), { spark });

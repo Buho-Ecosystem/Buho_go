@@ -503,6 +503,22 @@ test('a missing answer at four failures does not pause a rule and a late answer 
   }
 });
 
+test('a balance that is not ready yet is a wait: the rule stays on, and the next try pays', async () => {
+  const { aw, id, sent, provider, walletStore } = setup();
+  provider.getBalance = async () => ({ balance: 20_000 });
+  const pay = provider.payLightningAddress;
+  provider.payLightningAddress = async () => { throw Object.assign(new Error('Failed to select leaves after all retries'), { code: 'PAYMENT_BALANCE_NOT_READY' }); };
+  for (let i = 0; i < rules.PAUSE_AFTER_FAILURES + 1; i++) await aw.tryNow(id, { ...walletStore, balances: { [id]: 20_000 } });
+  assert.deepEqual([aw.configs[id].enabled, aw.configs[id].failureStreak], [true, 0]);
+  assert.deepEqual(events(aw, id), [['skipped', 'balance_not_ready']]);
+  assert.equal(aw.openSends.hasOpen(id, 'auto-transfer'), false, 'nothing is left to be confirmed');
+
+  provider.payLightningAddress = pay;
+  await aw.tryNow(id, { ...walletStore, balances: { [id]: 20_000 } });
+  assert.equal(sent.length, 1);
+  assert.equal(events(aw, id)[0][0], 'sent');
+});
+
 test('restart links a legacy unconfirmed event to the saved run without replaying it', async () => {
   const { aw, id } = setup({ rule: { failureStreak: 1 } });
   const record = aw.openSends.begin(openSendRules.describeSend({

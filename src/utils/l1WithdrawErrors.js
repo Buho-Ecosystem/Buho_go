@@ -1,3 +1,5 @@
+import { translateErrorCode } from './userErrors.js'
+
 /**
  * l1WithdrawErrors — map raw Spark SDK / network errors from the on-chain
  * withdrawal flow (fee quote + submission) to short, user-readable copy.
@@ -8,14 +10,20 @@
  * (quote errors) and the wallet page (submission errors) so both stages
  * of the same flow speak identically.
  *
+ * An outcome the wallet named by its code comes first: it reads the same on
+ * every kind of payment (translateErrorCode).
+ *
  * Pure and synchronous — callers pass `t` (vue-i18n translate), so this
  * stays unit-testable under plain Node.
  *
  * @param {unknown} error
- * @param {(key: string) => string} t
+ * @param {(key: string, params?: object) => string} t
  * @returns {{ title: string, description: string }}
  */
 export function describeL1WithdrawError(error, t) {
+  const byCode = translateErrorCode(error, t)
+  if (byCode) return { title: t('Wallet not ready'), description: byCode }
+
   const errorStr = error?.message || error?.toString() || ''
   const errorLower = errorStr.toLowerCase()
 
