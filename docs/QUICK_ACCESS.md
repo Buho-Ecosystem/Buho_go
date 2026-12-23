@@ -154,8 +154,11 @@ dropped quietly.
   the camera runs every other surface is hidden, the lock screen included.
 - An action never replaces a payment in progress, a destination still being
   looked up, the request flow, or a sheet with something typed in it
-  (`openActionWouldInterrupt`); Send and Receive keep their drafts. The Redeem
-  scanner, switcher and menu close before opening the next screen.
+  (`openActionWouldInterrupt`); Send and Receive keep their drafts. Any other
+  open dialog keeps the screen too (`busyWithDraft` in `boot/deep-links.js`).
+  The menu, the wallet switcher and the Quick access sheet hold nothing to
+  lose: they are marked `data-replaceable` and give way, as does the Redeem
+  scanner. A new sheet gives way only with that mark.
 - With the app lock on, the last person paid stays out of the long-press
   menu: it shows outside the lock. A contact the person pinned stays.
 - A pinned contact that was removed is switched off with "This contact was

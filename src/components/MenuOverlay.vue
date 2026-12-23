@@ -5,6 +5,7 @@
     transition-show="fade"
     transition-hide="fade"
     class="menu-overlay-dialog"
+    data-replaceable
   >
     <!-- The frosted material IS the surface: the home never moves, this
          layer fades in over it and a tap anywhere that is not a door

@@ -6,6 +6,7 @@
     transition-show="slide-up"
     transition-hide="slide-down"
     :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'"
+    data-replaceable
     @show="onShow"
     @hide="onHide"
   >

@@ -97,12 +97,14 @@ function cantOpenLink() {
   })
 }
 
-// A shortcut may arrive on a contact payment, a form or a chat composer.
+// A shortcut may arrive on a contact payment, a form or a chat composer. An
+// open dialog keeps the screen as well, except one that holds nothing to lose
+// and says so (`data-replaceable`): a tap must not end there without a word.
 // Wallet.vue also checks its own sheets when it consumes the queued action.
 function busyWithDraft() {
   if (usePaymentFlowStore().active) return true
   if (typeof document === 'undefined') return false
-  if (document.querySelector('.q-dialog[role="dialog"]')) return true
+  if (document.querySelector('.q-dialog[role="dialog"]:not([data-replaceable])')) return true
   return Array.from(document.querySelectorAll('textarea, input:not([type="hidden"])'))
     .some(field => field.clientHeight && !field.readOnly && field.value !== field.defaultValue)
 }
