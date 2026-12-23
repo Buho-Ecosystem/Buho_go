@@ -74,6 +74,7 @@ export function sparkLifecycle() {
   instance = createSparkLifecycle({
     store,
     log: (entry) => {
+      if (import.meta.env?.DEV) console.debug('[spark-lifecycle]', entry);
       try {
         sparkEventSink?.(entry);
       } catch { /* a log line must never break the connection */ }
@@ -93,9 +94,6 @@ export function sparkLifecycle() {
       import('./exitKit.js')
         .then(({ exitKitService }) => exitKitService().refresh(walletId, { reason: `lifecycle:${reason}` }))
         .catch(() => {});
-    },
-    log: (entry) => {
-      if (import.meta.env?.DEV) console.debug('[spark-lifecycle]', entry);
     },
   });
 

@@ -246,7 +246,36 @@ test('startup protects the previous session even after rotation, with no duplica
   log.prune()
   assert.deepEqual(log.read(), [])
   assert.ok(![...storage.data.values()].join('').includes('before restart'))
-  assert.ok(Object.values(CHANNEL_SEGMENTS).reduce((a, b) => a + b, 0) * SEGMENT_BYTES + 1_000_000 <= 10_000_000)
+})
+
+test('every channel full and the session before kept beside it, the log stays under 10 MB', () => {
+  const storage = memory(), time = clock()
+  const log = open(storage, time)
+  const writers = {
+    app: ['app', 'info'], warn: ['app', 'warn'], error: ['app', 'error'], critical: ['app', 'critical'],
+    action: ['action', 'info'], payment: ['send', 'info'], spark: ['spark', 'info', { channel: 'spark' }],
+    sdk: ['sdk', 'info', { channel: 'sdk' }], sdkdebug: ['sdk', 'debug', { channel: 'sdkdebug' }],
+  }
+  assert.deepEqual(Object.keys(writers).sort(), Object.keys(CHANNEL_SEGMENTS).sort(), 'a new channel counts here too')
+  for (const [name, [source, level, options]] of Object.entries(writers)) {
+    for (let written = 0, i = 0; written < (CHANNEL_SEGMENTS[name] + 1) * SEGMENT_BYTES; written += 700, i++) {
+      time.advance(200)
+      log.record(source, level, i + ' ' + 'ä'.repeat(350), options)
+    }
+  }
+  log.flush()
+  open(storage, time).protectPrevious()
+  const total = [...storage.data.values()].reduce((sum, value) => sum + Buffer.byteLength(value), 0)
+  assert.ok(total > 9_000_000 && total <= 10_000_000, total + ' bytes')
+})
+
+test('a Spark wallet that recovers and fails again leaves both failures, not one with a count', () => {
+  const log = open(memory(), clock())
+  const failed = () => log.record('spark', 'warn', 'wallet a41f9c failed')
+  failed()
+  log.record('spark', 'info', 'wallet a41f9c ok', { channel: 'spark' })
+  failed()
+  assert.deepEqual(log.read().map(entry => entry.text), ['wallet a41f9c failed', 'wallet a41f9c ok', 'wallet a41f9c failed'])
 })
 
 test('an older three-channel index can acquire new categories without losing them on restart', () => {

@@ -95,6 +95,8 @@ const SPARK_TROUBLE = /fail|error|degrad|timeout|stale|rebuild|lost|reject/i;
 
 /**
  * One entry of the Spark connection's own record (services/sparkLifecycle `diag`).
+ * Its ordinary rounds come every minute for each wallet, so they go to a
+ * channel of their own and never push out what else the app wrote.
  * @param {{ w?: string, event?: string, [key: string]: unknown }} entry already free of balances, addresses and payment ids
  */
 export function sparkEvent(entry) {
@@ -104,7 +106,7 @@ export function sparkEvent(entry) {
     .map(([key, value]) => `${key}=${value}`)
     .join(' ');
   const text = `wallet ${walletTag(w)} ${event || 'event'}${details ? ` ${details}` : ''}`;
-  return line('spark', SPARK_TROUBLE.test(text) ? 'warn' : 'info', text);
+  return SPARK_TROUBLE.test(text) ? line('spark', 'warn', text) : line('spark', 'info', text, 'spark');
 }
 
 /**
