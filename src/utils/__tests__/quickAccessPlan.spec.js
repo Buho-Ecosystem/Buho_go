@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { findShortcutContact, homeShortcuts, planQuickAccess, shortcutKeysOf } from '../quickAccessPlan.js';
+import { findShortcutContact, homeShortcuts, iosShortcutMenu, planQuickAccess, shortcutKeysOf } from '../quickAccessPlan.js';
 
 const t = (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => values[name]);
 const maria = { keys: ['addr-1-m'], name: 'Maria Lopez', picture: 'https://example.com/m.png', isService: false };
@@ -90,4 +90,20 @@ test('a contact rebuilt under a new local id still answers to its pinned shortcu
   const { shortcuts } = plan({ pinned: [{ id: `pay-${key}`, enabled: true }], contacts: [{ ...maria, keys: shortcutKeysOf(after) }] });
   assert.deepEqual(shortcuts.pinned.map((s) => [s.id, s.contactId]), [[`pay-${key}`, key]], 'the pinned shortcut keeps its own id');
   assert.deepEqual(shortcuts.disabled, []);
+});
+
+test('iOS only publishes the short name of an eligible person and never sends avatar data', () => {
+  const menu = state => iosShortcutMenu(plan(state).shortcuts.menu);
+  const generic = [
+    { action: 'scan', shortLabel: 'Scan QR' },
+    { action: 'receive', shortLabel: 'Receive' },
+    { action: 'send', shortLabel: 'Send' },
+  ];
+  assert.deepEqual(menu(), [...generic, { action: 'pay', shortLabel: 'Pay Maria', contactId: 'addr-1-m' }]);
+  assert.deepEqual(menu({ appLock: true }), generic);
+  assert.deepEqual(menu({ kiosk: true }), []);
+  assert.deepEqual(menu({ hasWallet: false }), []);
+  for (const name of ['alice@example.com', 'https://example.com', 'lnurl1dp68gurn8ghj7', 'bc1q234567890', 'npub1abc2345…']) {
+    assert.deepEqual(menu({ lastPaid: { ...maria, name } }), generic);
+  }
 });

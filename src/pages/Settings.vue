@@ -252,12 +252,7 @@
             />
           </template>
         </SettingsRow>
-        <!--
-          Quick access: the Quick Settings tiles and the Home screen
-          shortcuts, in a sheet. Android only; on the web the row is there
-          so people find it, and opens the Get-the-App dialog. The iOS app
-          has no tiles or shortcuts, so it has no row.
-        -->
+        <!-- Android offers pin requests. iOS presents the native setup guide. -->
         <SettingsRow
           v-if="showQuickAccessRow"
           icon="tabler:layout-grid-add"
@@ -1011,7 +1006,7 @@ import AddSparkWalletSheet from '../components/wallets/AddSparkWalletSheet.vue'
 import NotificationsSheet from '../components/settings/NotificationsSheet.vue'
 import PreferredPaymentWalletSheet from '../components/settings/PreferredPaymentWalletSheet.vue'
 import QuickAccessSheet from '../components/settings/QuickAccessSheet.vue'
-import { quickAccessSupported } from '../services/quickAccess.js'
+import { iosQuickAccessSupported, quickAccessSupported, showIOSQuickAccess } from '../services/quickAccess.js'
 import MoveLightningAddressSheet from '../components/wallets/MoveLightningAddressSheet.vue'
 import { removalCopy, removalBlockerLabel, sparkRemovalCopy, disconnectAllCopy, walletKind, WALLET_KIND } from '../utils/walletRemoval.js'
 import GetAppDialog from '../components/GetAppDialog.vue'
@@ -1329,9 +1324,8 @@ export default {
       return this.screenPrivacySupported || !this.isNativeApp;
     },
 
-    /** Quick access in the Android app, and on the web to point there; never in the iOS app. */
     showQuickAccessRow() {
-      return this.quickAccessSupported || !this.isNativeApp;
+      return this.quickAccessSupported || iosQuickAccessSupported() || !this.isNativeApp;
     },
 
     bitcoinPrefsStore() {
@@ -1561,7 +1555,7 @@ export default {
       const { section, ...query } = this.$route.query;
       const dropped = section === 'quick-access' ? this.$router.replace({ query }).catch(() => {}) : Promise.resolve();
       dropped.then(() => {
-        if (this.quickAccessSupported) this.showQuickAccessSheet = true;
+        if (this.quickAccessSupported || iosQuickAccessSupported()) this.openQuickAccess();
       });
     },
 
@@ -1977,13 +1971,27 @@ export default {
     },
 
     /** Quick access in the app; the Get-the-App dialog on the web. */
-    openQuickAccess() {
+    async openQuickAccess() {
+      if (iosQuickAccessSupported()) {
+        try {
+          await showIOSQuickAccess({
+            locale: this.$i18n.locale,
+            dark: this.$q.dark.isActive,
+            hasWallet: !!this.walletStore.activeWallet,
+            kiosk: this.walletStore.kioskEnabled,
+            appLock: this.walletStore.biometricsEnabled,
+          });
+        } catch {
+          this.$q.notify({ message: this.$t('Could not open Quick access. Try again.'), timeout: 3000 });
+        }
+        return;
+      }
       if (this.quickAccessSupported) {
         this.showQuickAccessSheet = true;
         return;
       }
       this.promptForApp(
-        this.$t('Quick access puts Send, Receive and Scan QR on your Home screen and in Quick Settings, and is only available in the BuhoGO Android app. Install it from Google Play to open them in one tap.')
+        this.$t('Quick access lets you open BuhoGO actions from your phone’s Home screen. Use the mobile app to set up shortcuts.')
       );
     },
 

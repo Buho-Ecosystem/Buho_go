@@ -3,7 +3,7 @@ import { useWalletStore } from '../stores/wallet.js';
 import { useAddressBookStore } from '../stores/addressBook.js';
 import { i18n } from '../boot/i18n';
 import { planQuickAccess, shortcutKeysOf } from '../utils/quickAccessPlan.js';
-import { applyShortcuts, getPinnedShortcuts, quickAccessSupported, setTiles } from '../services/quickAccess.js';
+import { applyShortcuts, getPinnedShortcuts, iosQuickAccessSupported, quickAccessSupported, setTiles } from '../services/quickAccess.js';
 
 /**
  * Keeps the Quick Settings tiles and the launcher shortcuts in step with the
@@ -15,7 +15,7 @@ import { applyShortcuts, getPinnedShortcuts, quickAccessSupported, setTiles } fr
  * the saved wallets before the first publish, so a cold start never greys the
  * tiles or switches the shortcuts off for the moment before they load.
  *
- * Android only. A publish happens only when the result changed, and again on
+ * A publish happens only when the result changed, and again on
  * every return to the app: the person may have pinned or removed a shortcut
  * meanwhile.
  */
@@ -50,7 +50,8 @@ function contactSummary(entry) {
 }
 
 export function useQuickAccessSync() {
-  if (!quickAccessSupported()) return;
+  const ios = iosQuickAccessSupported();
+  if (!ios && !quickAccessSupported()) return;
 
   const walletStore = useWalletStore();
   const addressBook = useAddressBookStore();
@@ -69,7 +70,7 @@ export function useQuickAccessSync() {
       kiosk: walletStore.kioskEnabled === true,
       appLock: walletStore.biometricsEnabled === true,
       lastPaid: lastPaid ? contactSummary(lastPaid) : null,
-      contacts: addressBook.entries.map(contactSummary),
+      contacts: ios ? [] : addressBook.entries.map(contactSummary),
       // Watched, not planned: what publishes again once they change.
       locale: i18n.global.locale,
       rebuilding: addressBook.isRecovering === true,
@@ -81,10 +82,16 @@ export function useQuickAccessSync() {
     // that. Nor while the address book is rebuilt (another identity's list):
     // it is empty for a moment, and the end of the rebuild publishes again.
     if (stopped || !walletStore.hydrated || !walletStore.savedStateLoaded) return;
-    await addressBook.initialize();
-    if (addressBook.isRecovering) return;
+    if (!ios) {
+      await addressBook.initialize();
+      if (addressBook.isRecovering) return;
+    }
     const { shortcuts: pinned } = await getPinnedShortcuts();
-    const plan = planQuickAccess({ ...state.value, pinned }, t);
+    const current = state.value;
+    const plan = planQuickAccess({
+      ...current, pinned,
+      lastPaid: ios && current.rebuilding ? null : current.lastPaid,
+    }, t);
     const signature = JSON.stringify([plan, pinned]);
     if (signature === published) return;
     await setTiles(plan.tiles);
@@ -97,6 +104,13 @@ export function useQuickAccessSync() {
   }
 
   function schedule() {
+    // Hide the name promptly on lock, removal or a kiosk transition.
+    // The launcher update on iOS needs no network or pinned shortcut reads.
+    if (ios) {
+      queue = queue.then(publishBounded)
+        .catch(() => console.warn('[quick-access] Could not update the iOS menu'));
+      return;
+    }
     clearTimeout(timer);
     timer = setTimeout(() => {
       queue = queue
@@ -106,7 +120,12 @@ export function useQuickAccessSync() {
   }
 
   watch(() => JSON.stringify(state.value), schedule);
-  walletStore.whenHydrated().then(schedule, () => { /* nothing loaded, nothing to publish */ });
+  walletStore.whenHydrated().then(() => {
+    schedule();
+    if (ios && !stopped) {
+      addressBook.initialize().then(schedule, () => { /* Keep the generic actions. */ });
+    }
+  }, () => { /* nothing loaded, nothing to publish */ });
 
   import('@capacitor/app')
     .then(({ App }) => App.addListener('appStateChange', ({ isActive }) => { if (isActive) schedule(); }))
