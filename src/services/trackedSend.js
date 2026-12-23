@@ -7,8 +7,8 @@
  * and the record stays until the wallet has said how it ended.
  *
  * What each kind of wallet does, as measured or read (2026-11-30; Spark on
- * regtest with the pinned SDK 0.26.1 and in its source, the others in their
- * spec or server source):
+ * regtest with the Breez SDK 0.26.1 and 0.32.0 and in its source, the others
+ * in their spec or server source):
  *
  *   Spark    The payment's id IS the key it was sent with. The same key again
  *            returns the first payment and sends nothing, also after a

@@ -9,21 +9,23 @@ const MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abando
 const DESTINATION = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu';
 const FUNDING = 'bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g';
 const CHAIN = [
-  { kind: 'fanOut', txid: 'F', txHex: 'f', dependsOn: [], status: 'unconfirmed' },
-  { kind: 'node', txid: 'N', txHex: 'n', cpfpTxHex: 'nc', dependsOn: ['F'], status: 'unconfirmed' },
-  { kind: 'refund', txid: 'R', txHex: 'r', cpfpTxHex: 'rc', csvTimelockBlocks: 100, dependsOn: ['N'], status: 'unconfirmed' },
-  { kind: 'sweep', txid: 'S', txHex: 's', dependsOn: ['R'], status: 'unconfirmed' },
+  { kind: 'fanOut', txid: 'F', txHex: 'f', dependsOn: [], status: { type: 'ready' } },
+  { kind: 'node', txid: 'N', txHex: 'n', cpfpTxHex: 'nc', dependsOn: ['F'], status: { type: 'waitingForDependencies' } },
+  { kind: 'refund', txid: 'R', txHex: 'r', cpfpTxHex: 'rc', csvTimelockBlocks: 100, dependsOn: ['N'], status: { type: 'waitingForDependencies' } },
+  { kind: 'sweep', txid: 'S', txHex: 's', dependsOn: ['R'], status: { type: 'waitingForDependencies' } },
 ];
 
-function harness({ recoverable = 89700, fundingSat = 8500, wallets = { w1: { id: 'w1', name: 'Personal', connectionData: { network: 'MAINNET' } } }, deposits = [] } = {}) {
+const FIGURES = { recoverableValueSat: 89700, totalFeeSat: 8800, fromAmountSat: 500, fromFeeMoneySat: 8300 };
+
+function harness({ recoverable = 89700, fundingSat = 9388, wallets = { w1: { id: 'w1', name: 'Personal', connectionData: { network: 'MAINNET' } } }, deposits = [] } = {}) {
   const chain = { tip: 1000, statuses: {}, utxos: [], broadcasts: [], fees: { medium: 4, slow: 2 } };
   const provider = {
     isConnected: true, calls: { prepare: [], build: [] },
     async prepareUnilateralExit(request) {
       provider.calls.prepare.push(request);
-      return { recoverableValueSat: recoverable, totalFeeSat: 8800, fanoutFeeSat: 300, singleUtxoFundingSat: fundingSat, feeRateSatPerVbyte: request.feeRateSatPerVbyte, destination: request.destination, leaves: recoverable ? [{ leafId: 'a', value: 50000 }, { leafId: 'b', value: 39700 }] : [] };
+      return { ...FIGURES, recoverableValueSat: recoverable, singleUtxoFundingSat: fundingSat, prepared: 'the SDK quote', feeRateSatPerVbyte: request.feeRateSatPerVbyte, destination: request.destination, leaves: recoverable ? [{ leafId: 'a', value: 50000 }, { leafId: 'b', value: 39700 }] : [] };
     },
-    async buildUnilateralExit(request) { provider.calls.build.push(request); return { recoverableValueSat: recoverable, totalFeeSat: 8800, leaves: [{ leafId: 'a' }, { leafId: 'b' }], transactions: CHAIN }; },
+    async buildUnilateralExit(request) { provider.calls.build.push(request); return { ...FIGURES, recoverableValueSat: recoverable, leaves: [{ leafId: 'a' }, { leafId: 'b' }], transactions: CHAIN }; },
     async getBalanceSatsLocal() { return 99600; },
   };
   const exits = {};
@@ -58,7 +60,7 @@ test('start quotes at the medium fee tier, derives both addresses from the words
   assert.equal(exit.destination.address, DESTINATION);
   assert.equal(exit.destination.source, 'derived');
   assert.equal(exit.funding.address, FUNDING);
-  assert.equal(exit.funding.requiredSat, 8500);
+  assert.equal(exit.funding.requiredSat, 9388);
   assert.equal(h.provider.calls.prepare[0].feeRateSatPerVbyte, 4);
   assert.equal(await h.driver.start('w1'), exit);
   await assert.rejects(() => harness({ recoverable: 0 }).driver.start('w1'), error => error instanceof ExitError && error.code === 'NOTHING_TO_EXIT');
@@ -78,10 +80,10 @@ test('a custom destination re-quotes and must be a plain Bitcoin address', async
 test('fee money is watched until confirmed, and the exit can be cancelled until it is signed', async () => {
   const h = harness();
   await h.driver.start('w1');
-  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9000, confirmed: false }];
+  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9500, confirmed: false }];
   assert.equal((await h.driver.tick('w1')).stage, 'fund');
   await assert.rejects(() => h.driver.confirmSend('w1'), error => error.code === 'NOT_READY');
-  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9000, confirmed: true }];
+  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9500, confirmed: true }];
   assert.equal((await h.driver.tick('w1')).stage, 'ready');
   await h.driver.cancel('w1');
   assert.equal(h.ledger.exitFor('w1'), null);
@@ -91,14 +93,15 @@ test('fee money is watched until confirmed, and the exit can be cancelled until 
 test('confirming signs with the fee money key and walks the chain to done', async () => {
   const h = harness();
   await h.driver.start('w1');
-  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9000, confirmed: true }];
+  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9500, confirmed: true }];
   await h.driver.tick('w1');
   let exit = await h.driver.confirmSend('w1');
   assert.equal(h.signers.length, 1);
   assert.equal(h.signers[0].length, 32);
   const build = h.provider.calls.build[0];
-  assert.deepEqual(build.fundingInputs, [{ type: 'p2wpkh', txid: 'fee', vout: 0, value: 9000, pubkey: exit.funding.publicKeyHex }]);
-  assert.deepEqual(h.provider.calls.prepare.at(-1).selection, { type: 'specific', leafIds: ['a', 'b'] });
+  assert.deepEqual(build.fundingInputs, [{ type: 'p2wpkh', txid: 'fee', vout: 0, valueSats: 9500, pubkey: exit.funding.publicKeyHex }]);
+  assert.equal(build.prepared, 'the SDK quote');
+  assert.deepEqual(h.provider.calls.prepare.at(-1).leafIds, ['a', 'b']);
   assert.equal(exit.stage, 'send');
   assert.deepEqual(h.chain.broadcasts, [['f']]);
   await assert.rejects(() => h.driver.cancel('w1'), error => error.code === 'LOCKED');
@@ -141,7 +144,7 @@ test('confirming signs with the fee money key and walks the chain to done', asyn
 test('a chain outage is recorded and the next pass recovers; higher fees send the exit back for more fee money', async () => {
   const h = harness();
   await h.driver.start('w1');
-  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9000, confirmed: true }];
+  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9500, confirmed: true }];
   await h.driver.tick('w1');
   await h.driver.confirmSend('w1');
   h.chain.tipError = 'esplora down';
@@ -153,14 +156,14 @@ test('a chain outage is recorded and the next pass recovers; higher fees send th
   exit = await h.driver.tick('w1');
   assert.equal(exit.lastError, null);
 
-  const pricier = harness({ fundingSat: 8500 });
+  const pricier = harness();
   await pricier.driver.start('w1');
-  pricier.chain.utxos = [{ txid: 'fee', vout: 0, value: 8600, confirmed: true }];
+  pricier.chain.utxos = [{ txid: 'fee', vout: 0, value: 9400, confirmed: true }];
   await pricier.driver.tick('w1');
-  pricier.provider.prepareUnilateralExit = async request => ({ recoverableValueSat: 89700, totalFeeSat: 12000, singleUtxoFundingSat: 11500, feeRateSatPerVbyte: request.feeRateSatPerVbyte, destination: request.destination, leaves: [{ leafId: 'a' }, { leafId: 'b' }] });
+  pricier.provider.prepareUnilateralExit = async request => ({ ...FIGURES, singleUtxoFundingSat: 11500, feeRateSatPerVbyte: request.feeRateSatPerVbyte, destination: request.destination, leaves: [{ leafId: 'a' }, { leafId: 'b' }] });
   await assert.rejects(() => pricier.driver.confirmSend('w1'), error => error.code === 'MORE_FEE_MONEY');
   assert.equal(pricier.ledger.exitFor('w1').stage, 'fund');
-  assert.equal(pricier.ledger.exitFor('w1').funding.shortfallSat, 2900);
+  assert.equal(pricier.ledger.exitFor('w1').funding.shortfallSat, 2100 + 272, 'and the place a second input takes');
 });
 
 test('cancel is queued behind a funding poll in flight, so the poll cannot bring the exit back', async () => {
@@ -170,7 +173,7 @@ test('cancel is queued behind a funding poll in flight, so the poll cannot bring
   const gate = new Promise(resolve => { release = resolve; });
   const realUtxos = h.esplora.utxos;
   h.esplora.utxos = async address => { await gate; return realUtxos(address); };
-  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9000, confirmed: true }];
+  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9500, confirmed: true }];
   const poll = h.driver.refreshFunding('w1');
   const cancelling = h.driver.cancel('w1');
   release();
@@ -186,22 +189,46 @@ test('only the fee money the exit needs is signed, and a rebuilt chain re-reads 
   await h.driver.start('w1');
   h.chain.utxos = [
     { txid: 'small', vout: 0, value: 3000, confirmed: true },
-    { txid: 'big', vout: 1, value: 9000, confirmed: true },
+    { txid: 'big', vout: 1, value: 9500, confirmed: true },
     { txid: 'extra', vout: 0, value: 50000, confirmed: true },
   ];
   await h.driver.tick('w1');
   h.provider.buildUnilateralExit = async request => {
     h.provider.calls.build.push(request);
-    return { recoverableValueSat: 89700, totalFeeSat: 8800, leaves: [], transactions: CHAIN.map(tx => (['F', 'N'].includes(tx.txid) ? { ...tx, status: 'confirmed' } : tx)) };
+    return { ...FIGURES, leaves: [], transactions: CHAIN.map(tx => ({ ...tx, status: { F: { type: 'confirmed', blockHeight: 1001 }, N: { type: 'confirmed' } }[tx.txid] || tx.status })) };
   };
-  h.chain.statuses.F = { known: true, confirmed: true, blockHeight: 1001 };
   h.chain.statuses.N = { known: true, confirmed: true, blockHeight: 1002 };
   h.chain.tip = 1002;
   const exit = await h.driver.confirmSend('w1');
   assert.deepEqual(h.provider.calls.build[0].fundingInputs.map(i => i.txid), ['big'], 'the smallest single UTXO that covers the need');
-  assert.equal(exit.stage, 'unlock', 'heights of already-confirmed steps were fetched');
+  assert.equal(exit.stage, 'unlock', 'a confirmed step without a height is asked for');
   assert.equal(exit.unlock.height, 1102);
   assert.deepEqual(h.chain.broadcasts, [], 'nothing re-broadcast for confirmed steps');
+});
+
+test('fee money sent in two transfers can be signed with', async () => {
+  const h = harness();
+  await h.driver.start('w1');
+  h.chain.utxos = [{ txid: 'first', vout: 0, value: 9000, confirmed: true }];
+  const { shortfallSat } = (await h.driver.tick('w1')).funding;
+  h.chain.utxos.push({ txid: 'second', vout: 0, value: shortfallSat, confirmed: true });
+  assert.equal((await h.driver.tick('w1')).stage, 'ready');
+  await h.driver.confirmSend('w1');
+  const inputs = h.provider.calls.build[0].fundingInputs;
+  assert.deepEqual(inputs.map(i => i.txid), ['first', 'second']);
+  assert.equal(inputs.reduce((sum, i) => sum + i.valueSats, 0), 9388 + 272);
+});
+
+test('nothing is signed once nothing is left to move', async () => {
+  const h = harness();
+  await h.driver.start('w1');
+  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9500, confirmed: true }];
+  await h.driver.tick('w1');
+  h.provider.prepareUnilateralExit = async () => ({ recoverableValueSat: 0, leaves: [] });
+  await assert.rejects(() => h.driver.confirmSend('w1'), error => error.code === 'NOTHING_TO_EXIT');
+  assert.equal(h.signers.length, 0);
+  assert.equal(h.ledger.exitFor('w1').stage, 'ready');
+  await assert.rejects(() => h.driver.setDestination('w1', 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'), error => error.code === 'NOTHING_TO_EXIT');
 });
 
 test('the wallet\'s own deposit address is refused as a destination', async () => {
@@ -249,7 +276,7 @@ test('an exit started under the shared layout still signs with the key it record
   // What an account-2 exit looked like before per-account keys.
   const legacy = deriveExitAddresses(MNEMONIC, { accountNumber: 1 }).funding;
   h.exits.w2 = { ...h.exits.w2, funding: { ...h.exits.w2.funding, address: legacy.address, path: legacy.path, publicKeyHex: legacy.publicKeyHex } };
-  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9000, confirmed: true }];
+  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9500, confirmed: true }];
   await h.driver.tick('w2');
   const exit = await h.driver.confirmSend('w2');
   assert.equal(exit.stage, 'send');
@@ -260,7 +287,7 @@ test('an exit started under the shared layout still signs with the key it record
   const older = harness();
   await older.driver.start('w1');
   delete older.exits.w1.funding.path;
-  older.chain.utxos = [{ txid: 'fee', vout: 0, value: 9000, confirmed: true }];
+  older.chain.utxos = [{ txid: 'fee', vout: 0, value: 9500, confirmed: true }];
   await older.driver.tick('w1');
   assert.equal((await older.driver.confirmSend('w1')).stage, 'send');
 });
@@ -269,7 +296,7 @@ test('a damaged fee money path never reaches a signer', async () => {
   const h = harness();
   await h.driver.start('w1');
   h.exits.w1.funding.path = "m/84'/0'/0'/0/0";
-  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9000, confirmed: true }];
+  h.chain.utxos = [{ txid: 'fee', vout: 0, value: 9500, confirmed: true }];
   await h.driver.tick('w1');
   await assert.rejects(() => h.driver.confirmSend('w1'), /Unknown fee money path/);
   assert.equal(h.signers.length, 0);

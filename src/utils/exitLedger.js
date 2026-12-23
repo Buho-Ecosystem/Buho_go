@@ -55,28 +55,42 @@ export function acknowledge(exit, now = Date.now()) {
   return { ...exit, acknowledgedAt: exit.acknowledgedAt || now, updatedAt: now };
 }
 
+/** What one more fee money input adds to the transaction that spends it (P2WPKH, measured on the SDK). */
+const FEE_INPUT_VBYTES = 68;
+
 /**
  * Which confirmed fee money UTXOs to sign: the smallest single one that covers
- * the requirement, else the largest ones until it is covered. Whatever the
- * inputs carry beyond the requirement is exposed as `excessSat`, so the
- * person can be told before signing that extra fee money may be spent too.
+ * the requirement, else the largest ones until it is covered. The requirement
+ * is quoted for one UTXO; every further one pays for its own place in the
+ * transaction (`neededSat`), and one worth no more than that is left alone.
+ * No inputs at all when no step needs fee money. `shortfallSat` is what the
+ * next transfer has to bring, its own place included. `excessSat` is not lost:
+ * it arrives together with the money.
  */
-export function selectFundingInputs(utxos, requiredSat) {
+export function selectFundingInputs(exit) {
+  const { utxos, requiredSat } = exit.funding;
+  const perInputSat = Math.ceil(FEE_INPUT_VBYTES * (exit.quote?.feeRateSatPerVbyte || 0));
   const confirmed = (utxos || []).filter(u => u.confirmed);
-  const single = confirmed.filter(u => u.value >= requiredSat).sort((a, b) => a.value - b.value)[0];
-  const selected = [];
-  let total = 0;
-  if (single) {
-    selected.push(single);
-    total = single.value;
-  } else {
+  const single = requiredSat > 0 && confirmed.filter(u => u.value >= requiredSat).sort((a, b) => a.value - b.value)[0];
+  const inputs = single ? [single] : [];
+  let totalSat = single ? single.value : 0;
+  let neededSat = requiredSat;
+  if (!single) {
     for (const utxo of [...confirmed].sort((a, b) => b.value - a.value)) {
-      if (total >= requiredSat) break;
-      selected.push(utxo);
-      total += utxo.value;
+      if (utxo.value <= perInputSat || totalSat >= neededSat) break;
+      inputs.push(utxo);
+      totalSat += utxo.value;
+      neededSat = requiredSat + (inputs.length - 1) * perInputSat;
     }
   }
-  return { inputs: selected, totalSat: total, excessSat: Math.max(0, total - requiredSat), enough: total >= requiredSat };
+  const enough = totalSat >= neededSat;
+  return {
+    inputs,
+    totalSat,
+    excessSat: Math.max(0, totalSat - neededSat),
+    shortfallSat: enough ? 0 : requiredSat + inputs.length * perInputSat - totalSat,
+    enough,
+  };
 }
 
 export function canCancel(exit) {
@@ -97,7 +111,8 @@ export function withQuote(exit, quote, balanceSat = exit.balanceSat, now = Date.
     quote: {
       recoverableValueSat: Number(quote.recoverableValueSat || 0),
       totalFeeSat: Number(quote.totalFeeSat || 0),
-      fanoutFeeSat: Number(quote.fanoutFeeSat || 0),
+      fromAmountSat: Number(quote.fromAmountSat || 0),
+      fromFeeMoneySat: Number(quote.fromFeeMoneySat || 0),
       singleUtxoFundingSat: requiredSat,
       feeRateSatPerVbyte: Number(quote.feeRateSatPerVbyte || 0),
       destination: quote.destination,
@@ -126,15 +141,15 @@ export function withFunding(exit, utxos, now = Date.now()) {
 
 function settleFunding(exit, now) {
   const confirmedSat = exit.funding.utxos.filter(u => u.confirmed).reduce((sum, u) => sum + u.value, 0);
-  const requiredSat = exit.funding.requiredSat;
-  const funded = requiredSat > 0 && confirmedSat >= requiredSat;
+  const { enough, shortfallSat } = selectFundingInputs(exit);
+  const funded = exit.quote.recoverableValueSat > 0 && enough;
   return {
     ...exit,
     stage: funded ? 'ready' : 'fund',
     funding: {
       ...exit.funding,
       confirmedSat,
-      shortfallSat: Math.max(0, requiredSat - confirmedSat),
+      shortfallSat,
       confirmedAt: funded ? (exit.funding.confirmedAt || now) : null,
     },
   };
@@ -149,7 +164,7 @@ export function withBuild(exit, response, now = Date.now()) {
   }));
   const statuses = { ...exit.statuses };
   for (const tx of response.transactions || []) {
-    if (tx.status === 'confirmed') statuses[tx.txid] = { known: true, confirmed: true, blockHeight: statuses[tx.txid]?.blockHeight };
+    if (tx.status?.type === 'confirmed') statuses[tx.txid] = { known: true, confirmed: true, blockHeight: tx.status.blockHeight ?? statuses[tx.txid]?.blockHeight };
   }
   return {
     ...exit,
@@ -158,6 +173,9 @@ export function withBuild(exit, response, now = Date.now()) {
       builtAt: now,
       recoverableValueSat: Number(response.recoverableValueSat || 0),
       totalFeeSat: Number(response.totalFeeSat || 0),
+      fromAmountSat: Number(response.fromAmountSat || 0),
+      fromFeeMoneySat: Number(response.fromFeeMoneySat || 0),
+      feeMoneySat: Number(response.feeMoneySat || 0),
       leafIds: (response.leaves || []).map(leaf => leaf.leafId),
       transactions,
     },
@@ -205,17 +223,28 @@ export function withoutError(exit, now = Date.now()) {
   return exit.lastError ? { ...exit, lastError: null, lastErrorCode: null, attempts: 0, updatedAt: now } : exit;
 }
 
-/** What the sweep takes out of the recovered amount; fee money covers the rest. */
-export function sweepFeeSat(exit) {
-  const quote = exit?.quote;
-  if (!quote) return 0;
-  return Math.max(0, quote.totalFeeSat - quote.singleUtxoFundingSat);
+/*
+ * The figures of an exit: the signed set's once there is one, else the
+ * quote's. An exit saved before 1.11 has neither split stored and keeps the
+ * figures it was shown with.
+ */
+
+/** What the last transactions take out of the amount for their own fees. */
+export function fromAmountSat(exit) {
+  const { quote, built } = exit || {};
+  return built?.fromAmountSat ?? quote?.fromAmountSat ?? Math.max(0, (quote?.totalFeeSat || 0) - (quote?.singleUtxoFundingSat || 0));
 }
 
-/** What arrives, net of the sweep's own fee, once the exit is done. */
+/** The fee money that goes to fees. */
+export function feeMoneyUsedSat(exit) {
+  const { quote, built } = exit || {};
+  return built?.fromFeeMoneySat ?? quote?.fromFeeMoneySat ?? quote?.singleUtxoFundingSat ?? 0;
+}
+
+/** What the last transaction pays out: the amount less its fees, and the fee money that was left over. */
 export function arrivedSat(exit) {
-  const built = exit.built;
+  const { built } = exit;
   if (!built) return exit.triage?.arrivesSat || 0;
-  const fundingSat = exit.quote?.singleUtxoFundingSat || 0;
-  return Math.max(0, built.recoverableValueSat - Math.max(0, built.totalFeeSat - fundingSat));
+  const feeMoneyLeftSat = Math.max(0, (built.feeMoneySat ?? 0) - (built.fromFeeMoneySat ?? 0));
+  return Math.max(0, built.recoverableValueSat - fromAmountSat(exit)) + feeMoneyLeftSat;
 }

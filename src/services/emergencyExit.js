@@ -94,14 +94,20 @@ export function createExitDriver({
         ? { address: assertDestination(destination, guard), source: 'custom' }
         : { address: derived.destination.address, source: 'derived' };
       const feeRateSatPerVbyte = (await esplora.recommendedFees()).medium;
-      const quote = await provider.prepareUnilateralExit({ feeRateSatPerVbyte, destination: target.address });
-      if (!(quote.recoverableValueSat > 0) || !(quote.leaves || []).length) throw new ExitError('NOTHING_TO_EXIT', 'Nothing can be moved at today\'s fees');
+      const quote = await quoteExit(provider, { feeRateSatPerVbyte, destination: target.address });
       const balanceSat = await provider.getBalanceSatsLocal();
       return ledger.set(newExit({
         walletId, walletName: wallet.name, network: derived.network, destination: target,
         funding: derived.funding, quote, balanceSat, now: now(),
       }));
     });
+  }
+
+  /** What can leave now, at this fee and to this address. */
+  async function quoteExit(provider, request) {
+    const quote = await provider.prepareUnilateralExit(request);
+    if (!(quote.recoverableValueSat > 0) || !quote.leaves.length) throw new ExitError('NOTHING_TO_EXIT', 'Nothing can be moved at today\'s fees');
+    return quote;
   }
 
   function assertDestination(address, guard) {
@@ -119,7 +125,7 @@ export function createExitDriver({
       const wallet = getWallet(walletId);
       if (!wallet) throw new ExitError('NO_WALLET', 'Wallet not found');
       const clean = assertDestination(address, { ...(await protectedAddresses(wallet, excluded)), network: exit.network });
-      const quote = await provider.prepareUnilateralExit({ feeRateSatPerVbyte: exit.quote.feeRateSatPerVbyte, destination: clean });
+      const quote = await quoteExit(provider, { feeRateSatPerVbyte: exit.quote.feeRateSatPerVbyte, destination: clean });
       return ledger.set(withQuote(withDestination(exit, clean, 'custom', now()), quote, exit.balanceSat, now()));
     });
   }
@@ -161,19 +167,16 @@ export function createExitDriver({
       const wallet = getWallet(walletId);
       const provider = requireProvider(walletId);
       const feeRateSatPerVbyte = Math.max(exit.quote.feeRateSatPerVbyte, (await esplora.recommendedFees().catch(() => ({ medium: 0 }))).medium || 0);
-      const prepared = await provider.prepareUnilateralExit({
-        feeRateSatPerVbyte, destination: exit.destination.address,
-        selection: exit.quote.leafIds.length ? { type: 'specific', leafIds: exit.quote.leafIds } : { type: 'auto' },
-      });
-      exit = withQuote(exit, prepared, exit.balanceSat, now());
+      const quote = await quoteExit(provider, { feeRateSatPerVbyte, destination: exit.destination.address, leafIds: exit.quote.leafIds });
+      exit = withQuote(exit, quote, exit.balanceSat, now());
       if (exit.stage !== 'ready') {
         ledger.set(exit);
         throw new ExitError('MORE_FEE_MONEY', 'Fees rose; more fee money is needed');
       }
       // Only the inputs the requirement needs: extra fee money on the address
       // is left alone rather than handed to the fee-paying children.
-      const fundingInputs = selectFundingInputs(exit.funding.utxos, exit.funding.requiredSat).inputs
-        .map(u => ({ type: 'p2wpkh', txid: u.txid, vout: u.vout, value: u.value, pubkey: exit.funding.publicKeyHex }));
+      const fundingInputs = selectFundingInputs(exit).inputs
+        .map(u => ({ type: 'p2wpkh', txid: u.txid, vout: u.vout, valueSats: u.value, pubkey: exit.funding.publicKeyHex }));
       // The path the exit recorded at start; records from before paths were
       // stored all used the original fee money index.
       const path = exit.funding.path || exitKeyPath(exit.network, LEGACY_FUNDING_INDEX);
@@ -182,7 +185,7 @@ export function createExitDriver({
       let response;
       const signer = await createSigner(key.privateKey);
       try {
-        response = await provider.buildUnilateralExit({ prepared, fundingInputs, signer });
+        response = await provider.buildUnilateralExit({ prepared: quote.prepared, fundingInputs, signer });
       } finally {
         // The secret's job is done: release the WASM signer and wipe the bytes.
         try { signer?.free?.(); } catch { /* already released */ }
