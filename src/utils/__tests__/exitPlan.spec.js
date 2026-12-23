@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { packageFor, matureHeight, planStatus, estimateDate, triageFromQuote } from '../exitPlan.js';
 
-const tx = (kind, txid, dependsOn = [], extra = {}) => ({ kind, txid, txHex: `${txid}-hex`, dependsOn, status: 'unconfirmed', ...extra });
+const tx = (kind, txid, dependsOn = [], extra = {}) => ({ kind, txid, txHex: `${txid}-hex`, dependsOn, status: { type: 'waitingForDependencies' }, ...extra });
 const chain = [
   tx('fanOut', 'F'),
   tx('node', 'N1', ['F'], { cpfpTxHex: 'N1-child' }),
@@ -61,7 +61,7 @@ test('dates and triage are derived, never invented', () => {
   const now = Date.UTC(2026, 8, 21);
   assert.equal(estimateDate(144, now).getTime(), now + 24 * 60 * 60 * 1000);
   assert.equal(estimateDate(-5, now).getTime(), now);
-  const triage = triageFromQuote({ recoverableValueSat: 89700, totalFeeSat: 8800, singleUtxoFundingSat: 8500, leaves: [{}, {}, {}, {}] }, 99600);
-  assert.deepEqual(triage, { recoverableSat: 89700, feeSat: 8800, fundingSat: 8500, notWorthSat: 9900, arrivesSat: 89400, leafCount: 4 });
+  const triage = triageFromQuote({ recoverableValueSat: 89700, totalFeeSat: 8800, fromAmountSat: 500, fromFeeMoneySat: 8300, singleUtxoFundingSat: 9388, leaves: [{}, {}, {}, {}] }, 99600);
+  assert.deepEqual(triage, { recoverableSat: 89700, feeSat: 8800, fundingSat: 9388, notWorthSat: 9900, arrivesSat: 89200, leafCount: 4 });
   assert.equal(triageFromQuote(null).recoverableSat, 0);
 });

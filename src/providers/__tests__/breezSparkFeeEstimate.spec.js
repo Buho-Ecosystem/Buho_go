@@ -5,7 +5,7 @@ globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
 globalThis.fetch = async () => { throw new Error('network disabled under test'); };
 const { BreezSparkWalletProvider } = await import('../BreezSparkWalletProvider.js');
 const { getWithdrawQuote } = await import('../../services/breezSdk.js');
-function harness(method = { type: 'sparkAddress', address: ADDRESS, fee: '0' }) {
+function harness(method = { type: 'sparkAddress', address: ADDRESS, fee: 0n }) {
   const requests = [], sends = [];
   const sdk = {
     async prepareSendPayment(request) { requests.push(request); return { amount: request.amount || 500n, paymentMethod: method, feePolicy: 'feesExcluded' }; },
@@ -29,13 +29,13 @@ await test('address quotes use explicit SDK fee and the actual selected amount w
   assert.equal(provider.isConnected, true);
 });
 await test('fixed invoice prepares without an amount override, even if the preview supplies one', async () => {
-  const { provider, requests } = harness({ type: 'sparkInvoice', sparkInvoiceDetails: { invoice: FIXED, amount: '500' }, fee: '0' });
+  const { provider, requests } = harness({ type: 'sparkInvoice', sparkInvoiceDetails: { invoice: FIXED, amount: 500n }, fee: 0n });
   assert.equal((await provider.getSparkSendFeeEstimate(FIXED, 900)).estimatedFeeSats, 0);
   assert.equal(requests[0].paymentRequest.input, FIXED);
   assert.equal(requests[0].amount, undefined);
 });
 await test('amountless invoice quotes the selected amount and rejects missing or invalid amounts', async () => {
-  const { provider, requests } = harness({ type: 'sparkInvoice', sparkInvoiceDetails: { invoice: AMOUNTLESS, amount: null }, fee: '0' });
+  const { provider, requests } = harness({ type: 'sparkInvoice', sparkInvoiceDetails: { invoice: AMOUNTLESS }, fee: 0n });
   await provider.getSparkSendFeeEstimate(AMOUNTLESS, 2500);
   assert.equal(requests[0].amount, 2500n);
   for (const amount of [null, 0, -1, '2500', 1.5, NaN, Number.MAX_SAFE_INTEGER + 1]) {
@@ -45,7 +45,7 @@ await test('amountless invoice quotes the selected amount and rejects missing or
 });
 await test('only the exact prepared Spark invoice reaches review and send, with the same idempotency key', async () => {
   for (const [invoice, amountSats] of [[FIXED, null], [AMOUNTLESS, 2500]]) {
-    const method = { type: 'sparkInvoice', fee: '0', sparkInvoiceDetails: { invoice } };
+    const method = { type: 'sparkInvoice', fee: 0n, sparkInvoiceDetails: { invoice, ...(amountSats ? {} : { amount: 500n }) } };
     const { provider, requests, sends } = harness(method);
     const quote = await provider.getSparkSendFeeEstimate(invoice, amountSats ?? 500);
     assert.deepEqual(quote.preparedRoute, { kind: 'sparkInvoice', value: invoice });
@@ -63,11 +63,12 @@ await test('only the exact prepared Spark invoice reaches review and send, with 
   }
 });
 await test('a substituted, missing, token or differently priced invoice cannot debit', async () => {
-  const valid = { type: 'sparkInvoice', fee: '0', sparkInvoiceDetails: { invoice: FIXED } };
+  const valid = { type: 'sparkInvoice', fee: 0n, sparkInvoiceDetails: { invoice: FIXED, amount: 500n } };
   for (const patch of [
     { paymentMethod: { ...valid, sparkInvoiceDetails: {} } },
     { paymentMethod: { ...valid, fee: 'invalid' } },
     { paymentMethod: { ...valid, sparkInvoiceDetails: { invoice: AMOUNTLESS } } },
+    { paymentMethod: { ...valid, sparkInvoiceDetails: { invoice: FIXED, amount: 501n } } },
     { paymentMethod: { ...valid, sparkInvoiceDetails: { invoice: FIXED, tokenIdentifier: 'asset' } } },
     { paymentMethod: { ...valid, tokenIdentifier: 'asset' } },
     { amount: 501n }, { tokenIdentifier: 'asset' }, { conversionEstimate: {} },
@@ -95,14 +96,14 @@ await test('missing, nonnumeric, nonfinite, negative and fractional SDK fees nev
 });
 await test('a nonzero native SDK fee is rejected by the existing zero-fee contract', async () => {
   for (const [request, type] of [[ADDRESS, 'sparkAddress'], [FIXED, 'sparkInvoice']]) {
-    const { provider, sends } = harness({ type, fee: '7' });
+    const { provider, sends } = harness({ type, fee: 7n });
     await assert.rejects(provider.getSparkSendFeeEstimate(request, 100), /7 sat fee.*fee-free/);
     assert.equal(sends.length, 0);
     assert.equal(provider.isConnected, true, 'a quote refusal does not disconnect a healthy provider');
   }
 });
 await test('another SDK payment method cannot be passed off as a native fee quote', async () => {
-  const { provider } = harness({ type: 'bolt11Invoice', fee: '0' });
+  const { provider } = harness({ type: 'bolt11Invoice', fee: 0n });
   await assert.rejects(provider.getSparkSendFeeEstimate(ADDRESS, 100), /No Spark fee quote/);
 });
 await test('SDK preparation failure stays unavailable without percentage or zero fallback', async () => {

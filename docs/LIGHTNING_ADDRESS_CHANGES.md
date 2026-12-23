@@ -37,7 +37,7 @@ Automatic setup also checks the wallet object, provider, and reconnect epoch aro
 
 ### Why the lookup uses a disposable SDK
 
-In the pinned [Breez SDK 0.26.1 implementation](https://github.com/breez/spark-sdk/blob/0.26.1/crates/breez-sdk/core/src/sdk/lightning_address.rs), `get_lightning_address` returns the stored registration when its cache has been populated. `sync_wallet` is not a public force-refresh API for that registration. Reading the live getter again cannot establish ownership after a lost response.
+In the pinned [Breez SDK 0.32.0 implementation](https://github.com/breez/spark-sdk/blob/0.32.0/crates/breez-sdk/core/src/sdk/lightning_address.rs), `get_lightning_address` returns the stored registration when its cache has been populated. `sync_wallet` is not a public force-refresh API for that registration. Reading the live getter again cannot establish ownership after a lost response.
 
 `lookupLightningAddress` therefore uses the supported getter on a separate SDK with empty, unique storage and the `defaultServerConfig` preset. This preset disables background tasks and automatic optimizations; disabling just the client preset's background flag is invalid. The lookup does not join the live registry or start wallet synchronization, deposit claims, or payment actions. It uses the existing encrypted-wallet recovery path to construct the signer, and does not retain the recovery phrase on a provider. It disconnects the temporary instance and deletes its storage afterwards.
 

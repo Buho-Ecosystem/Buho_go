@@ -154,7 +154,25 @@ export function pickBolt11Route({ sparkTransferFeeSats, lightningFeeSats, prefer
 }
 
 /**
- * Triage a claimDeposit error message.
+ * The most a deposit may cost to claim, as the SDK takes it: exactly `sats`.
+ * Its other two parts (a share of the amount, a sum on top) stay unset, so
+ * nothing is added to the fee the person was shown.
+ */
+export function depositFeeLimit(sats) {
+  return { onchain: { type: 'fixed', amount: sats } };
+}
+
+/** What the SDK's own name for an error says about a claim (`error.kind`). */
+const CLAIM_ERROR_BY_KIND = Object.freeze({
+  depositClaimInProgress: 'in_progress',
+  depositTooSmall: 'too_small',
+  maxDepositClaimFeeExceeded: 'fee_changed',
+});
+
+/**
+ * Triage a claimDeposit error: by the kind the SDK gives it, else by its text
+ * (the service's own refusals arrive as text only).
+ * @param {Error & { kind?: string }} error
  * @returns {'in_progress'|'processing'|'too_small'|'confirmations'|'fee_changed'|null}
  *   'in_progress' — another attempt holds the SDK's claim lock, usually its
  *   own background sync, whose auto-claim BuhoGO caps at 0 sats and which
@@ -163,8 +181,10 @@ export function pickBolt11Route({ sparkTransferFeeSats, lightningFeeSats, prefer
  *   'processing' — the claim is already done; callers must treat it as
  *   success and record the txid as claimed.
  */
-export function claimErrorKind(message) {
-  const msg = String(message || '').toLowerCase();
+export function claimErrorKind(error) {
+  const known = CLAIM_ERROR_BY_KIND[error?.kind];
+  if (known) return known;
+  const msg = String(error?.message || '').toLowerCase();
   if (msg.includes('claim already in progress')) {
     return 'in_progress';
   }
@@ -189,7 +209,7 @@ export function claimErrorKind(message) {
 }
 
 /**
- * What an SDK `claimDeposit` call did (SDK >= 0.26). The SDK resolves with
+ * What an SDK `claimDeposit` call did. The SDK resolves with
  * one of three outcomes and throws only on errors:
  *   'settled'   — claimed at maturity; the payment rides along.
  *   'submitted' — claimed ahead of maturity; it settles asynchronously.
@@ -377,11 +397,11 @@ export function sdkProvesUnclaimed(deposit) {
 
 /**
  * The `bolt11Invoice` receive method for `sdk.receivePayment`. `expirySecs` is
- * sent only for a positive integer, so a caller that passes no expiry gets the
- * exact payload it always got (the SDK then applies its own default).
+ * sent only for a positive integer, so without one the SDK applies its own
+ * default.
  */
 export function bolt11ReceiveMethod({ description, amountSats, expiry }) {
-  const method = { type: 'bolt11Invoice', description, amountSats };
+  const method = { type: 'bolt11Invoice', description: { type: 'memo', memo: description }, amountSats };
   if (Number.isInteger(expiry) && expiry > 0) method.expirySecs = expiry;
   return method;
 }

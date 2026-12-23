@@ -120,6 +120,13 @@ export function withinPaymentDeadline(work, ms = PAYMENT_COMPLETION_TIMEOUT_MS, 
   return within(work, ms, () => unconfirmedPayment('No answer from the wallet in time', extra));
 }
 
+/**
+ * The wallet holds enough, but cannot spend part of it for the moment. It
+ * says so while it puts the amount together, so nothing was sent, and it
+ * passes by itself within minutes.
+ */
+export const PAYMENT_BALANCE_NOT_READY = 'PAYMENT_BALANCE_NOT_READY';
+
 /** A step a payment needs before it can be handed to a wallet gave no answer in time. */
 export const PAYMENT_NOT_STARTED = 'PAYMENT_NOT_STARTED';
 

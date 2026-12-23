@@ -85,6 +85,7 @@ export function reasonText(reason, { t, wallet = '', destination = '', detail = 
     case 'refused': return t('{name} refused it.', { name: destination });
     case 'unconfirmed': return t('It may have gone through, so check {name} first.', { name: destination });
     case 'balance_unverified': return balanceUnverifiedText(detail, { t, wallet });
+    case 'balance_not_ready': return t('Some of the balance isn\'t ready to send yet.');
     case 'no_rate': return t('Waiting for an exchange rate.');
     case 'exit_running': return t('{wallet} cannot send while its emergency exit runs.', { wallet });
     case 'below_minimum': return t('Too little to move.');

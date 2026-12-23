@@ -6,7 +6,7 @@
  *  - The WASM init latch. The package's default export installs the
  *    IndexedDB storage globals and then loads the WASM module; it must run
  *    exactly once per app lifecycle, and only when the Breez engine is
- *    actually used (dynamic import keeps the ~12.5 MB module off the boot
+ *    actually used (dynamic import keeps the ~12.8 MB module off the boot
  *    path entirely).
  *
  *  - The per-wallet instance registry with an init mutex. The direct Spark
@@ -32,12 +32,13 @@
  */
 
 import { BREEZ_API_KEY, BREEZ_LNURL_DOMAIN } from '../config/breez.js';
+import { depositFeeLimit } from '../utils/breezPayments.js';
 import { createSparkNetworkObserver } from '../utils/sparkNetwork.js';
 import { sparkChainService } from './sparkChainService.js';
 
 /**
  * Observes the SDK's own Spark traffic (the WASM uses the page's fetch).
- * Breez 0.25 resolves syncWallet and emits `synced` even when every request
+ * The SDK resolves syncWallet and emits `synced` even when every request
  * failed, so this is the evidence a fresh sync and Spark health rest on.
  */
 const networkObserver = createSparkNetworkObserver();
@@ -105,7 +106,7 @@ async function loadSdkModule() {
     const p = import('@breeztech/breez-sdk-spark');
     sdkModulePromise = p;
     // A rejected load must not be latched: on the web the module (and its
-    // ~12.5 MB wasm) arrives over the network, and caching a one-off fetch
+    // ~12.8 MB wasm) arrives over the network, and caching a one-off fetch
     // failure would permanently fail every later connect this session.
     p.catch(() => {
       if (sdkModulePromise === p) sdkModulePromise = null;
@@ -208,6 +209,49 @@ function untrackDbName(name) {
   } catch (e) { /* ignore */ }
 }
 
+/**
+ * How every Spark wallet of this app is set up. The SDK checks the shape when
+ * the wallet is built and refuses all of them over one wrong field, so
+ * services/__tests__/breezSdkContract.spec.js hands this to the real SDK.
+ *
+ * @param {object} mod      the initialised Breez SDK module
+ * @param {string} network  'mainnet' | 'regtest'
+ */
+export function walletConfig(mod, network) {
+  const config = mod.defaultConfig(network);
+  config.apiKey = BREEZ_API_KEY;
+  // Spark private mode from the first initialization onward; the provider
+  // additionally re-asserts it per connect via updateUserSettings.
+  config.privateEnabledDefault = true;
+  // Disable SDK-side auto-claiming: BuhoGO's own deposit classifier is the
+  // only claimer (fee disclosure + approval thresholds live in the app), and
+  // a racing SDK claim would leave the app's claimed-registry unrecorded.
+  // A 0-sat limit declines every automatic claim; explicit
+  // claimDeposit({maxFee}) calls are unaffected.
+  config.maxDepositClaimFee = depositFeeLimit(0);
+  // Both guard the money when Spark's operators cannot be relied on, and the
+  // SDK turns both on by itself. Stated so a changed default cannot drop them:
+  // the emergency exit needs every leaf's pre-signed chain on this device, and
+  // the fee ladder lets a watchtower defend a balance at the fees of the day.
+  config.exitChainAutoFetchEnabled = true;
+  config.watchtowerFeeLadderEnabled = true;
+  if (BREEZ_LNURL_DOMAIN) config.lnurlDomain = BREEZ_LNURL_DOMAIN;
+  return config;
+}
+
+/** A quiet instance that only asks for a Lightning address (readLightningAddress). */
+export function addressLookupConfig(mod, network) {
+  // The server preset also disables leaf/token optimization. Simply turning
+  // off backgroundTasksEnabled on the client preset is rejected by the SDK.
+  const config = mod.defaultServerConfig(network);
+  config.apiKey = BREEZ_API_KEY;
+  config.lnurlDomain = BREEZ_LNURL_DOMAIN || 'breez.tips';
+  config.backgroundTasksEnabled = false;
+  config.realTimeSyncServerUrl = undefined;
+  config.maxDepositClaimFee = depositFeeLimit(0);
+  return config;
+}
+
 async function buildInstance(walletId, { mnemonic, accountNumber, network }) {
   // The SDK itself refuses to build on mainnet without a key ("Missing
   // Breez API key", verified in-browser); fail before WASM init with a
@@ -222,25 +266,7 @@ async function buildInstance(walletId, { mnemonic, accountNumber, network }) {
 
   const mod = await ensureWasmInit();
 
-  const config = mod.defaultConfig(toBreezNetwork(network));
-  config.apiKey = BREEZ_API_KEY;
-  // Spark private mode from the first initialization onward; the provider
-  // additionally re-asserts it per connect via updateUserSettings.
-  config.privateEnabledDefault = true;
-  // Disable SDK-side auto-claiming: BuhoGO's own deposit classifier is the
-  // only claimer (fee disclosure + approval thresholds live in the app), and
-  // a racing SDK claim would leave the app's claimed-registry unrecorded.
-  // A fixed 0-sat bound declines every automatic claim; explicit
-  // claimDeposit({maxFee}) calls are unaffected.
-  config.maxDepositClaimFee = { type: 'fixed', amount: 0 };
-  // The emergency exit needs every leaf's pre-signed chain on this device.
-  // The SDK collects it in the background by default; stated explicitly so
-  // a future default change cannot silently remove the right to leave.
-  config.exitChainAutoFetchEnabled = true;
-  if (BREEZ_LNURL_DOMAIN) {
-    config.lnurlDomain = BREEZ_LNURL_DOMAIN;
-  }
-
+  const config = walletConfig(mod, toBreezNetwork(network));
   const storageDir = storageDirFor(walletId);
 
   // wasm-bindgen consumes the receiver handle on every builder step —
@@ -315,14 +341,10 @@ async function teardownEntry(entry) {
 export async function probeAccountActivity(mnemonic, { accountNumber, network = 'MAINNET', syncTimeoutMs = 30000 } = {}) {
   const mod = await ensureWasmInit();
 
-  const config = mod.defaultConfig(toBreezNetwork(network));
   if (!BREEZ_API_KEY) {
     throw new Error('Breez engine needs an API key. Set VITE_BREEZ_API_KEY in .env.local and rebuild.');
   }
-  config.apiKey = BREEZ_API_KEY;
-  config.maxDepositClaimFee = { type: 'fixed', amount: 0 };
-  // The Lightning address lookup asks the same domain the wallets register on.
-  if (BREEZ_LNURL_DOMAIN) config.lnurlDomain = BREEZ_LNURL_DOMAIN;
+  const config = walletConfig(mod, toBreezNetwork(network));
 
   // Unique per call: restore runs probes for several accounts in parallel,
   // and two instances must never share a storage database.
@@ -350,6 +372,8 @@ export async function probeAccountActivity(mnemonic, { accountNumber, network = 
           setTimeout(() => reject(new Error('probe sync timeout')), syncTimeoutMs)
         ),
       ]);
+      // The SDK answers after a failed first sync too, and says so here.
+      if (info?.lastSyncError) synced = false;
     } catch (e) {
       synced = false;
       info = await sdk.getInfo({});
@@ -381,7 +405,7 @@ export async function probeAccountActivity(mnemonic, { accountNumber, network = 
 
 /**
  * Authoritative address lookup without the live SDK's cached registration.
- * In 0.26.1 getLightningAddress only contacts LNURL when its storage has never
+ * getLightningAddress only contacts LNURL when its storage has never
  * recovered an address. A quiet, disposable instance gives that supported API
  * an empty cache. It never syncs balances, claims deposits, or joins the live
  * registry. The phrase exists only while constructing this instance.
@@ -401,14 +425,7 @@ export async function lookupLightningAddress(mnemonic, { timeoutMs = 15000, ...o
 async function readLightningAddress(mnemonic, { accountNumber, network = 'MAINNET', transfereePubkey }) {
   if (!BREEZ_API_KEY) throw new Error('Breez API key is missing');
   const mod = await ensureWasmInit();
-  // The server preset also disables leaf/token optimization. Simply turning
-  // off backgroundTasksEnabled on the client preset is rejected by 0.26.1.
-  const config = mod.defaultServerConfig(toBreezNetwork(network));
-  config.apiKey = BREEZ_API_KEY;
-  config.lnurlDomain = BREEZ_LNURL_DOMAIN || 'breez.tips';
-  config.backgroundTasksEnabled = false;
-  config.realTimeSyncServerUrl = undefined;
-  config.maxDepositClaimFee = { type: 'fixed', amount: 0 };
+  const config = addressLookupConfig(mod, toBreezNetwork(network));
   const id = `address-lookup-${crypto.randomUUID()}`;
   let sdk;
   try {

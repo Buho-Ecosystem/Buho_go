@@ -45,6 +45,13 @@ class MemoryStorage {
 
 globalThis.localStorage = new MemoryStorage();
 
+/** No relay is ever dialed: every connection fails at once, as without a network. */
+globalThis.WebSocket = class {
+  constructor() { queueMicrotask(() => this.onerror?.(new Error('network disabled under test'))); }
+  send() {}
+  close() {}
+};
+
 /**
  * Run `fn` with `localStorage.setItem(failingKey, …)` configured to throw,
  * then restore the original method. Keeps the failure mode local to one

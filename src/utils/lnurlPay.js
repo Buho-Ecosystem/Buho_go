@@ -97,8 +97,9 @@ const PAYOUT_ROUNDING_SATS = 10
  * phone can read it, and by the phone's clock otherwise. Some services make
  * invoices that live a minute, and a phone's clock can be off by more than
  * that: refusing on it alone would stop payments that go through. The wallet
- * still refuses an invoice that has truly expired. One older than this is
- * stale, not a clock that is a little off.
+ * still refuses an invoice that has truly expired. A Spark wallet judges that
+ * by the phone's clock, and userErrors names the clock when it does. One older
+ * than this is stale, not a clock that is a little off.
  */
 const EXPIRY_CLOCK_GRACE_SECONDS = 600
 

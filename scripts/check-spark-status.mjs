@@ -41,7 +41,7 @@ await page.addInitScript(({ key, seed }) => {
     wallets: [
       { id: 'spark-personal-1', name: 'Personal', type: 'spark', balance: 0, metadata: { hasBackedUp: true, sparkAddress: 'spark1personaltestaddress' }, connectionData: { accountNumber: 2, network: 'MAINNET', encryptedMnemonic: seed } },
     ],
-    activeWalletId: 'spark-personal-1', preferredFiatCurrency: 'EUR', defaultDisplayCurrency: 'sats', denominationCurrency: 'sats',
+    activeWalletId: 'spark-personal-1', preferredFiatCurrency: 'EUR', defaultDisplayCurrency: 'sats', denominationCurrency: 'sats', useBip177Format: false,
     exchangeRates: { EUR: 85000 }, exchangeRatesAvailable: true, exchangeRatesLastUpdate: Date.now(), hasBackedUp: true, biometricsEnabled: false,
   }));
   const now = Date.now();
@@ -210,7 +210,7 @@ try {
   const overflow = await page.locator('.spark-sheet').evaluate(el => el.scrollWidth > el.clientWidth);
   assert.equal(overflow, false, 'no sideways overflow in German at 320 px');
   await shot('sheet-long-outage-not-worth-de-320');
-  await page.locator('.spark-sheet__done').click();
+  await page.locator('.spark-sheet .info-sheet-done').click();
   await page.waitForTimeout(400);
   await page.evaluate(async () => {
     const { applyLocale } = await import('/src/i18n/locales.js');
