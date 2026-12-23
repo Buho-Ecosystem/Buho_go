@@ -339,8 +339,10 @@
             {{ payment.recipient.viaOverride }}
           </div>
 
-          <!-- Wallet capability hint (e.g. Bitcoin/Spark needs Spark wallet). -->
-          <div v-if="!preparationActive && !walletCanPay && walletHint" class="wallet-hint" role="alert">
+          <!-- Wallet capability hint (e.g. Bitcoin/Spark needs Spark wallet).
+               Only while there is still a choice: once the payment is on its
+               way, the balance it is held against has already paid it. -->
+          <div v-if="!preparationActive && !isSending && !isComplete && !walletCanPay && walletHint" class="wallet-hint" role="alert">
             <Icon icon="tabler:alert-circle" width="14" height="14" />
             <span>
               {{ walletHint }}

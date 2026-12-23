@@ -181,6 +181,15 @@ test('a wallet that cannot pay disables the commit control and its hint shows in
   assert.doesNotMatch(open, /wallet-hint/)
 })
 
+test('a payment on its way or paid is not held against the balance it has just used', async () => {
+  const short = { walletCanPay: false, walletHint: 'Not enough balance in Business.' }
+  for (const state of [{ isSending: true }, { isComplete: true }]) {
+    const html = await render(ConfirmSheet, sheetProps({ ...short, ...state }), { directives: sheetDirectives })
+    assert.doesNotMatch(html, /Not enough balance/, JSON.stringify(state))
+  }
+  assert.match(await render(ConfirmSheet, sheetProps(short), { directives: sheetDirectives }), /Not enough balance in Business\./, 'back after a send that failed')
+})
+
 test('the fee row writes a quote as settings does and a limit the payment is held to as "Up to"', () => {
   const row = (feeEstimate, useBip177Format = true) => ConfirmSheet.computed.feeRowValueText.call({ payment: { feeEstimate }, useBip177Format, $t: t })
   assert.equal(row({ sats: 1234 }), `₿\u00a0${n(1234)}`)
