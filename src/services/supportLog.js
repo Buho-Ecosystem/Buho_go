@@ -13,6 +13,9 @@ export const CHANNEL_SEGMENTS = Object.freeze({
   app: segments(1), warn: segments(1), error: segments(2), critical: segments(1),
   action: segments(1), payment: segments(2), spark: segments(0.25), sdk: segments(0.5), sdkdebug: segments(0.25),
 });
+const isSdk = channel => channel.startsWith('sdk');
+/** What a launch keeps of the session before, per channel but the SDK's: one MB for all of them together. */
+const PREVIOUS_SEGMENTS = Math.floor(segments(1) / Object.keys(CHANNEL_SEGMENTS).filter(name => !isSdk(name)).length);
 export const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 export const FLUSH_MS = 2000;
 export const SDK_FLUSH_MS = 10_000;
@@ -165,14 +168,14 @@ export function createSupportLog({ storage = null, now = Date.now, setTimer = se
     prune();
   }
 
-  // Reserve one MB across the six non-SDK channels. Snapshot once on launch,
+  // The newest PREVIOUS_SEGMENTS of each channel. Snapshot once on launch,
   // before the new session writes anything. Only report missing rows from
   // the snapshot, so rotation cannot erase or duplicate the incident.
   function protectPrevious() {
     const tail = [];
     for (const [name, state] of Object.entries(channels)) {
-      if (name.startsWith('sdk')) continue;
-      for (let n = Math.max(state.first, state.last - 9); n <= state.last; n++) {
+      if (isSdk(name)) continue;
+      for (let n = Math.max(state.first, state.last - PREVIOUS_SEGMENTS + 1); n <= state.last; n++) {
         tail.push(...(n === state.last ? state.rows : rowsAt(name, n)));
       }
     }
@@ -231,7 +234,7 @@ export function createSupportLog({ storage = null, now = Date.now, setTimer = se
       // other components can alternate and still belong to the same burst.
       if (['payment', 'action'].includes(bucket) && rate.distinct < 60) state.repeats.clear();
       // A recovery ends the preceding failure burst for this component.
-      if (bucket === 'app' && severity === 'info') {
+      if (severity === 'info' && ['app', 'spark'].includes(bucket)) {
         for (const kind of ['warn', 'error']) {
           for (const [id, prior] of channels[kind].repeats) {
             if (prior.source === name) channels[kind].repeats.delete(id);
@@ -243,8 +246,8 @@ export function createSupportLog({ storage = null, now = Date.now, setTimer = se
         signature = name + '/limited/' + rate.start;
       }
       const repeated = append(bucket, { at, first: at, count: 1, order: ++order, source: name, level: severity, text: line }, signature);
-      if (!repeated && !bucket.startsWith('sdk') && (severity !== 'info' || bucket === 'payment')) flush();
-      else schedule(bucket.startsWith('sdk') ? SDK_FLUSH_MS : FLUSH_MS);
+      if (!repeated && !isSdk(bucket) && (severity !== 'info' || bucket === 'payment')) flush();
+      else schedule(isSdk(bucket) ? SDK_FLUSH_MS : FLUSH_MS);
     });
   }
 
