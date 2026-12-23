@@ -142,7 +142,7 @@ async function open({ answer = () => ({ json: [bolt.wire] }), enabled = true, bi
           const input = request.paymentRequest.input;
           if (input.startsWith('spark1')) {
             return { amount: 500n, paymentMethod: {
-              type: 'sparkInvoice', fee: '0', sparkInvoiceDetails: { invoice: input, amount: '500' },
+              type: 'sparkInvoice', fee: 0n, sparkInvoiceDetails: { invoice: input, amount: 500n },
             } };
           }
           return { amount: request.amount ?? BigInt(parseLightningInvoice(input).amount || 0), paymentMethod: {

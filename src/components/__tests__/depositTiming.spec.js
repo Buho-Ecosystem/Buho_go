@@ -7,6 +7,7 @@ import * as Vue from 'vue';
 import * as ServerRenderer from 'vue/server-renderer';
 import { WalletProvider } from '../../providers/WalletProvider.js';
 import * as breezPayments from '../../utils/breezPayments.js';
+import * as bitcoinPreferences from '../../stores/bitcoinPreferences.js';
 import { remainingDepositConfirmations } from '../../utils/breezPayments.js';
 import en from '../../i18n/en-US/index.js';
 import de from '../../i18n/de/index.js';
@@ -29,7 +30,8 @@ const component = evaluate(descriptor.script.content, {
 }).default;
 const { BreezSparkWalletProvider } = evaluate(
   readFileSync(new URL('../../providers/BreezSparkWalletProvider.js', import.meta.url), 'utf8'),
-  { './WalletProvider.js': { WalletProvider }, '../utils/breezPayments.js': breezPayments },
+  { './WalletProvider.js': { WalletProvider }, '../utils/breezPayments.js': breezPayments,
+    '../stores/bitcoinPreferences.js': bitcoinPreferences },
 );
 const template = compileTemplate({
   source: descriptor.template.content, filename: 'L1BitcoinReceive.vue', id: 'deposit-timing',
@@ -139,6 +141,17 @@ for (const [name, locale] of Object.entries({ en, de, es })) {
   });
 }
 
+test('a deposit not worth its claim is named, not retried as a failed quote', async () => {
+  const provider = new BreezSparkWalletProvider('too-small', { _testSdk: {
+    fetchClaimDepositQuote: async () => { throw Object.assign(new Error('Deposit too small to claim: 0fee9a:0'), { kind: 'depositTooSmall' }); },
+  } });
+  provider.isConnected = true;
+  const deposit = { txId: '0fee9a', outputIndex: 0, amount: 1500, confirmed: true };
+  assert.equal((await provider.classifyConfirmedDeposit(deposit)).category, 'too_small');
+  await assert.rejects(provider.getClaimFeeQuote(deposit.txId), /too small to claim: the fee would exceed the amount/);
+  assert.equal(provider.isConnected, true);
+});
+
 test('instant and expedited quotes preserve the SDK claim request and fee ceiling', async () => {
   for (const required of [0, 1, 2]) {
     const requests = [];
@@ -163,7 +176,7 @@ test('instant and expedited quotes preserve the SDK claim request and fee ceilin
     assert.equal(result.settled, false);
     assert.deepEqual(requests, [
       ['quote', { txid: 'deposit', vout: 2 }],
-      ['claim', { txid: 'deposit', vout: 2, maxFee: { type: 'fixed', amount: 500 } }],
+      ['claim', { txid: 'deposit', vout: 2, maxFee: { onchain: { type: 'fixed', amount: 500 } } }],
     ]);
   }
 });

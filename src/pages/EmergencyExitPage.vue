@@ -24,8 +24,8 @@
           <IdentityRow :label="$t('Fee money you send')" :caption="$t('On-chain Bitcoin from another wallet, sent to a separate address.')" wrap :interactive="false" :chevron="false">
             <template #trailing><span class="exit-figure">{{ sats(triage.fundingSat) }}</span></template>
           </IdentityRow>
-          <IdentityRow :label="$t('Taken from the amount')" :caption="$t('The final transaction pays its own fee.')" wrap :interactive="false" :chevron="false">
-            <template #trailing><span class="exit-figure">{{ $t('about {amount}', { amount: sats(triage.sweepFeeSat) }) }}</span></template>
+          <IdentityRow :label="$t('Taken from the amount')" :caption="$t('The last transactions pay their own fees.')" wrap :interactive="false" :chevron="false">
+            <template #trailing><span class="exit-figure">{{ $t('about {amount}', { amount: sats(triage.fromAmountSat) }) }}</span></template>
           </IdentityRow>
           <IdentityRow :label="$t('Not worth moving')" :caption="$t('They stay in this Spark wallet and can be spent normally if Spark comes back.')" wrap :interactive="false" :chevron="false">
             <template #trailing><span class="exit-figure">{{ sats(triage.notWorthSat) }}</span></template>
@@ -124,14 +124,14 @@
             </div>
             <div>
               <dt>{{ $t('Fee money used') }}</dt>
-              <dd>{{ $t('about {amount}', { amount: sats(exit.quote.singleUtxoFundingSat) }) }}</dd>
+              <dd>{{ $t('about {amount}', { amount: sats(confirmFeeMoneySat) }) }}</dd>
             </div>
             <div>
               <dt>{{ $t('Taken from the amount') }}</dt>
-              <dd>{{ $t('about {amount}', { amount: sats(confirmSweepFeeSat) }) }}</dd>
+              <dd>{{ $t('about {amount}', { amount: sats(confirmFromAmountSat) }) }}</dd>
             </div>
           </dl>
-          <p v-if="fundingExcessSat > 0" class="exit-confirm-extra">{{ $t('{amount} of extra fee money may also be spent on fees.', { amount: sats(fundingExcessSat) }) }}</p>
+          <p v-if="fundingExcessSat > 0" class="exit-confirm-extra">{{ $t('{amount} of extra fee money arrives with your money.', { amount: sats(fundingExcessSat) }) }}</p>
           <div class="exit-confirm-warning">
             <strong id="exit-confirm-warning">{{ $t('Once sent, this cannot be stopped.') }}</strong>
             <p>{{ $t('It takes about two weeks') }}</p>
@@ -194,7 +194,7 @@ import { exitDriver } from '../services/emergencyExit.js';
 import { exitKitService } from '../services/exitKit.js';
 import { remindersAvailable } from '../services/exitNotifications.js';
 import { sparkReachability, LEVEL } from '../utils/sparkReachability.js';
-import { canCancel, canChangeDestination, needsAttention, isActive, arrivedSat, sweepFeeSat, selectFundingInputs } from '../utils/exitLedger.js';
+import { canCancel, canChangeDestination, needsAttention, isActive, arrivedSat, fromAmountSat, feeMoneyUsedSat, selectFundingInputs } from '../utils/exitLedger.js';
 import { kitState } from '../utils/exitKit.js';
 import { sparkAccountNumberOf } from '../utils/sparkAccounts.js';
 import { readClipboardCrossPlatform } from '../utils/shopClipboard.js';
@@ -246,11 +246,10 @@ export default {
     tracked() { return needsAttention(this.exit); },
     triage() {
       const kit = this.kit || {};
-      const fundingSat = kit.fundingSat || 0;
       return {
         recoverableSat: kit.recoverableSat || 0,
-        fundingSat,
-        sweepFeeSat: Math.max(0, (kit.feeSat || 0) - fundingSat),
+        fundingSat: kit.fundingSat || 0,
+        fromAmountSat: Math.max(0, (kit.recoverableSat || 0) - (kit.arrivesSat || 0)),
         notWorthSat: kit.notWorthSat || 0,
         arrivesSat: kit.arrivesSat || 0,
       };
@@ -263,7 +262,7 @@ export default {
     qrOptions() { return { width: 168, margin: 1, color: { dark: '#1A1A1C', light: '#FFFFFF' } }; },
     fundingUri() {
       const exit = this.exit;
-      return exit ? `bitcoin:${exit.funding.address}?amount=${(exit.funding.requiredSat / 1e8).toFixed(8)}` : '';
+      return exit ? `bitcoin:${exit.funding.address}?amount=${(exit.funding.shortfallSat / 1e8).toFixed(8)}` : '';
     },
     progressPct() {
       const p = this.exit?.progress;
@@ -322,7 +321,7 @@ export default {
       const funding = this.exit?.funding;
       if (!funding) return '';
       if (funding.confirmedSat > 0 && funding.shortfallSat > 0) return this.$t('Send {amount} more to this address.', { amount: this.sats(funding.shortfallSat) });
-      return this.$t('Send exactly {amount} to this address. It pays the network fees. Anything extra may also go to fees.', { amount: this.sats(funding.requiredSat) });
+      return this.$t('Send exactly {amount} to this address. It pays the network fees. Anything left over arrives with your money.', { amount: this.sats(funding.requiredSat) });
     },
     fundingStatus() {
       const funding = this.exit?.funding;
@@ -335,10 +334,10 @@ export default {
       return `${line} ${this.$t('Continues each time you open BuhoGO.')}`;
     },
     fundingExcessSat() {
-      const exit = this.exit;
-      return exit ? selectFundingInputs(exit.funding.utxos, exit.funding.requiredSat).excessSat : 0;
+      return this.exit ? selectFundingInputs(this.exit).excessSat : 0;
     },
-    confirmSweepFeeSat() { return this.exit ? sweepFeeSat(this.exit) : 0; },
+    confirmFromAmountSat() { return fromAmountSat(this.exit); },
+    confirmFeeMoneySat() { return feeMoneyUsedSat(this.exit); },
     spendHint() {
       return this.exit?.destination.source === 'custom'
         ? this.$t('It is in the wallet you chose.')
@@ -393,10 +392,10 @@ export default {
           : exit.stage === 'done' && exit.unlock ? this.day(exit.unlock.estimatedAt) : '';
       const items = [
         { key: 'check', name: t('Check'), summary: t('{amount} can leave · {dust} stays', { amount: this.sats(exit.triage.recoverableSat), dust: this.sats(exit.triage.notWorthSat) }) },
-        { key: 'fund', name: t('Add fee money'), summary: exit.funding.confirmedAt ? t('{amount} confirmed', { amount: this.sats(exit.funding.confirmedSat) }) : '' },
+        { key: 'fund', name: t('Add fee money'), summary: exit.funding.requiredSat && exit.funding.confirmedAt ? t('{amount} confirmed', { amount: this.sats(exit.funding.confirmedSat) }) : '' },
         { key: 'send', name: t('Send to Bitcoin'), summary: index >= 2 ? t('{confirmed} of {total} transactions confirmed', { confirmed: progress.confirmed, total: progress.total }) : '' },
         { key: 'unlock', name: t('Unlocking'), summary: unlockSummary },
-        { key: 'done', name: t('Done'), summary: exit.stage === 'done' ? t('Fee money used {funding} · From the amount {sweep} · Left in Spark {dust}', { funding: this.sats(exit.quote.singleUtxoFundingSat), sweep: this.sats(sweepFeeSat(exit)), dust: this.sats(exit.triage.notWorthSat) }) : '' },
+        { key: 'done', name: t('Done'), summary: exit.stage === 'done' ? t('Fee money used {funding} · From the amount {sweep} · Left in Spark {dust}', { funding: this.sats(feeMoneyUsedSat(exit)), sweep: this.sats(fromAmountSat(exit)), dust: this.sats(exit.triage.notWorthSat) }) : '' },
       ];
       return items.map((item, i) => ({ ...item, state: exit.stage === 'done' ? 'done' : i < index ? 'done' : i === index ? 'current' : 'upcoming' }));
     },

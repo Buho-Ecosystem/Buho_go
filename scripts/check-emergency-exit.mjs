@@ -60,11 +60,11 @@ await page.addInitScript(({ key, seed }) => {
       { id: 'spark-personal-1', name: 'Personal', type: 'spark', balance: 0, metadata: { hasBackedUp: true, sparkAddress: 'spark1personaltestaddress' }, connectionData: { accountNumber: 2, network: 'MAINNET', encryptedMnemonic: seed } },
       { id: 'spark-business-1', name: 'Business', type: 'spark', balance: 0, metadata: { hasBackedUp: true, sparkAddress: 'spark1businesstestaddress' }, connectionData: { accountNumber: 1, network: 'MAINNET', encryptedMnemonic: seed } },
     ],
-    activeWalletId: 'spark-personal-1', preferredFiatCurrency: 'USD', defaultDisplayCurrency: 'sats', denominationCurrency: 'sats',
+    activeWalletId: 'spark-personal-1', preferredFiatCurrency: 'USD', defaultDisplayCurrency: 'sats', denominationCurrency: 'sats', useBip177Format: false,
     exchangeRates: { USD: 95000 }, exchangeRatesAvailable: true, exchangeRatesLastUpdate: Date.now(), hasBackedUp: true, biometricsEnabled: false,
   }));
   const now = Date.now();
-  const kit = (walletId) => ({ walletId, network: 'mainnet', checkedAt: now, exportedAt: now, driveAt: now, feeRate: 3, recoverableSat: 89700, notWorthSat: 9900, feeSat: 8800, fundingSat: 8500, arrivesSat: 89400, balanceSat: 99600, leafCount: 4,
+  const kit = (walletId) => ({ walletId, network: 'mainnet', checkedAt: now, exportedAt: now, driveAt: now, feeRate: 3, recoverableSat: 89700, notWorthSat: 9900, feeSat: 8800, fundingSat: 9388, fromAmountSat: 500, arrivesSat: 89200, balanceSat: 99600, leafCount: 4,
     destinationAddress: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu', fundingAddress: 'bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g' });
   localStorage.setItem('buhoGO_exit_kit_v1', JSON.stringify({ v: 1, kits: { 'spark-personal-1': kit('spark-personal-1'), 'spark-business-1': kit('spark-business-1') } }));
 }, { key: AUDIT_DEVICE_KEY, seed: AUDIT_SEED_ENVELOPE });
@@ -91,15 +91,16 @@ async function injectProvider() {
   await page.evaluate(id => {
     const store = window.__audit.app.config.globalProperties.$pinia._s.get('wallet');
     const chain = [
-      { kind: 'fanOut', txid: 'F', txHex: 'f-hex', dependsOn: [], status: 'unconfirmed' },
-      { kind: 'node', txid: 'N', txHex: 'n-hex', cpfpTxHex: 'n-child', dependsOn: ['F'], status: 'unconfirmed' },
-      { kind: 'refund', txid: 'R', txHex: 'r-hex', cpfpTxHex: 'r-child', csvTimelockBlocks: 100, dependsOn: ['N'], status: 'unconfirmed' },
-      { kind: 'sweep', txid: 'S', txHex: 's-hex', dependsOn: ['R'], status: 'unconfirmed' },
+      { kind: 'fanOut', txid: 'F', txHex: 'f-hex', dependsOn: [], status: { type: 'ready' } },
+      { kind: 'node', txid: 'N', txHex: 'n-hex', cpfpTxHex: 'n-child', dependsOn: ['F'], status: { type: 'waitingForDependencies' } },
+      { kind: 'refund', txid: 'R', txHex: 'r-hex', cpfpTxHex: 'r-child', csvTimelockBlocks: 100, dependsOn: ['N'], status: { type: 'waitingForDependencies' } },
+      { kind: 'sweep', txid: 'S', txHex: 's-hex', dependsOn: ['R'], status: { type: 'waitingForDependencies' } },
     ];
+    const figures = { recoverableValueSat: 89700, totalFeeSat: 8800, fromAmountSat: 500, fromFeeMoneySat: 8300 };
     store.providers[id] = {
       isConnected: true, calls: [],
-      async prepareUnilateralExit(request) { this.calls.push(['prepare', request]); return { recoverableValueSat: 89700, totalFeeSat: 8800, fanoutFeeSat: 300, singleUtxoFundingSat: 8500, feeRateSatPerVbyte: request.feeRateSatPerVbyte, destination: request.destination, leaves: [{ leafId: 'a', value: 50000 }, { leafId: 'b', value: 39700 }], perBranchFunding: [] }; },
-      async buildUnilateralExit(request) { this.calls.push(['build', { inputs: request.fundingInputs, signer: typeof request.signer?.signPsbt }]); return { recoverableValueSat: 89700, totalFeeSat: 8800, leaves: [{ leafId: 'a' }, { leafId: 'b' }], transactions: chain }; },
+      async prepareUnilateralExit(request) { this.calls.push(['prepare', request]); return { ...figures, singleUtxoFundingSat: 9388, prepared: {}, feeRateSatPerVbyte: request.feeRateSatPerVbyte, destination: request.destination, leaves: [{ leafId: 'a', value: 50000 }, { leafId: 'b', value: 39700 }] }; },
+      async buildUnilateralExit(request) { this.calls.push(['build', { inputs: request.fundingInputs, signer: typeof request.signer?.signPsbt }]); return { ...figures, feeMoneySat: request.fundingInputs.reduce((sum, i) => sum + i.valueSats, 0), leaves: [{ leafId: 'a' }, { leafId: 'b' }], transactions: chain }; },
       async exportUnilateralExitState() { return 'x'.repeat(2048); },
       async importUnilateralExitState() {},
       async getBalanceSatsLocal() { return 99600; },
@@ -111,7 +112,7 @@ async function injectProvider() {
 try {
   await page.goto(`${base}/#/security`);
   await page.waitForFunction(() => !!window.__audit?.app?._instance, null, { timeout: 120000 });
-  await page.getByText('Exit kit checked today', { exact: true }).first().waitFor();
+  await page.getByText('Checked today', { exact: true }).first().waitFor();
   await page.getByRole('button', { name: /^Emergency exit kit/ }).waitFor();
   await shot('security-kit-row');
   // The kit has one home, the backup area under Security (#381).
@@ -167,29 +168,29 @@ try {
   await page.getByText('Add fee money', { exact: true }).first().waitFor();
   await page.locator('.exit-address').waitFor();
   assert.equal(await page.locator('.exit-address').innerText(), FUNDING);
-  await page.getByText(/Send exactly 8,500 sats to this address/).waitFor();
+  await page.getByText(/Send exactly 9,388\ssats to this address/).waitFor();
   let exit = await exitRecord();
   assert.equal(exit.stage, 'fund');
   assert.equal(exit.destination.address, DESTINATION);
   await shot('exit-fund');
   console.log('✓ start quotes the exit and asks for fee money on the words-derived address');
 
-  chain.utxos = [{ txid: 'fee', vout: 0, value: 9000, status: { confirmed: false } }];
+  chain.utxos = [{ txid: 'fee', vout: 0, value: 9500, status: { confirmed: false } }];
   await tick();
   assert.equal((await exitRecord()).stage, 'fund');
-  chain.utxos = [{ txid: 'fee', vout: 0, value: 9000, status: { confirmed: true, block_height: 900000 } }];
+  chain.utxos = [{ txid: 'fee', vout: 0, value: 9500, status: { confirmed: true, block_height: 900000 } }];
   await tick();
   await page.getByRole('button', { name: 'Send to Bitcoin', exact: true }).waitFor();
-  await page.getByText('9,000 sats confirmed', { exact: true }).waitFor();
+  await page.getByText('9,500 sats confirmed', { exact: true }).waitFor();
   await shot('exit-funded');
   await page.getByRole('button', { name: 'Send to Bitcoin', exact: true }).click();
   await page.getByRole('heading', { name: 'Send to Bitcoin now?', exact: true }).waitFor();
   await page.locator('.exit-confirm').getByText('89,700 sats', { exact: true }).waitFor();
   await page.locator('.exit-confirm').getByText(DESTINATION, { exact: true }).waitFor();
-  await page.locator('.exit-confirm').getByText('about 8,500 sats', { exact: true }).waitFor();
-  await page.locator('.exit-confirm').getByText('about 300 sats', { exact: true }).waitFor();
+  await page.locator('.exit-confirm').getByText('about 8,300 sats', { exact: true }).waitFor();
+  await page.locator('.exit-confirm').getByText('about 500 sats', { exact: true }).waitFor();
   await page.locator('.exit-confirm').getByText('Once sent, this cannot be stopped.', { exact: true }).waitFor();
-  await page.locator('.exit-confirm').getByText('500 sats of extra fee money may also be spent on fees.', { exact: true }).waitFor();
+  await page.locator('.exit-confirm').getByText('112 sats of extra fee money arrives with your money.', { exact: true }).waitFor();
   assert.deepEqual(chain.broadcasts, [], 'opening confirmation sends nothing');
   await page.locator('.exit-confirm').getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.locator('.exit-confirm').waitFor({ state: 'detached' });
@@ -206,7 +207,7 @@ try {
   assert.deepEqual(chain.broadcasts, [['f-hex']]);
   const build = await page.evaluate(id => window.__audit.app.config.globalProperties.$pinia._s.get('wallet').providers[id].calls.find(c => c[0] === 'build')[1], PERSONAL);
   assert.equal(build.signer, 'function', 'the SDK signer was created from the fee money key');
-  assert.deepEqual(build.inputs.map(i => [i.type, i.txid, i.value]), [['p2wpkh', 'fee', 9000]]);
+  assert.deepEqual(build.inputs.map(i => [i.type, i.txid, i.valueSats]), [['p2wpkh', 'fee', 9500]]);
   await shot('exit-sending');
   console.log('✓ confirmation signs with the SDK signer and broadcasts the first package only');
 
@@ -230,11 +231,14 @@ try {
   chain.statuses.S = { confirmed: true, block_height: 900103 }; chain.tip = 900103;
   await tick();
   await page.getByText('Your money is plain Bitcoin now', { exact: true }).waitFor();
-  await page.getByText(/89,400 sats arrived on/).waitFor();
+  await page.getByText(/90,400\ssats arrived on/).waitFor();
   await page.getByText('Where the money is now', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'View on mempool.space', exact: true }).waitFor();
-  await page.getByText(DESTINATION, { exact: true }).waitFor();
   await shot('exit-done');
+  await page.getByRole('button', { name: 'View Bitcoin address', exact: true }).click();
+  await page.locator('.payment-address-sheet').getByText(DESTINATION, { exact: true }).waitFor();
+  await page.locator('.payment-address-sheet__done').click();
+  await page.locator('.payment-address-sheet').waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await page.getByRole('button', { name: 'Start emergency exit', exact: true }).waitFor();
   await page.getByText(/Last exit finished/).waitFor();
@@ -293,7 +297,7 @@ try {
       { kind: 'refund', txid: 'R2', txHex: 'r2', cpfpTxHex: 'r2c', dependsOn: ['N2'], csvTimelockBlocks: 1400 },
       { kind: 'sweep', txid: 'S2', txHex: 's2', dependsOn: ['R2'], csvTimelockBlocks: 0 },
     ];
-    store.set({ v: 1, walletId: 'spark-personal-1', stage: 'unlock', createdAt: Date.now(), updatedAt: Date.now(), destination: { address: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu' }, funding: { address: 'x', utxos: [], confirmedSat: 9000, requiredSat: 8500, shortfallSat: 0, confirmedAt: Date.now() }, quote: { recoverableValueSat: 89700, totalFeeSat: 8800, singleUtxoFundingSat: 8500, feeRateSatPerVbyte: 4, leafIds: [] }, triage: { recoverableSat: 89700, notWorthSat: 9900 }, built: { transactions, totalFeeSat: 8800, recoverableValueSat: 89700 }, statuses: { F2: { known: true, confirmed: true, blockHeight: 900100 }, N2: { known: true, confirmed: true, blockHeight: 900101 } }, tipHeight: 900103, unlock: { height: 901501, blocksLeft: 1397, estimatedAt: Date.now() + 14 * 86400e3 }, progress: { confirmed: 2, total: 4 } });
+    store.set({ v: 1, walletId: 'spark-personal-1', stage: 'unlock', createdAt: Date.now(), updatedAt: Date.now(), destination: { address: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu' }, funding: { address: 'x', utxos: [], confirmedSat: 9500, requiredSat: 9388, shortfallSat: 0, confirmedAt: Date.now() }, quote: { recoverableValueSat: 89700, totalFeeSat: 8800, singleUtxoFundingSat: 9388, fromAmountSat: 500, fromFeeMoneySat: 8300, feeRateSatPerVbyte: 4, leafIds: [] }, triage: { recoverableSat: 89700, notWorthSat: 9900 }, built: { transactions, totalFeeSat: 8800, recoverableValueSat: 89700, fromAmountSat: 500, fromFeeMoneySat: 8300, feeMoneySat: 9500 }, statuses: { F2: { known: true, confirmed: true, blockHeight: 900100 }, N2: { known: true, confirmed: true, blockHeight: 900101 } }, tipHeight: 900103, unlock: { height: 901501, blocksLeft: 1397, estimatedAt: Date.now() + 14 * 86400e3 }, progress: { confirmed: 2, total: 4 } });
   });
   assert.equal(await page.locator('.exit-chip').count(), 0);
   // Spark answers again: the line leaves on its own, nothing to dismiss.

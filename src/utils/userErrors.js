@@ -541,6 +541,15 @@ function translateTechJargon(msg, t) {
     return t('The app is out of date. Please update and try again.');
   }
 
+  // The Spark SDK looks at the expiry before it prepares a payment.
+  if (lower.includes('invoice has expired')) {
+    return t('This payment request has expired. Ask for a new one.');
+  }
+
+  if (lower.includes('too small to claim')) {
+    return t('The claim fee exceeds the deposit amount.');
+  }
+
   // Transport failures: browser fetch strings, the native HTTP plugin's
   // platform messages, and the LNURL helper's timeout. Curated copy keeps
   // them out of the upstream-attribution path ("Reported by ..."), which
@@ -609,9 +618,11 @@ export function classifyTransportFailure(msg) {
     return 'timeout';
   }
   if (FETCH_FAILURES.includes(lower)
-      // The Spark SDK's WebAssembly HTTP client wraps the browser's words:
-      // "network error: Request error: error sending request : JsValue(TypeError: Failed to fetch ...".
-      || FETCH_FAILURES.some((words) => lower.includes(`jsvalue(typeerror: ${words}`))
+      // The Spark SDK wraps the browser's words, one way for its service provider
+      // ("... error sending request : JsValue(TypeError: Failed to fetch ...") and
+      // one for the operators ("... js api error: TypeError: Failed to fetch ...").
+      || FETCH_FAILURES.some((words) => lower.includes(`jsvalue(typeerror: ${words}`)
+        || lower.includes(`js api error: typeerror: ${words}`))
       || lower.includes('unable to resolve host')
       || lower.includes('no address associated')
       // Android connect failure embeds host and port; require the port
@@ -624,6 +635,12 @@ export function classifyTransportFailure(msg) {
   }
   return null;
 }
+
+/**
+ * How the Spark SDK opens a report about Spark itself: by its own name, or,
+ * when Spark was out of reach, as a network error naming the part it asked.
+ */
+const SPARK_SDK_REPORT = /\bsparksdkerror\b|^network error: (operator rpc|tree service|token output service|service|ssp) error:/i;
 
 /**
  * Why a server could not be reached, in words a person can act on.
@@ -643,7 +660,7 @@ export function unreachableReason(kind, raw, $t = null) {
   if (kind === 'no-internet') {
     return t('No internet connection. Check your Wi-Fi, mobile data or VPN, then try again.');
   }
-  return /\bsparksdkerror\b/i.test(raw || '')
+  return SPARK_SDK_REPORT.test(raw || '')
     ? t("Spark can't be reached right now. Your internet works, so try again in a moment.")
     : t("The service can't be reached right now. Your internet works, so try again in a moment.");
 }

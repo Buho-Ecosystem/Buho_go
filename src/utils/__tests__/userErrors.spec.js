@@ -95,8 +95,16 @@ const SPARK_UNREACHABLE = 'SparkSdkError: Service error: service provider error:
   + 'network error: Request error: error sending request : JsValue(TypeError: Failed to fetch\n'
   + 'TypeError: Failed to fetch\n    at a (https://localhost/assets/breezSdk-vtUOD6Wq.js:2:1075))';
 
+// The same since SDK 0.32, from its service provider and from an operator (run offline).
+const SPARK_UNREACHABLE_NOW = [
+  'Network error: Service error: service provider error: network error: Request error: error sending request : JsValue(TypeError: Failed to fetch\n'
+    + 'TypeError: Failed to fetch\n    at a (https://localhost/assets/breezSdk-vtUOD6Wq.js:2:1075))',
+  'Network error: Tree service error: rpc error: Connection error: status: Unknown, message: "js api error: TypeError: Failed to fetch", details: [], metadata: MetadataMap { headers: {} }',
+];
+
 test('classifyTransportFailure sees through the Spark SDK wrapping the browser error', () => {
   assert.equal(classifyTransportFailure(SPARK_UNREACHABLE), 'offline');
+  for (const text of SPARK_UNREACHABLE_NOW) assert.equal(classifyTransportFailure(text), 'offline');
   assert.equal(classifyTransportFailure('network error: Request error: error sending request : JsValue(TypeError: Load failed)'), 'offline');
   assert.equal(classifyTransportFailure('NetworkError when attempting to fetch resource.'), 'offline');
   const e = buildPaymentError(new Error(SPARK_UNREACHABLE), { context: 'payment', walletType: 'spark' });
@@ -107,9 +115,21 @@ test('classifyTransportFailure sees through the Spark SDK wrapping the browser e
 test('unreachableReason names Spark only when the Spark SDK reported the failure', () => {
   assert.match(unreachableReason('offline', SPARK_UNREACHABLE), /^You're offline\./);
   assert.match(unreachableReason('no-internet', SPARK_UNREACHABLE), /^No internet connection\..*VPN/);
-  assert.match(unreachableReason('service', SPARK_UNREACHABLE), /^Spark can't be reached/);
+  for (const text of [SPARK_UNREACHABLE, ...SPARK_UNREACHABLE_NOW]) assert.match(unreachableReason('service', text), /^Spark can't be reached/);
   // A recipient's server that is down is not Spark's doing.
   assert.match(unreachableReason('service', 'Failed to fetch'), /^The service can't be reached/);
+  assert.match(unreachableReason('service', 'Network error: Unable to reach LNBits server'), /^The service can't be reached/);
+});
+
+test('what the Spark SDK refuses by name is said in our words, in every language', () => {
+  for (const [text, context, reason] of [
+    ['Invalid input: Invoice has expired', 'payment', 'This payment request has expired. Ask for a new one.'],
+    ['Deposit too small to claim: the fee would exceed the amount.', 'l1', 'The claim fee exceeds the deposit amount.'],
+  ]) {
+    const e = buildPaymentError(new Error(text), { context, walletType: 'spark' });
+    assert.deepEqual([e.reason, e.reasonSource], [reason, 'curated']);
+    for (const messages of [de, es]) assert.ok(messages[reason] && messages[reason] !== reason);
+  }
 });
 
 test('connection copy has German and Spanish translations', () => {
