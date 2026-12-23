@@ -2150,14 +2150,15 @@ export default {
 /* Keyboard up (keyboardCompact): the same rows with less air between them. */
 .sheet-card--compact .stage { gap: 8px; padding-top: 2px; padding-bottom: 4px; }
 .sheet-card--compact .confirm-cta { padding-top: 6px; }
-.sheet-card--compact .amount-stage { padding: 8px 12px 6px; }
-.sheet-card--compact .amount-input { font-size: 32px; }
-.sheet-card--compact .unit-pill { min-height: 36px; }
+.sheet-card--compact .amount-stage { padding: 6px 12px; gap: 4px; }
+.sheet-card--compact .amount-input { font-size: 32px; line-height: 40px; }
+.sheet-card--compact .amount-denomination .unit-pill { min-height: 36px; }
+.sheet-card--compact .use-all-row { margin-top: 0; }
 .sheet-card--compact .recipient-cell { padding: 6px 12px; }
 .sheet-card--compact .recipient-avatar { width: 36px; height: 36px; min-width: 36px; font-size: 15px; }
 .sheet-card--compact .payment-summary .fee-row { min-height: 40px; padding: 8px 16px; }
 .sheet-card--compact .payment-summary .note-row { min-height: 44px; padding: 6px 16px; }
-.sheet-card--compact .payment-summary .payment-total-row { padding: 10px 0; }
+.sheet-card--compact .payment-summary .payment-total-row { padding: 7px 0; }
 .recipient-bitcoin-logo { width: 44px; height: 44px; display: block; }
 .amount-destination { position: relative; display: flex; justify-content: center; align-items: center; width: 100%; min-height: 44px; }
 .amount-destination .recipient-info { position: absolute; inset-inline-end: 0; }

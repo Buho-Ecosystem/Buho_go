@@ -419,11 +419,11 @@ try {
     await page.evaluate(async () => {
       await document.querySelector('#q-app').__vue_app__.config.globalProperties.$router.push('/kiosk-mode');
     });
-    await page.locator('.id-large-title').waitFor();
+    await page.locator('.kiosk-owner').waitFor();
     await page.evaluate(() => {
-      let component = document.querySelector('.id-large-title').__vueParentComponent;
+      let component = document.querySelector('.kiosk-owner').__vueParentComponent;
       while (component && component.type.name !== 'KioskModePage') component = component.parent;
-      component.proxy.introOpen = false; component.proxy.pinSheet = 'change';
+      component.proxy.introOpen = false; component.proxy.pinSheetOpen = true;
     });
     const pin = page.locator('.kps-card'); await pin.waitFor();
     const deleteLabel = await page.evaluate(() => document.querySelector('#q-app').__vue_app__._instance.proxy.$t('Delete'));
