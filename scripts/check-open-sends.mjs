@@ -32,7 +32,11 @@ const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 
-/** One app launch: the page loaded fresh, the wallets attached. `mode` is how the Spark stand-in answers a send. */
+/**
+ * One app launch: the page loaded fresh, the wallets attached. `mode` is how
+ * the Spark stand-in takes a send: it 'answers', pays with 'no-answer', or the
+ * request is 'lost' and the wallet never hears of it.
+ */
 async function launch(mode) {
   await page.goto(`${base}/#/wallet`, { timeout: 180000 });
   await page.reload();
@@ -54,8 +58,8 @@ async function launch(mode) {
       sendStatusByKey: async (key) => (paid[key] ? 'completed' : null),
       transferToSparkAddress: async (to, amount, { idempotencyKey } = {}) => {
         window.__sends.push(idempotencyKey);
-        if (!paid[idempotencyKey]) { paid[idempotencyKey] = amount; sessionStorage.setItem('paid', JSON.stringify(paid)); }
-        if (mode === 'no-answer') throw Object.assign(new Error('network error'), { code: 'PAYMENT_UNCONFIRMED' });
+        if (mode !== 'lost' && !paid[idempotencyKey]) { paid[idempotencyKey] = amount; sessionStorage.setItem('paid', JSON.stringify(paid)); }
+        if (mode !== 'answers') throw Object.assign(new Error('network error'), { code: 'PAYMENT_UNCONFIRMED' });
         return { id: idempotencyKey, status: 'completed', amount, fee: 0 };
       },
     } };
@@ -80,7 +84,8 @@ async function pay(amount) {
   await page.waitForFunction(() => !document.querySelector('.sheet-card .preparation-status'));
   await sheet.locator('.amount-input').fill(String(amount));
   await page.waitForTimeout(600);
-  await page.evaluate((sats) => window.__home.onSendSheetConfirm({ amountSats: sats, comment: '' }), amount);
+  // Not awaited: the send may first ask about an earlier payment (step 4).
+  await page.evaluate((sats) => { window.__home.onSendSheetConfirm({ amountSats: sats, comment: '' }); }, amount);
   await page.waitForTimeout(800);
 }
 const ledger = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key) || '{"sends":[]}').sends.map(({ id, state, amountSats, target, context }) => ({ id, state, amountSats, target, context })), STORAGE);
@@ -117,14 +122,22 @@ try {
   assert.equal(await paidOnce(), 2);
   step('the same payment made again on purpose is a new one');
 
-  // 4. Another amount to the same recipient is never the earlier payment.
-  await launch('no-answer');
+  // 4. Another amount to the same recipient is never the earlier payment. The
+  // earlier one may still arrive, so the app asks before it sends another.
+  await launch('lost');
   await pay(700);
   const [otherKey] = await sends();
   await launch('answers');
   await pay(900);
+  const receipt = page.locator('[data-audit="payment-receipt"]');
+  await receipt.waitFor();
+  assert.deepEqual(await sends(), [], 'nothing leaves before the answer');
+  await receipt.locator('[data-audit="review-separate-payment"]').click();
+  await receipt.locator('[data-audit="approve-separate-payment"]').click();
+  await page.waitForFunction(() => window.__sends.length === 1);
   assert.notEqual((await sends())[0], otherKey, 'another amount is another payment');
-  step('a key is only reused for exactly the same payment');
+  await receipt.waitFor({ state: 'detached' });
+  step('another amount to the same recipient is asked about, and then sent under its own key');
 
   assert.deepEqual(errors.filter((message) => !/reading 'send'/.test(message)), [], 'no page errors');
   console.log('\nAll open-sends checks passed.');
