@@ -63,7 +63,7 @@ globalThis.__breezFakeCtl = {
   build: async () => makeFakeSdk(),
 };
 
-const { ensureWasmInit, acquire, release, subscribe, peek, lookupLightningAddress } =
+const { ensureWasmInit, acquire, release, subscribe, peek, lookupLightningAddress, probeAccountActivity } =
   await import('../breezSdk.js');
 
 const OPTS = { mnemonic: 'not-a-real-seed', accountNumber: 1, network: 'MAINNET' };
@@ -196,6 +196,20 @@ await test('a timed-out lookup never publishes its late answer and still cleans 
   await tick();
   await tick();
   assert.equal(lookupSdk.disconnected, true);
+});
+
+await test('a restore scan does not call an account synced when its first sync failed', async () => {
+  let info = { balanceSats: 0 };
+  globalThis.__breezFakeCtl.build = async () => Object.assign(makeFakeSdk(), {
+    getInfo: async () => info,
+    listPayments: async () => ({ payments: [] }),
+    listUnclaimedDeposits: async () => ({ deposits: [] }),
+    getLightningAddress: async () => null,
+  });
+  const scan = () => probeAccountActivity(OPTS.mnemonic, { ...OPTS, syncTimeoutMs: 50 });
+  assert.equal((await scan()).synced, true);
+  info = { balanceSats: 0, lastSyncError: { type: 'network', message: 'out of reach' } };
+  assert.equal((await scan()).synced, false);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

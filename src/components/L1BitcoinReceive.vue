@@ -1222,7 +1222,8 @@ export default {
       // Balance/amount issues
       if (errorLower.includes('exceeds available balance') ||
           errorLower.includes('insufficient') ||
-          errorLower.includes('not enough')) {
+          errorLower.includes('not enough') ||
+          errorLower.includes('too small to claim')) {
         return {
           title: this.$t('Not enough funds'),
           description: this.$t('The claim fee exceeds the deposit amount.')

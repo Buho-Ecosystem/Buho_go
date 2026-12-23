@@ -26,7 +26,7 @@ function fakeProvider(overrides = {}) {
     isConnected: true,
     async exportUnilateralExitState() { calls.export++; return 'EXIT-STATE-' + calls.export; },
     async importUnilateralExitState(state) { calls.import.push(state); },
-    async prepareUnilateralExit(request) { calls.prepare.push(request); return { recoverableValueSat: 89700, totalFeeSat: 8800, singleUtxoFundingSat: 8500, leaves: [{}, {}] }; },
+    async prepareUnilateralExit(request) { calls.prepare.push(request); return { recoverableValueSat: 89700, totalFeeSat: 8800, fromAmountSat: 500, fromFeeMoneySat: 8300, singleUtxoFundingSat: 9388, leaves: [{}, {}] }; },
     async getBalanceSatsLocal() { return 99600; },
     onExitDataChanged(cb) { calls.events.push(cb); return () => calls.events.splice(calls.events.indexOf(cb), 1); },
     ...overrides,
@@ -64,6 +64,7 @@ test('refresh exports the kit under the Spark address, checks it with an offline
   assert.equal(kit.fundingAddress, 'bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g');
   assert.equal(kit.recoverableSat, 89700);
   assert.equal(kit.notWorthSat, 9900);
+  assert.equal(kit.arrivesSat, 89200);
   assert.equal(kit.feeRate, 3);
   assert.equal(h.provider.calls.prepare[0].destination, kit.destinationAddress);
   assert.deepEqual(await h.service.refresh('w1'), { ok: false, reason: 'debounced' });
