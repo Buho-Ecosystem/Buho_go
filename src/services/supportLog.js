@@ -11,7 +11,7 @@ const MB = 1_000_000;
 const segments = mb => Math.floor(mb * MB / SEGMENT_BYTES);
 export const CHANNEL_SEGMENTS = Object.freeze({
   app: segments(1), warn: segments(1), error: segments(2), critical: segments(1),
-  action: segments(1), payment: segments(2), sdk: segments(0.5), sdkdebug: segments(0.5),
+  action: segments(1), payment: segments(2), spark: segments(0.25), sdk: segments(0.5), sdkdebug: segments(0.25),
 });
 export const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 export const FLUSH_MS = 2000;
@@ -43,7 +43,7 @@ function readRow(row) {
 function category(source, level, channel) {
   if (source === 'send' || source === 'receive') return 'payment';
   if (source === 'action') return 'action';
-  if (channel === 'sdk' || channel === 'sdkdebug') return channel;
+  if (channel === 'spark' || channel === 'sdk' || channel === 'sdkdebug') return channel;
   return ['critical', 'error', 'warn'].includes(level) ? level : 'app';
 }
 

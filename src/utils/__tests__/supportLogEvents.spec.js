@@ -56,7 +56,7 @@ test('a payment has one local reference through uncertainty, restart and a later
 })
 
 test('the Spark connection\'s record and the SDK\'s lines keep their weight', () => {
-  assert.deepEqual(sparkEvent({ t: 1, w: 'a41f9c', event: 'healthy' }), { source: 'spark', level: 'info', text: 'wallet a41f9c healthy' })
+  assert.deepEqual(sparkEvent({ t: 1, w: 'a41f9c', event: 'healthy' }), { source: 'spark', level: 'info', text: 'wallet a41f9c healthy', channel: 'spark' })
   assert.deepEqual(sparkEvent({ t: 1, w: 'a41f9c', event: 'sync-failed', code: 'TIMEOUT', attempt: 3, detail: { secret: 'x' } }), { source: 'spark', level: 'warn', text: 'wallet a41f9c sync-failed code=TIMEOUT attempt=3' })
   // The SDK's levels come in either case; step-by-step lines get a channel of their own; trace is not kept.
   assert.deepEqual(sdkLine({ level: 'WARN', line: 'operator timeout' }), { source: 'sdk', level: 'warn', text: 'operator timeout', channel: 'sdk' })
