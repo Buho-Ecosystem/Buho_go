@@ -40,7 +40,7 @@ Redeem remains one focused review: amount, service domain, receiving wallet, and
 - `node scripts/check-lud08.mjs`: browser fixtures exercise the real Wallet page and Redeem sheet, amount editing/fixed amounts, Receive prefill, zero-balance explanation, cancellation, submission-state protection, fallback, and Send URL preservation. Localized headings and viewport bounds are asserted for light/dark phone/tablet layouts and 200% text at 320px width.
 - `npm run build`: production SPA build.
 
-Run browser checks after `pnpm dev --port 9003`; set `LUD08_BASE_URL` if using another origin. Screenshots default to `/private/tmp/lud08-review`, configurable with `LUD08_OUTPUT`. External traffic is blocked, and invoice creation/submission are prohibited in the UI fixtures. No live withdrawals are performed.
+Run browser checks after `npx quasar dev --port 9003`; set `LUD08_BASE_URL` if using another origin. Screenshots default to `/private/tmp/lud08-review`, configurable with `LUD08_OUTPUT`. External traffic is blocked, and invoice creation/submission are prohibited in the UI fixtures. No live withdrawals are performed.
 
 Physical NFC/camera delivery, device keyboards, VoiceOver/TalkBack, real provider payouts, and Tor connectivity remain device/integration validation tasks. Automated native coverage uses controlled bridges.
 

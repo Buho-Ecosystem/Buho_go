@@ -79,8 +79,7 @@ export default boot(async ({ router }) => {
     }
 
     if (parsed && offerAddressRequest(parsed.data || parsed.lnurl)) return
-    const EXPLAINED_UNPAYABLE = ['bolt12_offer', 'silent_payment']
-    if (!parsed || (!parsed.valid && !EXPLAINED_UNPAYABLE.includes(parsed.type)) || parsed.type === 'unknown') {
+    if (!parsed || (!parsed.valid && !parsed.unsupported) || parsed.type === 'unknown') {
       Notify.create({
         type: 'warning',
         icon: 'nfc',
@@ -98,7 +97,7 @@ export default boot(async ({ router }) => {
       walletStore.showUnsupportedBolt12Offer({ route: 'NFC tag' })
       return
     }
-    if (parsed.type === 'silent_payment') {
+    if (parsed.type === 'unsupported_silent_payment') {
       walletStore.showUnsupportedSilentPayment({ route: 'NFC tag' })
       return
     }

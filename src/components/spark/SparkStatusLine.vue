@@ -7,24 +7,14 @@
   the line leaves on its own once Spark is back.
 -->
 <template>
-  <button
-    v-if="line"
-    type="button"
-    class="spark-status-line"
-    data-audit="spark-status-line"
-    @click="open = true"
-  >
-    <Icon :icon="line.icon" width="16" height="16" class="spark-status-line__icon" />
-    <span class="spark-status-line__text">{{ line.text }}</span>
-    <Icon icon="tabler:chevron-right" width="14" height="14" class="spark-status-line__chevron" />
-  </button>
+  <HomeStatusLine v-if="line" :icon="line.icon" data-audit="spark-status-line" @click="open = true">{{ line.text }}</HomeStatusLine>
 
   <SparkStatusSheet v-model="open" :state="state" :wallet-id="walletId" />
 </template>
 
 <script setup>
 import { computed, getCurrentInstance, ref, watch } from 'vue'
-import { Icon } from '@iconify/vue'
+import HomeStatusLine from '../HomeStatusLine.vue'
 import SparkStatusSheet from './SparkStatusSheet.vue'
 import { useSparkReachability } from '../../composables/useSparkReachability.js'
 import { LEVEL } from '../../utils/sparkReachability.js'
@@ -57,39 +47,3 @@ const line = computed(() => {
 // translates may run during setup.
 watch(() => state.value.level, (level) => { if (level === LEVEL.NONE) open.value = false })
 </script>
-
-<style scoped>
-.spark-status-line {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  max-width: 100%;
-  min-height: 44px;
-  margin: 2px auto 0;
-  padding: 0 12px;
-  border: 0;
-  background: none;
-  color: var(--text-secondary);
-  font: 500 14px 'Manrope', sans-serif;
-  cursor: pointer;
-}
-.spark-status-line__icon {
-  flex-shrink: 0;
-}
-.spark-status-line__text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.spark-status-line__chevron {
-  flex-shrink: 0;
-  color: var(--text-muted, var(--text-secondary));
-}
-.spark-status-line:focus-visible {
-  outline: 2px solid var(--brand-accent-text);
-  outline-offset: 2px;
-  border-radius: 10px;
-}
-</style>

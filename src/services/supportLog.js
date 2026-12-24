@@ -1,274 +1,315 @@
 /**
- * The support log: a small, bounded record of what happened in the app,
- * kept on the phone so it is still there after a restart or a crash, and
- * only ever leaving it when the person shares it (services/supportReport.js).
- *
- * Every line is cleaned before it is kept (utils/supportLogCleaning.js):
- * what is stored is already safe to share.
- *
- * How it stays small
- * ------------------
- * The log is written in segments of a fixed size. When the current segment
- * is full a new one is started, and the oldest is dropped once a channel is
- * over its budget: rotation by size, as log files are rotated. Segments older
- * than MAX_AGE_MS are dropped too. Each channel has a budget of its own, so
- * a talkative source can never push out the record of a failed payment:
- *
- *   app        the app's own events: connections, payment results, errors
- *   sdk        what the Spark SDK reports: its info lines, warnings, errors
- *   sdkdebug   the SDK's step-by-step lines. Measured on regtest with the
- *              pinned SDK (2026-11-30): about 27 KB a minute while idle, so
- *              this holds the last minutes in detail and nothing older.
- *
- * Only the current segment is ever rewritten, so a write costs the same
- * however large the log is.
- *
- * When it is written
- * ------------------
- * A warning or an error of the app's own is written at once: it may be the
- * last thing before a crash. Everything else waits, the app's lines up to
- * FLUSH_MS and the SDK's up to SDK_FLUSH_MS, and is written when the app goes
- * to the background. A line repeated straight away is counted, not stored
- * again.
- *
- * It never throws: a log must not break what it records.
+ * Bounded on-device support history. Only the current segment of each
+ * channel changes during a burst. All disk writes are asynchronous.
  */
 import { cleanLogText } from '../utils/supportLogCleaning.js';
+import { openSupportStorage, SUPPORT_LOG_PREFIX } from './supportLogStorage.js';
+export { SUPPORT_LOG_PREFIX };
 
-export const SUPPORT_LOG_PREFIX = 'buhoGO_support_log_v1';
-/** One segment, in characters. */
-export const SEGMENT_CHARS = 16 * 1024;
-/** Segments kept for each channel: 96 KB, 128 KB and 192 KB. 416 KB is the most the log can ever hold. */
-export const CHANNEL_SEGMENTS = Object.freeze({ app: 6, sdk: 8, sdkdebug: 12 });
+export const SEGMENT_BYTES = 16 * 1024;
+const MB = 1_000_000;
+const segments = mb => Math.floor(mb * MB / SEGMENT_BYTES);
+export const CHANNEL_SEGMENTS = Object.freeze({
+  app: segments(1), warn: segments(1), error: segments(2), critical: segments(1),
+  action: segments(1), payment: segments(2), spark: segments(0.25), sdk: segments(0.5), sdkdebug: segments(0.25),
+});
+const isSdk = channel => channel.startsWith('sdk');
+/** What a launch keeps of the session before, per channel but the SDK's: one MB for all of them together. */
+const PREVIOUS_SEGMENTS = Math.floor(segments(1) / Object.keys(CHANNEL_SEGMENTS).filter(name => !isSdk(name)).length);
 export const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 export const FLUSH_MS = 2000;
 export const SDK_FLUSH_MS = 10_000;
-
-export const LOG_LEVEL = Object.freeze({ DEBUG: 'debug', INFO: 'info', WARN: 'warn', ERROR: 'error' });
+export const LOG_LEVEL = Object.freeze({ DEBUG: 'debug', INFO: 'info', WARN: 'warn', ERROR: 'error', CRITICAL: 'critical' });
 const LEVELS = new Set(Object.values(LOG_LEVEL));
-const URGENT = new Set([LOG_LEVEL.WARN, LOG_LEVEL.ERROR]);
+const encoder = new TextEncoder();
+const bytes = value => encoder.encode(value).byteLength;
+const indexKey = SUPPORT_LOG_PREFIX + ':index';
+const backupKey = SUPPORT_LOG_PREFIX + ':previous';
+const key = (channel, number) => SUPPORT_LOG_PREFIX + ':' + channel + ':' + number;
+const sourceName = value => String(value || 'app').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20) || 'app';
+const rowOf = entry => [entry.at.toString(36), entry.level, entry.source, entry.text,
+  entry.first.toString(36), entry.count, entry.order].join('\t');
 
-const FIELD = '\t';
-const ROW = '\n';
-const writeRow = ({ at, level, source, text }) => [at.toString(36), level, source, text].join(FIELD);
 function readRow(row) {
-  const [stamp, level, source, ...rest] = row.split(FIELD);
+  const [stamp, level, source, text, first, count, order] = row.split('\t');
   const at = parseInt(stamp, 36);
-  return Number.isFinite(at) && LEVELS.has(level) && source ? { at, level, source, text: rest.join(' ') } : null;
+  if (!Number.isFinite(at) || !LEVELS.has(level) || !source || !text) return null;
+  const entry = { at, level, source, text, order: Number(order) || 0 };
+  if (Number(count) > 1 && Number.isFinite(parseInt(first, 36))) {
+    entry.first = parseInt(first, 36);
+    entry.count = Number(count);
+    entry.text += ' (' + count + ' times)';
+  }
+  return entry;
 }
-const sourceName = (value) => String(value || 'app').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'app';
 
-/**
- * @param {object} [options]
- * @param {Pick<Storage, 'getItem'|'setItem'|'removeItem'>|null} [options.storage] where it is kept; null keeps it in memory only
- * @param {() => number} [options.now]
- * @param {(fn: () => void, ms: number) => unknown} [options.setTimer]
- * @param {(timer: unknown) => void} [options.clearTimer]
- */
-export function createSupportLog({
-  storage = null,
-  now = () => Date.now(),
-  setTimer = (fn, ms) => setTimeout(fn, ms),
-  clearTimer = (timer) => clearTimeout(timer),
-} = {}) {
-  const key = (channel, number) => `${SUPPORT_LOG_PREFIX}:${channel}:${number}`;
-  const indexKey = `${SUPPORT_LOG_PREFIX}:index`;
-  /** channel -> { first, last, rows: string[], chars, dirty, repeat: { row, count } | null } */
+function category(source, level, channel) {
+  if (source === 'send' || source === 'receive') return 'payment';
+  if (source === 'action') return 'action';
+  if (channel === 'spark' || channel === 'sdk' || channel === 'sdkdebug') return channel;
+  return ['critical', 'error', 'warn'].includes(level) ? level : 'app';
+}
+
+const empty = () => ({ first: 0, last: 0, rows: [], size: 0, repeats: new Map(), dirty: false });
+const safe = (work, fallback) => { try { return work(); } catch { return fallback; } };
+
+export function createSupportLog({ storage = null, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  const transient = !storage;
+  if (!storage) {
+    const memory = new Map();
+    storage = {
+      getItem: key => memory.get(key),
+      setItem: (key, value) => memory.set(key, value),
+      removeItem: key => memory.delete(key),
+    };
+  }
   const channels = {};
+  const rates = new Map();
   let timer = null;
   let timerAt = Infinity;
   let indexDirty = false;
-
-  const safely = (work, fallback) => {
-    try {
-      return work();
-    } catch {
-      return fallback;
-    }
-  };
-  const stored = (name) => safely(() => storage?.getItem(name) ?? null, null);
-  const remove = (name) => safely(() => storage?.removeItem(name));
-
-  function open() {
-    const index = safely(() => JSON.parse(stored(indexKey) || 'null'), null) || {};
-    for (const channel of Object.keys(CHANNEL_SEGMENTS)) {
-      const saved = index[channel];
-      const valid = Number.isSafeInteger(saved?.first) && Number.isSafeInteger(saved?.last) && saved.first >= 0 && saved.last >= saved.first && saved.last - saved.first < 1000;
-      const first = valid ? saved.first : 0;
-      const last = valid ? saved.last : 0;
-      const rows = (stored(key(channel, last)) || '').split(ROW).filter((row) => readRow(row));
-      channels[channel] = { first, last, rows, chars: rows.reduce((sum, row) => sum + row.length + 1, 0), dirty: false, repeat: null };
-    }
-    dropOld();
-  }
+  let nextCleanup = 0;
+  let order = 0;
+  let previous = [];
+  const stored = name => safe(() => storage?.getItem(name) || '', '');
+  const remove = name => safe(() => storage?.removeItem(name));
+  const rowsAt = (name, n) => stored(key(name, n)).split('\n').filter(Boolean);
 
   function saveIndex() {
-    if (!storage) return;
+    if (!indexDirty) return;
     const index = {};
-    for (const [channel, state] of Object.entries(channels)) index[channel] = { first: state.first, last: state.last };
-    indexDirty = !safely(() => { storage.setItem(indexKey, JSON.stringify(index)); return true; }, false);
+    for (const [name, { first, last }] of Object.entries(channels)) index[name] = { first, last };
+    storage.setItem(indexKey, JSON.stringify(index));
+    for (const state of Object.values(channels)) state.indexed = true;
+    indexDirty = false;
   }
 
-  function dropOldest(channel) {
-    const state = channels[channel];
+  function dropOldest(name) {
+    const state = channels[name];
     if (state.first >= state.last) return false;
-    remove(key(channel, state.first));
-    state.first += 1;
+    remove(key(name, state.first++));
     indexDirty = true;
     return true;
   }
 
-  /** Segments whose newest line is older than MAX_AGE_MS go, whatever the budget. */
-  function dropOld() {
-    const limit = now() - MAX_AGE_MS;
-    for (const [channel, state] of Object.entries(channels)) {
-      while (state.first < state.last) {
-        const newest = readRow((stored(key(channel, state.first)) || '').split(ROW).filter(Boolean).pop() || '');
-        if (newest && newest.at >= limit) break;
-        dropOldest(channel);
-      }
+  function write(name) {
+    const state = channels[name];
+    if (!state.dirty) return;
+    const text = state.rows.join('\n');
+    const put = () => storage.setItem(key(name, state.last), text);
+    try { put(); } catch {
+      if (!dropOldest(name)) return;
+      put();
     }
-    if (indexDirty) saveIndex();
-  }
-
-  /** Write one channel's current segment. With the storage full, room is made from the oldest lines and it is tried once more. */
-  function write(channel) {
-    const state = channels[channel];
-    if (!storage || !state.dirty) return;
-    const text = state.rows.join(ROW);
-    const put = () => safely(() => { storage.setItem(key(channel, state.last), text); return true; }, false);
-    let written = put();
-    if (!written) {
-      // The largest channel gives up its oldest half.
-      const fullest = Object.keys(channels).sort((a, b) => (channels[b].last - channels[b].first) - (channels[a].last - channels[a].first))[0];
-      const give = Math.max(1, Math.ceil((channels[fullest].last - channels[fullest].first) / 2));
-      for (let count = 0; count < give && dropOldest(fullest); count += 1);
-      written = put();
-    }
-    state.dirty = !written;
-    if (indexDirty) saveIndex();
+    state.dirty = false;
+    if (!state.indexed) indexDirty = true;
   }
 
   function flush() {
     if (timer != null) clearTimer(timer);
     timer = null;
     timerAt = Infinity;
-    for (const channel of Object.keys(channels)) safely(() => write(channel));
+    for (const name of Object.keys(channels)) safe(() => write(name));
+    safe(saveIndex);
+    return safe(() => storage?.flush?.());
   }
 
-  function rotate(channel) {
-    const state = channels[channel];
-    write(channel);
-    state.last += 1;
-    state.rows = [];
-    state.chars = 0;
-    state.repeat = null;
-    state.dirty = true;
-    indexDirty = true;
-    while (state.last - state.first + 1 > CHANNEL_SEGMENTS[channel]) dropOldest(channel);
-    saveIndex();
-  }
-
-  /** Write within `delay` from now; an earlier write already planned stands. */
-  function flushWithin(delay) {
-    const at = now() + delay;
-    if (timer != null && timerAt <= at) return;
+  function schedule(delay) {
+    if (timer != null && timerAt <= now() + delay) return;
     if (timer != null) clearTimer(timer);
-    timerAt = at;
+    timerAt = now() + delay;
     timer = setTimer(flush, delay);
   }
 
-  /**
-   * Keep one line.
-   * @param {string} source where it came from, a short word: 'spark', 'nwc', 'send', 'sdk'
-   * @param {'debug'|'info'|'warn'|'error'} level
-   * @param {unknown} text cleaned here, whatever it holds
-   * @param {{ channel?: 'app'|'sdk'|'sdkdebug' }} [options]
-   */
-  function record(source, level, text, { channel = 'app' } = {}) {
-    safely(() => {
-      if (!channels[channel]) channel = 'app';
-      const state = channels[channel];
-      const line = cleanLogText(text);
-      if (!line) return;
-      const entry = { at: now(), level: LEVELS.has(level) ? level : LOG_LEVEL.INFO, source: sourceName(source), text: line };
-      const same = `${entry.level}${FIELD}${entry.source}${FIELD}${entry.text}`;
-      if (state.repeat?.same === same && state.rows.length) {
-        // Said again straight away: counted on the line already there.
-        state.repeat.count += 1;
-        const row = writeRow({ ...entry, text: `${entry.text} (${state.repeat.count} times)` });
-        state.chars += row.length - state.rows[state.rows.length - 1].length;
-        state.rows[state.rows.length - 1] = row;
-      } else {
-        const row = writeRow(entry);
-        if (state.rows.length && state.chars + row.length + 1 > SEGMENT_CHARS) rotate(channel);
-        state.rows.push(row);
-        state.chars += row.length + 1;
-        state.repeat = { same, count: 1 };
+  // Check individual rows, including the active segment and the protected
+  // tail. A quiet wallet might never fill even its first segment.
+  function prune() {
+    const cutoff = now() - MAX_AGE_MS;
+    const fresh = row => readRow(row)?.at >= cutoff;
+    for (const [name, state] of Object.entries(channels)) {
+      for (let n = state.first; n <= state.last; n++) {
+        const current = n === state.last;
+        const rows = current ? state.rows : rowsAt(name, n);
+        const kept = rows.filter(fresh);
+        if (!current && !kept.length && n === state.first) { dropOldest(name); continue; }
+        if (kept.length === rows.length) continue;
+        if (current) {
+          state.rows = kept;
+          state.size = bytes(kept.join('\n')) + Number(!!kept.length);
+          state.repeats.clear();
+          state.dirty = true;
+        } else safe(() => storage.setItem(key(name, n), kept.join('\n')));
       }
-      state.dirty = true;
-      if (channel === 'app' && URGENT.has(entry.level)) flush();
-      else flushWithin(channel === 'app' ? FLUSH_MS : SDK_FLUSH_MS);
-    });
+    }
+    const kept = previous.filter(fresh);
+    if (kept.length !== previous.length) {
+      previous = kept;
+      safe(() => storage.setItem(backupKey, kept.join('\n')));
+    }
+    nextCleanup = now() + 3600000;
+    flush();
   }
 
-  /**
-   * The log, oldest first.
-   * @param {{ since?: number }} [options] only lines at or after this moment
-   * @returns {{ at: number, level: string, source: string, text: string }[]}
-   */
-  function read({ since = 0 } = {}) {
-    return safely(() => {
-      const entries = [];
-      for (const [channel, state] of Object.entries(channels)) {
-        for (let number = state.first; number <= state.last; number += 1) {
-          const rows = number === state.last ? state.rows : (stored(key(channel, number)) || '').split(ROW);
-          for (const row of rows) {
-            const entry = readRow(row);
-            if (entry && entry.at >= since) entries.push(entry);
+  function open() {
+    const index = safe(() => JSON.parse(stored(indexKey)), null);
+    for (const [name, limit] of Object.entries(CHANNEL_SEGMENTS)) {
+      const state = channels[name] = empty();
+      const saved = index?.[name];
+      if (!Number.isSafeInteger(saved?.first) || !Number.isSafeInteger(saved.last)
+        || saved.first < 0 || saved.last < saved.first || saved.last - saved.first > 1000) continue;
+      state.indexed = true;
+      state.first = saved.first;
+      state.last = saved.last;
+      while (state.last - state.first >= limit) dropOldest(name);
+      state.rows = rowsAt(name, state.last);
+      state.size = bytes(state.rows.join('\n')) + Number(!!state.rows.length);
+    }
+    previous = stored(backupKey).split('\n').filter(Boolean);
+    prune();
+  }
+
+  // The newest PREVIOUS_SEGMENTS of each channel. Snapshot once on launch,
+  // before the new session writes anything. Only report missing rows from
+  // the snapshot, so rotation cannot erase or duplicate the incident.
+  function protectPrevious() {
+    const tail = [];
+    for (const [name, state] of Object.entries(channels)) {
+      if (isSdk(name)) continue;
+      for (let n = Math.max(state.first, state.last - PREVIOUS_SEGMENTS + 1); n <= state.last; n++) {
+        tail.push(...(n === state.last ? state.rows : rowsAt(name, n)));
+      }
+    }
+    previous = tail;
+    safe(() => storage.setItem(backupKey, previous.join('\n')));
+    return flush();
+  }
+
+  function append(name, entry, signature) {
+    const state = channels[name];
+    const prior = state.repeats.get(signature);
+    const repeated = prior && entry.at - prior.at < 60_000 && entry.at >= prior.at && entry.at - prior.first < MAX_AGE_MS;
+    if (repeated) {
+      entry.count = prior.count + 1;
+      entry.first = prior.first;
+    }
+    const row = rowOf(entry);
+    const size = bytes(row) + 1;
+    const growth = size - (repeated ? prior.size : 0);
+    if (state.size + growth > SEGMENT_BYTES) {
+      safe(() => write(name));
+      state.last++;
+      state.rows = [];
+      state.size = 0;
+      state.repeats.clear();
+      indexDirty = true;
+      while (state.last - state.first >= CHANNEL_SEGMENTS[name]) dropOldest(name);
+      return append(name, { ...entry, count: 1, first: entry.at }, signature);
+    }
+    const index = repeated ? prior.index : state.rows.length;
+    state.rows[index] = row;
+    state.size += growth;
+    state.dirty = true;
+    state.repeats.set(signature, { ...entry, index, size });
+    return !!repeated;
+  }
+
+  function record(source, level, text, { channel = 'app' } = {}) {
+    safe(() => {
+      const at = now();
+      if (at >= nextCleanup) prune();
+      const name = sourceName(source);
+      const severity = LEVELS.has(level) ? level : 'info';
+      const bucket = category(name, severity, channel);
+      const state = channels[bucket];
+      const component = bucket + '/' + name;
+      let rate = rates.get(component);
+      if (!rate || at - rate.start >= 10000 || at < rate.start) {
+        rate = { start: at, distinct: 0 };
+        rates.set(component, rate);
+      }
+      let line = cleanLogText(text);
+      if (!line) return;
+      let signature = name + '\t' + severity + '\t' + line;
+      // Keep payment and user transitions in sequence. Repeated errors from
+      // other components can alternate and still belong to the same burst.
+      if (['payment', 'action'].includes(bucket) && rate.distinct < 60) state.repeats.clear();
+      // A recovery ends the preceding failure burst for this component.
+      if (severity === 'info' && ['app', 'spark'].includes(bucket)) {
+        for (const kind of ['warn', 'error']) {
+          for (const [id, prior] of channels[kind].repeats) {
+            if (prior.source === name) channels[kind].repeats.delete(id);
           }
         }
       }
-      // Stable: lines of one moment stay in the order they were written.
-      return entries.map((entry, order) => ({ entry, order })).sort((a, b) => a.entry.at - b.entry.at || a.order - b.order).map(({ entry }) => entry);
+      if (!state.repeats.has(signature) && ++rate.distinct > 60) {
+        line = 'Further events suppressed by rate limit';
+        signature = name + '/limited/' + rate.start;
+      }
+      const repeated = append(bucket, { at, first: at, count: 1, order: ++order, source: name, level: severity, text: line }, signature);
+      if (!repeated && !isSdk(bucket) && (severity !== 'info' || bucket === 'payment')) flush();
+      else schedule(isSdk(bucket) ? SDK_FLUSH_MS : FLUSH_MS);
+    });
+  }
+
+  function read({ since = 0 } = {}) {
+    return safe(() => {
+      const cutoff = Math.max(since, now() - MAX_AGE_MS);
+      const backup = new Set(previous);
+      const entries = [];
+      const collect = row => {
+        const entry = readRow(row);
+        if (entry && entry.at >= cutoff) entries.push(entry);
+      };
+      for (const [name, state] of Object.entries(channels)) {
+        for (let n = state.first; n <= state.last; n++) {
+          for (const row of n === state.last ? state.rows : rowsAt(name, n)) {
+            backup.delete(row);
+            collect(row);
+          }
+        }
+      }
+      backup.forEach(collect);
+      return entries.sort((a, b) => a.at - b.at || a.order - b.order);
     }, []);
   }
 
   function clear() {
-    safely(() => {
-      if (timer != null) clearTimer(timer);
-      timer = null;
-      timerAt = Infinity;
-      for (const [channel, state] of Object.entries(channels)) {
-        for (let number = state.first; number <= state.last; number += 1) remove(key(channel, number));
-        // Numbers go on from where they were: a stale segment can never be read as a new one.
-        const next = state.last + 1;
-        channels[channel] = { first: next, last: next, rows: [], chars: 0, dirty: false, repeat: null };
-      }
-      saveIndex();
-    });
-  }
-
-  safely(open);
-  return { record, read, clear, flush };
-}
-
-let shared = null;
-/** The app's one log, kept in the phone's local storage. */
-export function supportLog() {
-  if (!shared) {
-    let storage = null;
-    try {
-      storage = globalThis.localStorage || null;
-    } catch {
-      storage = null;
+    if (timer != null) clearTimer(timer);
+    timer = null;
+    rates.clear();
+    previous = [];
+    remove(backupKey);
+    for (const [name, state] of Object.entries(channels)) {
+      for (let n = state.first; n <= state.last; n++) remove(key(name, n));
+      channels[name] = empty();
     }
-    shared = createSupportLog({ storage });
+    indexDirty = true;
+    return flush();
   }
-  return shared;
+
+  open();
+  return { record, read, clear, flush, prune, protectPrevious, transient, get failed() { return !!storage?.failed; } };
 }
 
-/** Shorthand for the app's log: `logSupport('nwc', 'warn', 'wallet 77b2e0: relay gave no answer')`. */
+let shared;
+export function supportLog() {
+  return shared ||= createSupportLog();
+}
+
+export async function initializeSupportLog() {
+  try {
+    // The launch must also finish if the browser never opens the database.
+    const storage = await Promise.race([
+      openSupportStorage(globalThis.indexedDB, safe(() => globalThis.localStorage)),
+      new Promise(resolve => setTimeout(resolve, 1500)),
+    ]);
+    if (!storage) return supportLog();
+    shared = createSupportLog({ storage });
+    shared.protectPrevious();
+  } catch { /* use an in-memory log when access is denied */ }
+  return supportLog();
+}
+
 export function logSupport(source, level, text, options) {
   supportLog().record(source, level, text, options);
 }

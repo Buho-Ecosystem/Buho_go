@@ -1,3 +1,5 @@
+import { isRawPaymentIdentifier } from './paymentDestination.js';
+
 /**
  * txMessage - the one place that decides what human text a transaction
  * carries, and which strings only look like text.
@@ -57,7 +59,7 @@ const MACHINE_TEXT = [
 ];
 
 function isMachineText(text) {
-  return MACHINE_TEXT.some((pattern) => pattern.test(text));
+  return isRawPaymentIdentifier(text) || MACHINE_TEXT.some((pattern) => pattern.test(text));
 }
 
 /**
@@ -87,8 +89,11 @@ export function isPlaceholderDescription(value) {
  */
 export function getTxDescription(tx) {
   if (!tx) return '';
-  const text = String(tx.description || tx.memo || '').trim();
-  return isPlaceholderDescription(text) ? '' : text;
+  for (const field of [tx.description, tx.memo]) {
+    const text = String(field || '').trim();
+    if (!isPlaceholderDescription(text)) return text;
+  }
+  return '';
 }
 
 /**

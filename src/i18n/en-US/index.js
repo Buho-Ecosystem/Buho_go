@@ -14,6 +14,7 @@ import identities from './identities.js';
 import lnbits from './lnbits.js';
 import nwc from './nwc.js';
 import walletRemoval from './walletRemoval.js';
+import paymentReceipts from './paymentReceipts.js';
 import autoTransfer from './autoTransfer.js';
 import boltCard from './boltCard.js';
 import walletApps from './walletApps.js';
@@ -23,7 +24,18 @@ import tillCodes from './tillCodes.js';
 import kioskPos from './kioskPos.js';
 import settingsLayout from './settingsLayout.js';
 import contacts from './contacts.js';
+import contactDestinations from './contactDestinations.js';
+import sendDestinations from './sendDestinations.js';
+import transferDestinations from './transferDestinations.js';
 export default {
+  ...contactDestinations,
+  "This payment has not appeared in History yet.": "This payment has not appeared in History yet.",
+  ...sendDestinations,
+  ...transferDestinations,
+  "Saved Bitcoin address": "Saved Bitcoin address",
+  "View receipt": "View receipt",
+  "View history": "View history",
+
   ...lightningAddress,
   ...emoji,
   ...brantaReview,
@@ -78,6 +90,7 @@ export default {
   ...lnbits,
   ...nwc,
   ...walletRemoval,
+  ...paymentReceipts,
   ...autoTransfer,
   ...boltCard,
   ...walletApps,
@@ -987,7 +1000,8 @@ export default {
   "Get the BuhoGO Android app": "Get the BuhoGO Android app",
   "Screen-capture protection runs on the device and is only available in the BuhoGO Android app. Install it from Google Play to keep your screen private.": "Screen-capture protection runs on the device and is only available in the BuhoGO Android app. Install it from Google Play to keep your screen private.",
   "Haptics are felt through the phone and are only available in the BuhoGO Android app. Install it from Google Play to feel a tap for payments, errors and other key moments.": "Haptics are felt through the phone and are only available in the BuhoGO Android app. Install it from Google Play to feel a tap for payments, errors and other key moments.",
-  "Quick access puts Send, Receive and Scan QR on your Home screen and in Quick Settings, and is only available in the BuhoGO Android app. Install it from Google Play to open them in one tap.": "Quick access puts Send, Receive and Scan QR on your Home screen and in Quick Settings, and is only available in the BuhoGO Android app. Install it from Google Play to open them in one tap.",
+  "Quick access lets you open BuhoGO actions from your phone’s Home screen. Use the mobile app to set up shortcuts.": "Quick access lets you open BuhoGO actions from your phone’s Home screen. Use the mobile app to set up shortcuts.",
+  "Could not open Quick access. Try again.": "Could not open Quick access. Try again.",
   "Biometric app lock runs on the device and is only available in the BuhoGO Android app. Install it from Google Play to unlock the app with your fingerprint or face.": "Biometric app lock runs on the device and is only available in the BuhoGO Android app. Install it from Google Play to unlock the app with your fingerprint or face.",
   "Learn & Earn is only available in the BuhoGO Android app. Install it from Google Play to complete lessons and earn sats.": "Learn & Earn is only available in the BuhoGO Android app. Install it from Google Play to complete lessons and earn sats.",
   "Open Google Play": "Open Google Play",
@@ -1008,8 +1022,8 @@ export default {
   "Kiosk needs a wallet that can create Lightning invoices. Add a Spark, LNbits or NWC wallet first.": "Kiosk needs a wallet that can create Lightning invoices. Add a Spark, LNbits or NWC wallet first.",
   "Arkade pays instantly - on-chain needs a confirmation": "Arkade pays instantly - on-chain needs a confirmation",
   "Lightning is temporarily unavailable on Arkade wallets. Your Arkade address and Bitcoin address still work, and any other wallet can pay Lightning.": "Lightning is temporarily unavailable on Arkade wallets. Your Arkade address and Bitcoin address still work, and any other wallet can pay Lightning.",
-  "Silent payment": "Silent payment",
-  "This is a Silent Payment address. BuhoGO cannot pay these yet, so no money was sent. Ask the recipient for a Lightning address, an invoice, or a regular Bitcoin address instead.": "This is a Silent Payment address. BuhoGO cannot pay these yet, so no money was sent. Ask the recipient for a Lightning address, an invoice, or a regular Bitcoin address instead.",
+  "Silent payment address": "Silent payment address",
+  "This is a newer kind of silent payment address. BuhoGO cannot pay it yet, so no money was sent. Ask the recipient for another address.": "This is a newer kind of silent payment address. BuhoGO cannot pay it yet, so no money was sent. Ask the recipient for another address.",
   "Offline": "Offline",
   "Use this wallet": "Use this wallet",
   "Reconnecting…": "Reconnecting…",
@@ -1350,6 +1364,7 @@ export default {
   "View": "View",
   "Send Bitcoin": "Send Bitcoin",
   "Invalid Bitcoin address format": "Invalid Bitcoin address format",
+  "Invalid silent payment address format": "Invalid silent payment address format",
   "Invalid Bitcoin address": "Invalid Bitcoin address",
   "Bitcoin addresses start with bc1, 1, or 3": "Bitcoin addresses start with bc1, 1, or 3",
   "Switch to Spark wallet to send Bitcoin": "Switch to Spark wallet to send Bitcoin",
@@ -2946,7 +2961,10 @@ export default {
   "Failed to create invoice": "Failed to create invoice",
   "This payment code cannot be read.": "This payment code cannot be read.",
   "This payment request has expired. Ask for a new one.": "This payment request has expired. Ask for a new one.",
-  "This payment request is for a token, which BuhoGO does not support.": "This payment request is for a token, which BuhoGO does not support.",
+  "This payment request has expired. If a new one does too, check the date and time on your phone.": "This payment request has expired. If a new one does too, check the date and time on your phone.",
+  "The payment request changed. Ask the recipient for a new one.": "The payment request changed. Ask the recipient for a new one.",
+  "The amounts in this request do not match. Ask the recipient for a new one.": "The amounts in this request do not match. Ask the recipient for a new one.",
+  "This request is for a token. Ask the recipient for a Bitcoin payment request.": "This request is for a token. Ask the recipient for a Bitcoin payment request.",
   "This payment request is reserved for a different wallet.": "This payment request is reserved for a different wallet.",
   "Unlock your Spark wallet first, then try this payment request again.": "Unlock your Spark wallet first, then try this payment request again.",
   "This is a one-time payment request, not a lasting address. Pay it and save the contact from the payment screen instead.": "This is a one-time payment request, not a lasting address. Pay it and save the contact from the payment screen instead.",
@@ -3288,8 +3306,8 @@ export default {
   "Home screen": "Home screen",
   "Added": "Added",
   "Add the {name} tile": "Add the {name} tile",
-  "An icon that opens the camera to pay": "An icon that opens the camera to pay",
-  "Add Scan QR to the Home screen": "Add Scan QR to the Home screen",
+  "Where would you like a shortcut?": "Where would you like a shortcut?",
+  "Add {name} to the Home screen": "Add {name} to the Home screen",
   "Quick access is off while kiosk mode is on.": "Quick access is off while kiosk mode is on.",
   "Quick access works once you have a wallet.": "Quick access works once you have a wallet.",
   "Swipe down from the top of the screen and tap a tile to open it. To add one yourself, swipe down twice, tap Edit and drag a BuhoGO tile into place.": "Swipe down from the top of the screen and tap a tile to open it. To add one yourself, swipe down twice, tap Edit and drag a BuhoGO tile into place.",
@@ -3322,6 +3340,16 @@ export default {
   "This photo can't be opened. Choose another one.": "This photo can't be opened. Choose another one.",
   "That code is not a profile or an address. Choose a photo of the code you want to add.": "That code is not a profile or an address. Choose a photo of the code you want to add.",
   "That code is not a sign-in code. Choose a photo of the code the website shows.": "That code is not a sign-in code. Choose a photo of the code the website shows.",
+  "Report a problem": "Report a problem",
+  "Some events may be lost when you close the app. Save a copy now if you need it.": "Some events may be lost when you close the app. Save a copy now if you need it.",
+  "Support report": "Support report",
+  "What’s included?": "What’s included?",
+  "Review report": "Review report",
+  "Share report": "Share report",
+  "Report code {code}": "Report code {code}",
+  "Show earlier events": "Show earlier events",
+  "Screens opened and actions taken": "Screens opened and actions taken",
+  "Could not clear the saved report. Try again.": "Could not clear the saved report. Try again.",
   "Log for support": "Log for support",
   "Share log": "Share log",
   "Clear log": "Clear log",

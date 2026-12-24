@@ -14,9 +14,10 @@
  * services/trackedSend.js. Pure and free of stores: tested on its own.
  */
 
+import { canonicalLnurl, isLightningAddress, lnurlDomain, lnurlToUrl, payableSilentPaymentAddress } from './addressUtils.js';
 import { supportsWalletType } from './walletKinds.js';
 
-/** A record without an expiry of its own is kept this long. */
+/** How long a record whose outcome is known still stands, when its request names no expiry. */
 export const OPEN_SEND_WINDOW_MS = 60 * 60 * 1000;
 
 // How long the app waits for a node to answer a payment (LndWalletProvider).
@@ -35,8 +36,13 @@ export const NODE_NOT_STARTED_AFTER_MS = 2 * NODE_SEND_DEADLINE_MS;
  *             knows payment keys, so the same payment keeps its key: a
  *             refusal is recognised by the wallet's wording, and the same
  *             key costs nothing when nothing left.
+ *   settled   a node payment found paid after its answer was lost: a repeat
+ *             of it ends with that payment instead of paying again
  */
 export const OPEN_SEND_STATE = Object.freeze({ SENDING: 'sending', UNKNOWN: 'unknown', SETTLED: 'settled', REFUSED: 'refused' });
+
+/** Whether nobody has said yet how the payment ended. */
+export const isUnresolvedSend = (record) => ![OPEN_SEND_STATE.REFUSED, OPEN_SEND_STATE.SETTLED].includes(record.state);
 
 const text = (value) => String(value ?? '').trim();
 
@@ -75,9 +81,61 @@ export function sendTargetOf(payment) {
     ['bitcoin', payment.bitcoinAddress],
   ].find(([, value]) => text(value));
   if (!named) return null;
-  // Everything here is written without case, except a Bitcoin address,
-  // which may be one whose capitals carry its checksum.
-  return { kind: named[0], value: named[0] === 'bitcoin' ? text(named[1]) : text(named[1]).toLowerCase() };
+  const [kind, raw] = named;
+  const value = text(raw);
+  // Preserve case-sensitive URL paths and Base58 checksums.
+  if (kind === 'link') {
+    const target = { kind, value: canonicalLnurl(value) || value.toLowerCase() };
+    // A service may also publish its own address for a reusable pay link.
+    // It cannot assert an alias belonging to a different service.
+    const address = text(payment.serviceMeta?.identifier).toLowerCase();
+    if (isLightningAddress(address) && address.split('@')[1] === lnurlDomain(value)) target.alias = address;
+    return target;
+  }
+  if (kind === 'bitcoin') {
+    // One code can carry two addresses of the same recipient. Which one is
+    // paid depends on the wallet, so a second try may name the other.
+    const plain = text(payment.bip21?.address);
+    return { kind, value, ...(plain && plain !== value ? { alias: plain } : {}) };
+  }
+  return { kind, value: value.toLowerCase() };
+}
+
+// Only for deciding whether to warn. Never use an alias to reuse a payment key.
+export function recipientOf(target) {
+  if (!target?.value) return '';
+  const { kind, value } = target;
+  if (kind === 'link') {
+    const url = lnurlToUrl(value);
+    if (url) {
+      const { protocol, host, pathname, search } = new URL(url);
+      const handle = /^\/\.well-known\/lnurlp\/([^/]+)$/.exec(pathname);
+      if (protocol === 'https:' && handle && !search) {
+        try {
+          const name = decodeURIComponent(handle[1]);
+          if (!/[/@]/.test(name)) return 'address:' + name.toLowerCase() + '@' + host;
+        } catch { /* malformed escapes do not name a Lightning address */ }
+      }
+      return 'link:' + (canonicalLnurl(url) || url);
+    }
+  }
+  if (kind === 'bitcoin') {
+    const bech32 = /^(bc1|tb1|bcrt1)/i.test(value) ? value.toLowerCase() : value;
+    return kind + ':' + (payableSilentPaymentAddress(value) || bech32);
+  }
+  return kind + ':' + value;
+}
+
+/** All unresolved sends to this destination, including sends from other wallets. */
+export function recipientSends(records, send) {
+  // A pay link's alias is a Lightning address, a Bitcoin payment's another address.
+  const aliasOf = ({ kind, alias }) => recipientOf({ kind: kind === 'link' ? 'address' : kind, value: alias });
+  const keys = target => [recipientOf(target), target?.alias && aliasOf(target)].filter(Boolean);
+  const recipients = new Set(keys(send.target));
+  return records.filter(record => isUnresolvedSend(record) && (
+    keys(record.target).some(key => recipients.has(key))
+    || (send.paymentHash && record.paymentHash === send.paymentHash)
+  ));
 }
 
 /** The recipient's own currency and amount ("KES:5000"), or '' for none: part of what makes a payment the same. */
@@ -133,7 +191,7 @@ export function describeSend({ payment, walletId, walletType, amountSats, payout
  *
  * @param {object} send
  * @param {string} send.walletId
- * @param {string} send.walletType 'spark' | 'lnbits' | 'nwc' | 'arkade'
+ * @param {string} send.walletType 'spark' | 'lnbits' | 'nwc' | 'arkade' | 'lnd'
  * @param {{ kind: string, value: string }} send.target see sendTargetOf
  * @param {number} send.amountSats
  * @param {string} [send.payoutKey]
@@ -147,7 +205,7 @@ export function newOpenSend(send, { id, now = Date.now() }) {
     id,
     walletId: send.walletId,
     walletType: send.walletType,
-    target: { kind: send.target.kind, value: send.target.value },
+    target: { ...send.target },
     amountSats: Math.max(0, Math.floor(Number(send.amountSats) || 0)),
     payoutKey: send.payoutKey || '',
     paymentHash: send.paymentHash || null,
@@ -160,20 +218,15 @@ export function newOpenSend(send, { id, now = Date.now() }) {
 }
 
 /**
- * Whether a record still stands for its payment: until its request expires,
- * or for an hour when the request names no expiry. After that the wallet's
- * own history is the word on it.
- *
- * A node payment whose outcome is still open stands until the node says how it
- * ended: it can stay in flight past any window, and forgetting it could pay it
- * twice. Once settled it keeps the same window as every other payment, so only
- * a repeat within it is taken for the same payment; a later one is a new payment.
+ * Whether a record still stands for its payment. An unresolved send survives
+ * time and restarts: expiry prevents paying an old invoice, it cannot prove
+ * the wallet did not pay it earlier. One whose outcome is known stands until
+ * its request expires, so only a repeat within that time is taken for the
+ * same payment; a later one is a new payment.
  */
 export function isOpenSendLive(record, now = Date.now()) {
   if (!record || !record.createdAt) return false;
-  const openNodePayment = record.walletType === 'lnd' && Boolean(record.paymentHash) &&
-    ![OPEN_SEND_STATE.REFUSED, OPEN_SEND_STATE.SETTLED].includes(record.state);
-  return openNodePayment || now < (record.expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
+  return isUnresolvedSend(record) || now < (record.expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
 }
 
 /** The live record of exactly this payment, if an earlier try left one. */

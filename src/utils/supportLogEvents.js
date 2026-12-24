@@ -9,10 +9,24 @@
  *
  * Pure: no store, no clock.
  */
-import { walletTag } from './supportLogCleaning.js';
+import { tagOf, walletTag } from './supportLogCleaning.js';
 
 /** A line for the log: `{ source, level, text, channel? }`. */
 const line = (source, level, text, channel) => ({ source, level, text, ...(channel && { channel }) });
+
+// Only known component prefixes can name a source. Arbitrary console
+// values must never become identifiers or create unbounded rate buckets.
+const COMPONENTS = new Set([
+  'wallet', 'txmetadata', 'addressbook', 'notifications', 'arkade', 'validatewallets',
+  'vouchers', 'scanneroverlay', 'auto-transfer', 'wallet-hydration', 'settings',
+  'nostr', 'identity', 'wallet-store', 'nfc', 'nativescanner', 'breez', 'spark',
+  'security', 'opensends', 'lnbits', 'nwc', 'profile', 'quick-access',
+]);
+
+export function consoleSource(prefix) {
+  const name = typeof prefix === 'string' && /^\[([a-z-]+)\]/i.exec(prefix)?.[1]?.toLowerCase();
+  return COMPONENTS.has(name) ? name : 'app';
+}
 
 const KINDS = new Set(['spark', 'lnbits', 'nwc', 'arkade', 'lnd']);
 /** A wallet's kind as the log names it; anything unknown is 'wallet'. */
@@ -52,17 +66,28 @@ export function connectionChanges(before = {}, after = {}) {
   return lines;
 }
 
-/**
- * How a payment ended.
- * @param {{ walletId?: string, walletType?: string, context?: string }} send what was paid (utils/openSends)
- * @param {Error|null} error null for a payment the wallet made
- */
-export function sendOutcome(send, error = null) {
-  const who = `${walletKind(send?.walletType)} ${walletTag(send?.walletId)}`;
-  const what = send?.context && send.context !== 'send' ? ` (${String(send.context).slice(0, 24)})` : '';
-  if (!error) return line('send', 'info', `${who}: paid${what}`);
-  const code = error.code != null && typeof error.code !== 'object' ? ` (${error.code})` : '';
-  return line('send', 'error', `${who}: not paid${what}${code}: ${error.message || 'no reason given'}`);
+// A short, consistent tag links a late wallet answer across sessions. It
+// comes from the random local record ID, never an address or provider ID.
+const PAYMENT_EVENTS = {
+  started: ['info', 'started'],
+  unknown: ['warn', 'not confirmed'],
+  settled: ['info', 'confirmed'],
+  failed: ['error', 'failed'],
+  refused: ['error', 'refused'],
+  review: ['warn', 'repeat payment held for review'],
+  cancelled: ['info', 'another payment cancelled'],
+  approved: ['info', 'separate payment approved'],
+};
+
+export function paymentEvent(record, state, code) {
+  const event = PAYMENT_EVENTS[state];
+  if (!event || !record?.id) return null;
+  const [level, message] = event;
+  const context = ['auto-transfer', 'transfer', 'batch'].includes(record.context) ? record.context : 'payment';
+  const ref = tagOf(String(record.id));
+  const payer = walletKind(record.walletType) + ' ' + walletTag(record.walletId);
+  const reason = typeof code === 'string' && /^[A-Z][A-Z_]{1,39}$/.test(code) ? ' (' + code + ')' : '';
+  return line('send', level, payer + ' · ' + context + ' #' + ref + ' · ' + message + reason);
 }
 
 /** Events of the Spark connection that mean trouble; the rest are its ordinary rounds. */
@@ -70,6 +95,8 @@ const SPARK_TROUBLE = /fail|error|degrad|timeout|stale|rebuild|lost|reject/i;
 
 /**
  * One entry of the Spark connection's own record (services/sparkLifecycle `diag`).
+ * Its ordinary rounds come every minute for each wallet, so they go to a
+ * channel of their own and never push out what else the app wrote.
  * @param {{ w?: string, event?: string, [key: string]: unknown }} entry already free of balances, addresses and payment ids
  */
 export function sparkEvent(entry) {
@@ -79,7 +106,7 @@ export function sparkEvent(entry) {
     .map(([key, value]) => `${key}=${value}`)
     .join(' ');
   const text = `wallet ${walletTag(w)} ${event || 'event'}${details ? ` ${details}` : ''}`;
-  return line('spark', SPARK_TROUBLE.test(text) ? 'warn' : 'info', text);
+  return SPARK_TROUBLE.test(text) ? line('spark', 'warn', text) : line('spark', 'info', text, 'spark');
 }
 
 /**

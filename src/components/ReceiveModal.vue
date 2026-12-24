@@ -184,28 +184,16 @@
               <q-menu anchor="top middle" self="bottom middle" :offset="[0, 6]">
                 <q-list class="copy-menu">
                   <q-item v-close-popup clickable @click="copyArkadeRequest">
-                    <div class="copy-item">
-                      <span>{{ $t('Payment request') }}</span>
-                      <small>{{ generatedInvoice?.amount > 0 ? formatInvoiceAmount(generatedInvoice.amount) : $t('Bitcoin') + ' · Arkade' }}</small>
-                    </div>
+                    <PaymentCopyOption>{{ $t('Payment request') }}</PaymentCopyOption>
                   </q-item>
                   <q-item v-if="generatedInvoice && generatedInvoice.amount > 0 && generatedInvoice.payment_request" v-close-popup clickable @click="copyInvoice">
-                    <div class="copy-item">
-                      <span>{{ $t('Lightning invoice') }}</span>
-                      <small>{{ truncateArkadeAddress(generatedInvoice.payment_request) }}</small>
-                    </div>
+                    <PaymentCopyOption address-type="lightning">{{ $t('Lightning invoice') }}</PaymentCopyOption>
                   </q-item>
                   <q-item v-close-popup clickable @click="copyArkadeBoardingAddress">
-                    <div class="copy-item">
-                      <span>{{ $t('Bitcoin address') }}</span>
-                      <small>{{ truncateArkadeAddress(arkadeBoardingAddress) }}</small>
-                    </div>
+                    <PaymentCopyOption address-type="bitcoin">{{ $t('Bitcoin address') }}</PaymentCopyOption>
                   </q-item>
                   <q-item v-if="arkadeAddress" v-close-popup clickable @click="copyArkadeAddress">
-                    <div class="copy-item">
-                      <span>{{ $t('Arkade address') }}</span>
-                      <small>{{ truncateArkadeAddress(arkadeAddress) }}</small>
-                    </div>
+                    <PaymentCopyOption address-type="arkade">{{ $t('Arkade address') }}</PaymentCopyOption>
                   </q-item>
                 </q-list>
               </q-menu>
@@ -510,7 +498,7 @@ import { useWalletStore } from '../stores/wallet';
 import { createPaymentMonitor, PaymentStatus } from '../utils/paymentMonitor';
 import { shareContent } from '../utils/share';
 import { qrBlobFromRef } from '../utils/qrShare';
-import { truncateAddress } from '../utils/addressUtils';
+import PaymentCopyOption from './PaymentCopyOption.vue';
 import { getQrOptions } from '../utils/qrConfig';
 import { composeUnifiedBip21 } from '../utils/bip21';
 import PaymentConfirmation from './PaymentConfirmation.vue';
@@ -530,6 +518,7 @@ const NWC_NOTIFICATION_FALLBACK = Object.freeze({ initialInterval: 60000, maxInt
 export default {
   name: 'ReceiveModal',
   components: {
+    PaymentCopyOption,
     VueQrcode,
     ArkadeLogo,
     PaymentConfirmation,
@@ -1820,10 +1809,6 @@ export default {
       }
     },
 
-    truncateArkadeAddress(address) {
-      return truncateAddress(address);
-    },
-
     async loadArkadeBoardingAddress() {
       try {
         const provider = await this.walletStore.ensureArkadeConnected();
@@ -2897,24 +2882,6 @@ export default {
   min-width: 230px;
   padding: 4px 0;
 }
-
-.copy-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.copy-item span {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.copy-item small {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  opacity: 0.55;
-}
-
 
 .invoice-badge {
   display: inline-flex;

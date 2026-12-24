@@ -29,6 +29,19 @@ function field(state = {}) {
   return { vm, sent, handoffs };
 }
 
+test('Send and Withdraw describe copied addresses and paste the original text only on tap', () => {
+  const value = 'bitcoin:bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq?amount=0.1';
+  for (const withdraw of [false, true]) {
+    const { vm, sent } = field({ withdraw, clipboardSuggestion: { value } });
+    assert.equal(vm.clipboardPreview, 'Copied payment address');
+    assert.equal(vm.manualInput, '');
+    vm.applyClipboardSuggestion();
+    assert.equal(vm.manualInput, value);
+    assert.deepEqual(sent, []);
+    vm.stopTimers();
+  }
+});
+
 test('Paste, Scan and the contacts show while the person is still giving a destination', () => {
   const { vm } = field();
   assert.equal(vm.awaitingDestination, true, 'at rest');

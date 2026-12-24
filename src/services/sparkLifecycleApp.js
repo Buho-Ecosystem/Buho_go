@@ -74,6 +74,7 @@ export function sparkLifecycle() {
   instance = createSparkLifecycle({
     store,
     log: (entry) => {
+      if (import.meta.env?.DEV) console.debug('[spark-lifecycle]', entry);
       try {
         sparkEventSink?.(entry);
       } catch { /* a log line must never break the connection */ }
@@ -94,8 +95,10 @@ export function sparkLifecycle() {
         .then(({ exitKitService }) => exitKitService().refresh(walletId, { reason: `lifecycle:${reason}` }))
         .catch(() => {});
     },
-    log: (entry) => {
-      if (import.meta.env?.DEV) console.debug('[spark-lifecycle]', entry);
+    onMovedFunds: (walletId) => {
+      import('./movedFunds.js')
+        .then(({ movedFundsDriver }) => movedFundsDriver().look(walletId))
+        .catch((error) => console.warn('moved funds not read:', error?.message || error));
     },
   });
 

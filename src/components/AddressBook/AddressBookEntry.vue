@@ -3,14 +3,12 @@
     A split payee row: tapping the ROW navigates to the contact's
     page, and the capsule button on the right performs the primary
     action (pay) with its own distinct hit target. Two zones, one
-    row, no chevron — the capsule anchors the right edge. No badges,
-    no action clusters.
+    row, no chevron — the capsule anchors the right edge. The method and unread count share the avatar.
   -->
   <div class="payee-row">
     <button
       type="button"
       class="payee-open"
-      :aria-label="openLabel"
       @click="$emit('open', entry)"
     >
       <!-- Avatar: their picture, else the first character of their name. -->
@@ -19,24 +17,18 @@
           class="payee-avatar"
           :entry="entry"
         />
+        <ContactPaymentBadge v-if="isPayable" :entry="entry" />
         <!-- Unread chat messages: a pin on the avatar's corner, so the
              row keeps its layout. -->
-        <span v-if="unread > 0" class="payee-unread" aria-hidden="true">{{ unreadBadge }}</span>
+        <span v-if="unread > 0" class="payee-unread" role="img" :aria-label="`${$t('New messages')}: ${unread}`">{{ unreadBadge }}</span>
       </span>
 
       <span class="payee-copy">
-        <span class="payee-name">{{ entry.name }}</span>
-        <!-- How they are paid, then when they last were; their address
-             until the first payment. -->
-        <span v-if="isPayable" class="payee-sub">
-          <PaymentMark :address-type="entry.addressType" :address="displayAddress" :size="12" />
-          <span v-if="lastPaidLabel" class="payee-paid">{{ lastPaidLabel }}</span>
-          <span v-else class="payee-addr">{{ truncatedAddress }}</span>
-        </span>
+        <span class="payee-name">{{ displayName }}</span>
         <!-- Identity-only Nostr contact: saved (or restored) without a
              current address. Calm, not an error — their page explains
              and re-checks. -->
-        <span v-else class="payee-addr payee-addr--plain">{{ $t('No address yet') }}</span>
+        <span v-if="!isPayable" class="payee-unavailable">{{ $t('No address yet') }}</span>
       </span>
 
     </button>
@@ -45,7 +37,7 @@
       v-if="isPayable"
       type="button"
       class="payee-pay"
-      :aria-label="$t('Pay {name}', { name: entry.name })"
+      :aria-label="$t('Pay {name}', { name: displayName })"
       @click.stop="$emit('pay', entry)"
     >
       {{ $t('Pay') }}
@@ -55,12 +47,12 @@
 
 <script>
 import ContactAvatar from './ContactAvatar.vue'
-import PaymentMark from '../PaymentMark.vue'
-import { serviceAddressLine } from '../../utils/lnurlMetadata.js'
+import ContactPaymentBadge from './ContactPaymentBadge.vue'
+import { contactDisplayName } from '../../utils/contactDisplay.js'
 
 export default {
   name: 'AddressBookEntry',
-  components: { ContactAvatar, PaymentMark },
+  components: { ContactAvatar, ContactPaymentBadge },
   props: {
     entry: {
       type: Object,
@@ -77,37 +69,8 @@ export default {
     unreadBadge() {
       return this.unread > 99 ? '99+' : String(this.unread)
     },
-    openLabel() {
-      const parts = [this.entry.name]
-      if (this.unread > 0) parts.push(`${this.$t('New messages')}: ${this.unread}`)
-      if (this.isPayable && this.lastPaidLabel) parts.push(this.lastPaidLabel)
-      return parts.join(', ')
-    },
-    /**
-     * When they were last paid (addressBook.recordPayment owns the date):
-     * today, yesterday, else the day, with the year once it is not this one.
-     */
-    lastPaidLabel() {
-      const at = Number(this.entry.lastPaidAt) || 0
-      if (!at) return ''
-      const paid = new Date(at)
-      const startOfToday = new Date()
-      startOfToday.setHours(0, 0, 0, 0)
-      const startOfYesterday = new Date(startOfToday)
-      startOfYesterday.setDate(startOfYesterday.getDate() - 1)
-      if (at >= startOfToday.getTime()) return this.$t('Last paid today')
-      if (at >= startOfYesterday.getTime()) return this.$t('Last paid yesterday')
-      const sameYear = paid.getFullYear() === startOfToday.getFullYear()
-      try {
-        const date = new Intl.DateTimeFormat(this.$i18n?.locale || undefined, {
-          day: 'numeric',
-          month: 'short',
-          ...(sameYear ? {} : { year: 'numeric' }),
-        }).format(paid)
-        return this.$t('Last paid {date}', { date })
-      } catch {
-        return this.$t('Last paid {date}', { date: paid.toLocaleDateString() })
-      }
+    displayName() {
+      return contactDisplayName(this.entry, this.$t)
     },
     displayAddress() {
       return this.entry.address || this.entry.lightningAddress || ''
@@ -119,19 +82,6 @@ export default {
      */
     isPayable() {
       return !!this.displayAddress
-    },
-    truncatedAddress() {
-      const address = this.displayAddress
-      if (!address) return ''
-      // A service pay link (LUD-11) is a bech32 blob nobody reads: say
-      // where it points and what it is instead.
-      if (this.entry.addressType === 'lnurl') return serviceAddressLine(address, this.$t)
-      // Short addresses (user@domain.com) show whole; long strings
-      // (Spark, on-chain) truncate in the middle, domain-preserving.
-      if (address.length <= 34) return address
-      const start = address.slice(0, 12)
-      const end = address.slice(-10)
-      return `${start}…${end}`
     }
   }
 }
@@ -228,35 +178,15 @@ export default {
 }
 
 .payee-name {
-  font-size: 0.9375rem;
+  font-size: 1rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 
-.payee-sub {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.payee-paid {
-  font-size: 0.8125rem;
+.payee-unavailable {
+  font-size: 0.75rem;
   color: var(--text-secondary);
-}
-
-.payee-addr {
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
-}
-
-.payee-addr--plain {
-  font-family: 'Manrope', sans-serif;
-  font-size: 0.71875rem;
 }
 
 /* The capsule action: its own pressable target on the row's right

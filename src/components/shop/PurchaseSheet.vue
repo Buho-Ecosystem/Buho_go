@@ -195,10 +195,9 @@
                 type="button"
                 class="invoice-row"
                 :class="$q.dark.isActive ? 'invoice-row-dark' : 'invoice-row-light'"
-                :aria-label="$t('Copy invoice')"
                 @click="copyInvoice"
               >
-                <span class="invoice-row-text">{{ truncatedInvoice }}</span>
+                <span class="invoice-row-text">{{ $t('Copy payment code') }}</span>
                 <Icon :icon="invoiceCopied ? 'tabler:check' : 'tabler:copy'" width="14" height="14" class="invoice-row-icon" />
               </button>
               <button
@@ -385,9 +384,6 @@ import ShopInfoTooltip from './ShopInfoTooltip.vue';
 import ReceiptRow from './ReceiptRow.vue';
 
 import { writeClipboardCrossPlatform } from '../../utils/shopClipboard.js';
-
-const INVOICE_TRUNCATE_HEAD = 16;
-const INVOICE_TRUNCATE_TAIL = 8;
 
 /**
  * Generic purchase sheet for the nadanada shop. Product-agnostic: it is
@@ -622,13 +618,6 @@ export default {
     payLabel() {
       if (!this.priceSats) return this.$t('Pay');
       return this.$t('Pay · {sats}', { sats: this.formatSats(this.priceSats) });
-    },
-
-    truncatedInvoice() {
-      const inv = this.invoice?.paymentRequest;
-      if (!inv) return '';
-      if (inv.length <= INVOICE_TRUNCATE_HEAD + INVOICE_TRUNCATE_TAIL + 1) return inv;
-      return `${inv.slice(0, INVOICE_TRUNCATE_HEAD)}…${inv.slice(-INVOICE_TRUNCATE_TAIL)}`;
     },
   },
 
@@ -1115,7 +1104,7 @@ body.body--dark .summary-discount { color: #6ee7a8; background: rgba(21, 222, 11
 .external-pay { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; }
 .external-pay-toggle { all: unset; display: inline-flex; align-items: center; min-height: 44px; gap: 6px; font-family: 'Manrope', sans-serif; font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; cursor: pointer; align-self: flex-start; -webkit-tap-highlight-color: transparent; }
 .invoice-row-wrap { display: flex; align-items: stretch; gap: 8px; }
-.invoice-row { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 0; border-radius: 12px; font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace; font-size: 12.5px; cursor: pointer; -webkit-tap-highlight-color: transparent; text-align: left; }
+.invoice-row { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 0; border-radius: 12px; min-height: 44px; font: 650 14px/1.4 'Manrope', sans-serif; cursor: pointer; -webkit-tap-highlight-color: transparent; text-align: left; }
 .invoice-row-light { background: rgba(15, 23, 42, 0.05); color: #334155; }
 .invoice-row-dark { background: rgba(255, 255, 255, 0.06); color: #cbd5e1; }
 .invoice-row-text { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

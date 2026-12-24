@@ -1,3 +1,5 @@
+import { FIXED_SPARK_INVOICE, SPARK_RECEIVER } from '../../../scripts/fixtures/sparkRequests.mjs';
+import { SILENT_ADDRESS } from '../../../scripts/fixtures/silentPayments.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { counterpartyError } from '../errorOrigin.js';
@@ -14,6 +16,7 @@ import {
   failureReason,
   normalizeAmount,
   normalizeRule,
+  onchainLimits,
   readDestination,
   routeFor,
   routeReserve,
@@ -60,7 +63,12 @@ test('pasted or scanned text becomes a destination only when a rule can send to 
   assert.deepEqual(readDestination(`lightning:${LN}`, 'nwc'), { kind: 'lightning', address: LN });
   assert.deepEqual(readDestination(`bitcoin:${BTC}?amount=0.1`, 'spark'), { kind: 'bitcoin', address: BTC });
   assert.equal(readDestination('lnbc10u1pj0example', 'spark'), null, 'an invoice expires: not a destination');
+  assert.equal(readDestination(FIXED_SPARK_INVOICE, 'spark'), null, 'a one-time Spark invoice cannot become a recurring payout');
   assert.equal(readDestination('hello', 'spark'), null);
+  // A mistyped address is refused while it is typed, not by every run of the rule.
+  const typo = address => address.slice(0, -1) + (address.endsWith('q') ? 'p' : 'q');
+  assert.deepEqual(readDestination(SPARK_RECEIVER, 'spark'), { kind: 'spark', address: SPARK_RECEIVER });
+  for (const address of [SPARK_RECEIVER, SILENT_ADDRESS, BTC]) assert.equal(readDestination(typo(address), 'spark'), null, address);
 });
 
 test('the route follows from both ends: Spark to Spark free, an address its own way', () => {
@@ -166,6 +174,7 @@ test('a balance that cannot be checked for 10 minutes needs the person; other wa
   const waiting = (since, reason = 'balance_unverified') => ({ enabled: true, events: [{ at: now, since, outcome: OUTCOME.SKIPPED, reason }] });
   assert.equal(ruleStatus(waiting(now - 2 * 60e3), { now }).kind, 'waiting', 'a short wait is just a wait');
   assert.equal(ruleStatus(waiting(now - STUCK_WAIT_MS), { now }).kind, 'attention');
+  assert.equal(ruleStatus(waiting(now - STUCK_WAIT_MS, 'offline'), { now }).kind, 'attention', 'so is one without a connection');
   assert.equal(ruleStatus(waiting(now - 60 * 60e3, 'no_rate'), { now }).kind, 'waiting', 'waiting for a rate is fine');
   assert.equal(ruleStatus({ ...waiting(now - STUCK_WAIT_MS), enabled: false }, { now }).kind, 'paused');
   assert.equal(isStuckWait({ at: now, outcome: OUTCOME.SKIPPED, reason: 'balance_unverified' }, now), false, 'a first entry starts the clock');
@@ -190,20 +199,53 @@ test('suggested amounts are the next round steps above the balance', () => {
 
 // ---- The words (utils/autoTransferCopy.js) ---------------------------------
 
-import { attentionCopy, destinationLabel, eventRow, formatRuleAmount, reasonText, ruleSentence, statusText, whenText } from '../autoTransferCopy.js';
+import { attentionCopy, destinationLabel, eventRow, formatRuleAmount, reasonText, statusText, transferCaption, transferSummary, whenText } from '../autoTransferCopy.js';
 import { formatFiatAmount } from '../amountFormatting.js';
 
 const t = (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? name);
 const ctx = { t, locale: 'en-US', bip177: false, wallets: [shop, savings], now: 10_000_000 };
 
-test('a rule reads as one sentence, in the units it was typed in', () => {
-  const rule = { threshold: { sats: 500_000 }, keep: { fiat: 50, currency: 'USD' }, destination: { kind: 'wallet', walletId: 'savings' } };
-  assert.equal(ruleSentence(rule, 'Shop', ctx), 'When Shop holds more than 500,000\u00a0sats, move everything above $50.00 to Savings.');
-  assert.equal(ruleSentence({ ...rule, keep: null }, 'Shop', ctx), 'When Shop holds more than 500,000\u00a0sats, move everything to Savings.');
+test('a rule summary preserves the units and amount it was typed in', () => {
+  assert.equal(formatRuleAmount({ sats: 500_000 }, ctx), '500,000\u00a0sats');
+  assert.equal(formatRuleAmount({ fiat: 50, currency: 'USD' }, ctx), '$50.00');
+  assert.equal(formatRuleAmount(null, ctx), '');
   assert.equal(formatRuleAmount({ sats: 1234 }, { bip177: true }), '₿\u00a01,234');
   assert.equal(formatRuleAmount({ fiat: 500, currency: 'EUR' }), formatFiatAmount(500, 'EUR'), 'written by the one formatter, as the phone writes money');
-  assert.equal(destinationLabel({ kind: 'bitcoin', address: BTC }), 'bc1qxy2k…hx0wlh');
-  assert.equal(destinationLabel({ kind: 'lightning', address: LN, name: 'Satoshi' }), 'Satoshi');
+});
+
+test('rule lists and notices name the route without showing raw payment identifiers', () => {
+  const d = { kind: 'bitcoin', address: BTC };
+  assert.equal(destinationLabel(d, ctx), 'Bitcoin address');
+  assert.equal(destinationLabel({ ...d, name: BTC }, ctx), 'Bitcoin address');
+  assert.equal(destinationLabel(d, { ...ctx, kiosk: true }), 'External Bitcoin address');
+  assert.equal(destinationLabel({ kind: 'lightning', address: LN }, ctx), LN);
+  assert.equal(destinationLabel({ kind: 'wallet', walletId: savings.id }, ctx), 'Savings');
+  assert.equal(destinationLabel({ kind: 'lightning', address: LN, name: 'Satoshi' }, ctx), 'Satoshi');
+  assert.equal(transferSummary(d, ctx), 'To Bitcoin address · …hx0wlh');
+  assert.equal(transferSummary({ ...d, name: 'Kitchen' }, ctx), 'To Kitchen');
+  assert.equal(transferCaption({ walletId: shop.id, destinationName: BTC }, ctx), 'From Shop to a Bitcoin address');
+  assert.equal(transferCaption({ walletId: shop.id, destinationName: 'Savings' }, ctx), 'From Shop to Savings');
+  assert.equal(transferCaption({ walletId: 'removed', destinationName: BTC }, ctx), 'To a Bitcoin address');
+});
+
+test('a failed transfer names the source and an uncertain one never invites retry', () => {
+  const source = { walletName: 'Shop', balanceSats: 1200 };
+  const failed = { outcome: 'failed', reason: 'offline' };
+  const rule = { enabled: true, destination: { kind: 'bitcoin', address: BTC }, events: [failed] };
+  const copy = attentionCopy(rule, source, ctx);
+  assert.equal(copy.line, 'Auto-Transfer failed · Shop');
+  assert.equal(copy.title, 'Transfer failed');
+  assert.equal(copy.canRetry, true);
+  const event = { outcome: 'failed', reason: 'unconfirmed' };
+  for (const pausedReason of [null, PAUSED.FAILURES]) {
+    const pending = { ...rule, events: [event], enabled: !pausedReason, pausedReason };
+    const uncertain = attentionCopy(pending, source, ctx);
+    assert.equal(uncertain.canRetry, false);
+    assert.equal(uncertain.title, 'Transfer not confirmed');
+    assert.doesNotMatch(uncertain.text, /bc1|stays|failed/i);
+    assert.equal(statusText(pending, ctx).text, uncertain.title);
+    assert.equal(eventRow(event, ctx).title, uncertain.title);
+  }
 });
 
 test('a status is a few words; times are relative and translated', () => {
@@ -250,4 +292,35 @@ test('a rule stuck on its balance check is a warning with Try Again (#430)', () 
   assert.equal(copy.line, "Auto-Transfer can't check Shop's balance");
   assert.equal(copy.canRetry, true);
   assert.match(copy.text, /^Checking the balance took too long\. 15,962\u00a0sats stays in Shop\.$/);
+  // Stuck without a connection: nothing was wrong with the balance.
+  const offline = { ...rule, events: [{ ...rule.events[0], reason: 'offline' }] };
+  assert.equal(statusText(offline, ctx).text, "Couldn't send");
+  assert.match(attentionCopy(offline, { walletName: 'Shop', balanceSats: 15_962 }, ctx).text, /^There was no connection\. /);
+});
+
+test('Home and Recent describe an unknown run without promising a balance or inviting a retry', () => {
+  const event = { at: ctx.now, outcome: OUTCOME.UNKNOWN, amount: 1000, sendId: 'run' };
+  const rule = { enabled: true, events: [event], destination: { kind: 'wallet', walletId: 'savings' } };
+  const copy = attentionCopy(rule, { walletName: 'Shop', balanceSats: 15962 }, ctx);
+  assert.equal(copy.canRetry, false);
+  assert.equal(copy.sendId, 'run');
+  assert.equal(copy.line, 'Auto-Transfer not confirmed · Shop');
+  assert.match(copy.text, /Check History/);
+  assert.doesNotMatch(JSON.stringify(copy), /failed|stays|15,962|couldn.t/i);
+  assert.equal(statusText(rule, ctx).text, 'Transfer not confirmed');
+  assert.equal(eventRow(event, ctx).value, 'Not confirmed');
+});
+
+test('a silent payment address is a destination for a Spark wallet\'s rule, and for no other', () => {
+  const destination = { kind: 'silent_payment', address: SILENT_ADDRESS };
+  assert.deepEqual(readDestination(SILENT_ADDRESS.toUpperCase(), 'spark'), destination);
+  assert.deepEqual(readDestination(`bitcoin:${BTC}?sp=${SILENT_ADDRESS}`, 'spark'), destination, 'over the plain address next to it');
+  assert.deepEqual(readDestination(`bitcoin:${BTC}?sp=${SILENT_ADDRESS}`, 'arkade'), { kind: 'bitcoin', address: BTC });
+  assert.equal(routeFor('spark', destination), ROUTE.BITCOIN);
+  assert.equal(destinationProblem({ source: shop, destination }), null);
+  for (const type of ['nwc', 'lnbits', 'arkade']) {
+    assert.equal(destinationProblem({ source: { id: 'x', type, name: 'X' }, destination }), DESTINATION_PROBLEM.CANNOT_PAY, type);
+  }
+  assert.deepEqual(onchainLimits(destination), { minSats: 330, maxSats: Infinity });
+  assert.equal(onchainLimits({ kind: 'lightning', address: LN }), null);
 });

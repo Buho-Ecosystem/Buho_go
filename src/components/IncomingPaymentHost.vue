@@ -9,6 +9,8 @@
                           Transaction details, a swipe dismisses it
 
   Payments to the same wallet in a row add up on what is already showing.
+  The wallet's own money, back from a detour (services/movedFunds), is said
+  to be that and not a payment.
 
   A receipt for a wallet other than the active one is also kept as unseen
   (stores/unseenReceipts.js), so the Switch Wallet sheet can say what that
@@ -22,6 +24,7 @@
     :fiat-amount="fiatText(screenSats)"
     :recipient="screenWallet"
     recipient-prefix=""
+    :label="screenReturned ? $t('Back in your balance') : ''"
     @closed="onScreenClosed"
   />
 </template>
@@ -67,12 +70,13 @@ const t = (key, values) => i18n.global.t(key, values);
 
 /**
  * What is showing now: { kind: 'screen'|'toast', walletId, sats, count,
- * paymentId, firstAt, update? }. A plain object, compared by identity.
+ * returned, paymentId, firstAt, update? }. A plain object, compared by identity.
  */
 let current = null;
 const screenOpen = ref(false);
 const screenSats = ref(0);
 const screenWallet = ref('');
+const screenReturned = ref(false);
 
 // Synchronously: one catch-up can report several payments in a row, and a
 // batched watcher would see only the last of them.
@@ -97,7 +101,8 @@ function announce(receipt) {
   if (current && current.walletId === receipt.walletId) {
     current.sats += receipt.amountSats;
     current.count += 1;
-    if (current.kind === 'screen') screenSats.value = current.sats;
+    current.returned &&= !!receipt.returned;
+    if (current.kind === 'screen') fillScreen(current);
     else current.update?.(toastConfig(current));
     return;
   }
@@ -107,18 +112,25 @@ function announce(receipt) {
     walletId: receipt.walletId,
     sats: receipt.amountSats,
     count: 1,
+    returned: !!receipt.returned,
     paymentId: receipt.paymentId || null,
     firstAt: receipt.at || Date.now(),
   };
   current = entry;
   if (surface === 'screen') {
-    screenSats.value = entry.sats;
-    // With one wallet the name says nothing; with several it says where the money is.
-    screenWallet.value = walletStore.wallets.length > 1 ? t('to {wallet}', { wallet: walletName(entry.walletId) }) : '';
+    fillScreen(entry);
     screenOpen.value = true;
   } else {
     entry.update = $q.notify(toastConfig(entry));
   }
+}
+
+function fillScreen({ sats, returned, walletId }) {
+  screenSats.value = sats;
+  screenReturned.value = returned;
+  // With one wallet the name says nothing; with several it says where the money is.
+  screenWallet.value = returned ? t('Your Bitcoin took a detour. Now it is back.')
+    : walletStore.wallets.length > 1 ? t('to {wallet}', { wallet: walletName(walletId) }) : '';
 }
 
 function walletName(walletId) {
@@ -128,7 +140,7 @@ function walletName(walletId) {
 function toastConfig(entry) {
   return {
     type: 'positive',
-    message: t('Bitcoin received'),
+    message: entry.returned ? t('Back in your balance') : t('Bitcoin received'),
     caption: t('{amount} · {wallet}', {
       amount: formatAmount(entry.sats, walletStore.useBip177Format),
       wallet: walletName(entry.walletId),

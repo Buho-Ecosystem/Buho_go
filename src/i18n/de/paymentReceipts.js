@@ -1,0 +1,20 @@
+export default {
+  "Payment skipped": "Zahlung übersprungen",
+  "Transfer not confirmed": "Übertragung nicht bestätigt",
+  "Not confirmed": "Nicht bestätigt",
+  "Auto-Transfer · {amount} not confirmed": "Auto-Transfer · {amount} nicht bestätigt",
+  "The money may have moved. Check History before sending it yourself. This rule will wait for confirmation.": "Das Geld wurde möglicherweise schon übertragen. Schau im Verlauf nach, bevor du es selbst sendest. Die Regel wartet auf die Bestätigung.",
+  "View transfer": "Übertragung ansehen",
+  "Review payment": "Zahlung prüfen",
+  "Send another {amount}?": "Weitere {amount} senden?",
+  "New payment": "Neue Zahlung",
+  "Total for this payment": "Gesamtbetrag dieser Zahlung",
+  "Send another {amount}": "Weitere {amount} senden",
+  "Check History": "Verlauf prüfen",
+  "Review another payment": "Weitere Zahlung prüfen",
+  "Transfer sent": "Übertragung gesendet",
+  "Your wallet confirmed the payment went through.": "Deine Wallet hat die Zahlung bestätigt.",
+  "Your wallet confirmed the payment didn’t go through.": "Deine Wallet hat bestätigt, dass die Zahlung fehlgeschlagen ist.",
+  "This payment may have gone through. If you send again, the recipient could get both payments.": "Diese Zahlung ist möglicherweise angekommen. Wenn du erneut sendest, könnten beide Zahlungen ankommen.",
+  "Your first payment of {first} may have gone through. If both go through, the recipient gets {total}.": "Deine erste Zahlung über {first} ist möglicherweise angekommen. Wenn beide ankommen, erhält der Empfänger {total}."
+};

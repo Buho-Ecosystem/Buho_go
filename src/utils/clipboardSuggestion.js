@@ -1,3 +1,4 @@
+import { isSparkPaymentRequest } from './sparkPayment.js';
 import { isAddressRequest } from './lud23.js';
 /**
  * What the clipboard can offer.
@@ -10,12 +11,14 @@ import { isAddressRequest } from './lud23.js';
 import { parseBip21, selectBip21Destination, extractLnFallbackParam } from './bip21.js';
 import {
   isSilentPaymentAddress,
+  payableSilentPaymentAddress,
   nativeRailsFromBip21,
   isSparkAddress,
   isArkadeAddress,
   isBolt12Offer,
   isLightningInvoice,
   isLnurl,
+  lnurlDomain,
   isBitcoinAddress,
   isLightningAddress,
   stripWrapperScheme,
@@ -34,9 +37,13 @@ export const MAX_CLIPBOARD_LENGTH = 4096;
  * can actually pay before falling back to the generic preference order.
  * Without this, an Arkade wallet reading bitcoin:?lightning=..&ark=..
  * classifies as a (blocked) Lightning invoice and never reaches the ark
- * leg it pays natively. An http(s) "fallback URL" carrying the LNURL in a
- * `lightning=` query param (LNbits / Fossa ATMs) is reduced to that LNURL,
- * and a `lightning:` / `lnurl:` wrapper is stripped.
+ * leg it pays natively. A plain address stays the answer when the code also
+ * carries a silent payment address: which of the two is paid is up to the
+ * wallet that pays, once it is known (silentPaymentInstead).
+ *
+ * An http(s) "fallback URL" carrying the LNURL in a `lightning=` query param
+ * (LNbits / Fossa ATMs) is reduced to that LNURL, and a `lightning:` /
+ * `lnurl:` wrapper is stripped.
  *
  * @param {string} input
  * @param {string|null} walletType  active wallet type ('spark', 'arkade', 'nwc', 'lnbits') or null
@@ -56,13 +63,34 @@ export function normalizeDestination(input, walletType) {
       if (bip21.address) return { cleaned: bip21.address, bip21 };
     }
     const destination = selectBip21Destination(bip21);
-    return { cleaned: destination ? destination.value : '', bip21 };
+    return { cleaned: asPaid(destination ? destination.value : ''), bip21 };
   }
 
   const lnFallback = extractLnFallbackParam(trimmed);
   if (lnFallback) return { cleaned: lnFallback, bip21: null };
 
-  return { cleaned: stripWrapperScheme(trimmed), bip21: null };
+  return { cleaned: asPaid(stripWrapperScheme(trimmed)), bip21: null };
+}
+
+/**
+ * The silent payment address (`sp=`) of a payment code that a wallet of
+ * `walletType` pays instead of the plain address next to it. '' when there is
+ * none, the wallet cannot pay it, or the code came to anything else, such as
+ * a Lightning invoice.
+ *
+ * @param {object|null} bip21  parseBip21() result
+ * @param {string} type  payment type of the destination the code came to
+ * @param {string|null} walletType  the wallet that pays
+ * @returns {string}
+ */
+export function silentPaymentInstead(bip21, type, walletType) {
+  if (type !== 'bitcoin_address' || !canWalletPay(walletType, 'silent_payment')) return '';
+  return nativeRailsFromBip21(bip21).silentPayment || '';
+}
+
+/** A silent payment address in its one written form; anything else as it is. */
+function asPaid(value) {
+  return payableSilentPaymentAddress(value) || value;
 }
 
 /**
@@ -76,8 +104,10 @@ export function classifyDestination(input, walletType) {
   if (!cleaned) return 'unknown';
   if (isAddressRequest(cleaned)) return 'address_request';
 
-  if (isSilentPaymentAddress(cleaned)) return 'silent_payment';
-  if (isSparkAddress(cleaned)) return 'spark_address';
+  if (isSilentPaymentAddress(cleaned)) {
+    return payableSilentPaymentAddress(cleaned) ? 'silent_payment' : 'unsupported_silent_payment';
+  }
+  if (isSparkAddress(cleaned)) return isSparkPaymentRequest(cleaned) ? 'spark_invoice' : 'spark_address';
   if (isArkadeAddress(cleaned)) return 'arkade_address';
   if (isBolt12Offer(cleaned)) return 'bolt12_offer';
   if (isLightningInvoice(cleaned)) return 'lightning_invoice';
@@ -90,9 +120,9 @@ export function classifyDestination(input, walletType) {
 /**
  * Would this string get somewhere if the user pasted it? Mirrors the Send
  * field's detection set (rails + Nostr identities + payout phone numbers),
- * minus BOLT12 and silent payments (recognized but unpayable - suggesting
- * them would only advertise a dead end), and gated on the same wallet
- * capability check the field enforces.
+ * minus what is recognized but unpayable (BOLT12, a silent payment address
+ * of a later version: suggesting them would only advertise a dead end), and
+ * gated on the same wallet capability check the field enforces.
  *
  * @param {string} text
  * @param {string|null} walletType  the active wallet's, which picks the rail of a BIP-21 URI
@@ -105,23 +135,12 @@ export function isSuggestibleDestination(text, walletType, canPay = (type) => ca
 
   const paymentType = classifyDestination(trimmed, walletType);
   if (paymentType === 'address_request') return true;
-  if (paymentType === 'bolt12_offer' || paymentType === 'silent_payment') return false;
+  if (paymentType === 'bolt12_offer' || paymentType === 'unsupported_silent_payment') return false;
   if (paymentType !== 'unknown') return canPay(paymentType);
 
   const nostrKind = classifyIdentifier(stripWrapperScheme(trimmed));
   if (nostrKind === 'npub' || nostrKind === 'nprofile') return true;
   return !!recognizePhoneNumber(trimmed);
-}
-
-/**
- * Middle ellipsis for showing a destination in one line: enough of both
- * ends to recognise a code, never a wall of characters.
- * @param {string} text
- */
-export function abbreviateDestination(text, { head = 14, tail = 10 } = {}) {
-  const value = (text || '').trim();
-  if (value.length <= head + tail + 1) return value;
-  return `${value.slice(0, head)}…${value.slice(-tail)}`;
 }
 
 /**
@@ -137,7 +156,13 @@ export function offerLabelKey(text, walletType) {
   const trimmed = (text || '').trim();
   switch (classifyDestination(trimmed, walletType)) {
     case 'address_request': return 'Copied address request';
-    case 'lnurl': return 'Copied link';
+    case 'lnurl': return offerDetail(trimmed, walletType) ? 'Copied link' : 'Payment link';
+    case 'bitcoin_address':
+    case 'silent_payment':
+    case 'spark_address':
+    case 'arkade_address':
+      return 'Copied payment address';
+    case 'spark_invoice':
     case 'lightning_invoice': return 'Copied payment request';
     case 'unknown':
       break;
@@ -148,6 +173,18 @@ export function offerLabelKey(text, walletType) {
   if (nostrKind === 'npub' || nostrKind === 'nprofile') return 'Copied Nostr profile';
   if (recognizePhoneNumber(trimmed)) return 'Copied phone number';
   return 'Copied address';
+}
+
+/**
+ * The offer can identify a readable handle or the host of the selected
+ * payment link. Decode locally, never contact the site until the user acts.
+ * Everything else uses its label, including opaque addresses and invoices.
+ * The original clipboard text is kept separately for the actual paste.
+ */
+export function offerDetail(text, walletType) {
+  const { cleaned } = normalizeDestination(text, walletType);
+  if (isLightningAddress(cleaned)) return cleaned;
+  return isLnurl(cleaned) ? lnurlDomain(cleaned) : '';
 }
 
 /** Where the fingerprint of the last offered clipboard text lives. */

@@ -9,25 +9,65 @@
 /* Begin PBXBuildFile section */
 		66CA39DD28F042A9B6DE1101 /* NodeHttp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66CA39DD28F042A9B6DE1103 /* NodeHttp.swift */; };
 		66CA39DD28F042A9B6DE1102 /* NodeSecrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66CA39DD28F042A9B6DE1104 /* NodeSecrets.swift */; };
+		06D0BDB6C2E2105DDD7B77F2 /* OpenWalletControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FD9DB5ACF9C9E5744A45F1A /* OpenWalletControl.swift */; };
+		0DBE15BCA0E840317C3BA0AB /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AAE673D612F751F38A34ED9A /* Localizable.strings */; };
+		2ED22A0C04B5ACD1A2E887C0 /* OpenWalletControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FD9DB5ACF9C9E5744A45F1A /* OpenWalletControl.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
+		343FD84154F632D9667B8957 /* QuickAccessGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCAEC2466F109E242194D4B5 /* QuickAccessGuide.swift */; };
 		36167E05352B23DCDF876BEA /* FileExportPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1698E251AC98CE1CECD0A04 /* FileExportPlugin.swift */; };
-		58034EAA70A9959ED87B02D5 /* WalletAppsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 877FB6A37B65ECD26F1E7313 /* WalletAppsPlugin.swift */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		504EC30D1FED79650016851F /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
+		58034EAA70A9959ED87B02D5 /* WalletAppsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 877FB6A37B65ECD26F1E7313 /* WalletAppsPlugin.swift */; };
+		5D2BF5EF5000CC8F1788E7E5 /* QuickAccessPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCD3EBC58E4ACDC504948FEB /* QuickAccessPlugin.swift */; };
+		9590487C95EEEC02AA40A22E /* WalletShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D5989D0E73F11A26DD02F9F /* WalletShortcuts.swift */; };
+		9D97EB593876394D9666E716 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CFE95D1C0717BA862BB526A /* SceneDelegate.swift */; };
+		9F1F96E7C19478C36EC74C88 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AAE673D612F751F38A34ED9A /* Localizable.strings */; };
 		A084ECDBA7D38E1E42DFC39D /* Pods_App.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */; };
-		ECDC304636B09C53434872A4 /* BuhoBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02A4F3CBAB9A15C818F27B6A /* BuhoBridgeViewController.swift */; };
 		B1C2D3E4F5061728394A5B6C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* PrivacyInfo.xcprivacy */; };
+		BE62C6DDFAFA4CA037FC27E4 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9649177F15CD536766B8DB92 /* Assets.xcassets */; };
+		CF532537FAAFA0D87C4E9CA4 /* WalletControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 611744CFB9DEDAE88F025D73 /* WalletControls.swift */; };
+		D578A84F3A056B4B25E96CD3 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EF45E8DD857672C5FDECA0D9 /* Foundation.framework */; };
+		E08DF5D04DCFB8E331AA6B70 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = F69E26821917250906FDBD31 /* AppShortcuts.strings */; };
+		ECDC304636B09C53434872A4 /* BuhoBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02A4F3CBAB9A15C818F27B6A /* BuhoBridgeViewController.swift */; };
+		F9F2BFD1920905FDDB84E5A8 /* WalletControls.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = D1B925C0DF8AD8BF59E4CCFF /* WalletControls.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		904BA0A4933BDCC956811153 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E9CE2744930EA0FCC47532FF;
+			remoteInfo = WalletControls;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		91A511C0875A73B5311D2210 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F9F2BFD1920905FDDB84E5A8 /* WalletControls.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		66CA39DD28F042A9B6DE1103 /* NodeHttp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeHttp.swift; sourceTree = "<group>"; };
 		66CA39DD28F042A9B6DE1104 /* NodeSecrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeSecrets.swift; sourceTree = "<group>"; };
 		02A4F3CBAB9A15C818F27B6A /* BuhoBridgeViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuhoBridgeViewController.swift; sourceTree = "<group>"; };
+		0CFE95D1C0717BA862BB526A /* SceneDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		2D5989D0E73F11A26DD02F9F /* WalletShortcuts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalletShortcuts.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
+		3C84C370E033F33C4CAF73EA /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -36,15 +76,36 @@
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
+		611744CFB9DEDAE88F025D73 /* WalletControls.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalletControls.swift; sourceTree = "<group>"; };
+		6D3635D33A6B98D2753C47B2 /* es */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
+		877FB6A37B65ECD26F1E7313 /* WalletAppsPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalletAppsPlugin.swift; sourceTree = "<group>"; };
+		94EF80BDDD5DC469E9BABA53 /* de */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		9649177F15CD536766B8DB92 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		99978B2237D1002C5DA20BE2 /* de */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
+		9FD9DB5ACF9C9E5744A45F1A /* OpenWalletControl.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OpenWalletControl.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		AB0CBA0A6EDC10423F7A9C06 /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
 		AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_App.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		AF51FD2D460BCFE21FA515B2 /* Pods-App.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.release.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.release.xcconfig"; sourceTree = "<group>"; };
+		BCD3EBC58E4ACDC504948FEB /* QuickAccessPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuickAccessPlugin.swift; sourceTree = "<group>"; };
 		D1698E251AC98CE1CECD0A04 /* FileExportPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FileExportPlugin.swift; sourceTree = "<group>"; };
-		877FB6A37B65ECD26F1E7313 /* WalletAppsPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalletAppsPlugin.swift; sourceTree = "<group>"; };
+		D1B925C0DF8AD8BF59E4CCFF /* WalletControls.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WalletControls.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		DCAEC2466F109E242194D4B5 /* QuickAccessGuide.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuickAccessGuide.swift; sourceTree = "<group>"; };
+		EF45E8DD857672C5FDECA0D9 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
+		EF773B2904A5A61125739FC7 /* es */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		FB64E16C1989C4E39D58C895 /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		FC68EB0AF532CFC21C3344DD /* Pods-App.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.debug.xcconfig"; path = "Pods/Target Support Files/Pods-App/Pods-App.debug.xcconfig"; sourceTree = "<group>"; };
-		A1B2C3D4E5F60718293A4B5C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		4FD6464F962B330D7AF1E24A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D578A84F3A056B4B25E96CD3 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		504EC3011FED79650016851F /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -60,6 +121,7 @@
 			isa = PBXGroup;
 			children = (
 				AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */,
+				C384304807EDCE9D44D2A272 /* iOS */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -71,6 +133,7 @@
 				504EC3051FED79650016851F /* Products */,
 				7F8756D8B27F46E3366F6CEA /* Pods */,
 				27E2DDA53C4D2A4D1A88CE4A /* Frameworks */,
+				B0E42EC44D3A48EF24F37BC6 /* WalletControls */,
 			);
 			sourceTree = "<group>";
 		};
@@ -78,6 +141,7 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				D1B925C0DF8AD8BF59E4CCFF /* WalletControls.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -99,6 +163,13 @@
 				877FB6A37B65ECD26F1E7313 /* WalletAppsPlugin.swift */,
 				66CA39DD28F042A9B6DE1103 /* NodeHttp.swift */,
 				66CA39DD28F042A9B6DE1104 /* NodeSecrets.swift */,
+				0CFE95D1C0717BA862BB526A /* SceneDelegate.swift */,
+				BCD3EBC58E4ACDC504948FEB /* QuickAccessPlugin.swift */,
+				2D5989D0E73F11A26DD02F9F /* WalletShortcuts.swift */,
+				AAE673D612F751F38A34ED9A /* Localizable.strings */,
+				F69E26821917250906FDBD31 /* AppShortcuts.strings */,
+				9FD9DB5ACF9C9E5744A45F1A /* OpenWalletControl.swift */,
+				DCAEC2466F109E242194D4B5 /* QuickAccessGuide.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -112,6 +183,25 @@
 			name = Pods;
 			sourceTree = "<group>";
 		};
+		B0E42EC44D3A48EF24F37BC6 /* WalletControls */ = {
+			isa = PBXGroup;
+			children = (
+				3C84C370E033F33C4CAF73EA /* Info.plist */,
+				611744CFB9DEDAE88F025D73 /* WalletControls.swift */,
+				9649177F15CD536766B8DB92 /* Assets.xcassets */,
+			);
+			name = WalletControls;
+			path = WalletControls;
+			sourceTree = "<group>";
+		};
+		C384304807EDCE9D44D2A272 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				EF45E8DD857672C5FDECA0D9 /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -123,16 +213,35 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				91A511C0875A73B5311D2210 /* Embed App Extensions */,
 				9592DBEFFC6D2A0C8D5DEB22 /* [CP] Embed Pods Frameworks */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				5277B4FFEDFCA409153CE5F4 /* PBXTargetDependency */,
 			);
 			name = App;
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		E9CE2744930EA0FCC47532FF /* WalletControls */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 53097ACDF6DE9272E116A0BB /* Build configuration list for PBXNativeTarget "WalletControls" */;
+			buildPhases = (
+				3AB8A7165A0ECDD663585136 /* Sources */,
+				4FD6464F962B330D7AF1E24A /* Frameworks */,
+				6CE06DED13B2EB7E735885CE /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = WalletControls;
+			productName = WalletControls;
+			productReference = D1B925C0DF8AD8BF59E4CCFF /* WalletControls.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -157,6 +266,8 @@
 			knownRegions = (
 				en,
 				Base,
+				de,
+				es,
 			);
 			mainGroup = 504EC2FB1FED79650016851F;
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
@@ -164,6 +275,7 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				E9CE2744930EA0FCC47532FF /* WalletControls */,
 			);
 		};
 /* End PBXProject section */
@@ -180,6 +292,17 @@
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 				B1C2D3E4F5061728394A5B6C /* PrivacyInfo.xcprivacy in Resources */,
+				9F1F96E7C19478C36EC74C88 /* Localizable.strings in Resources */,
+				E08DF5D04DCFB8E331AA6B70 /* AppShortcuts.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6CE06DED13B2EB7E735885CE /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BE62C6DDFAFA4CA037FC27E4 /* Assets.xcassets in Resources */,
+				0DBE15BCA0E840317C3BA0AB /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -222,6 +345,15 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		3AB8A7165A0ECDD663585136 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2ED22A0C04B5ACD1A2E887C0 /* OpenWalletControl.swift in Sources */,
+				CF532537FAAFA0D87C4E9CA4 /* WalletControls.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		504EC3001FED79650016851F /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -232,10 +364,24 @@
 				58034EAA70A9959ED87B02D5 /* WalletAppsPlugin.swift in Sources */,
 				66CA39DD28F042A9B6DE1101 /* NodeHttp.swift in Sources */,
 				66CA39DD28F042A9B6DE1102 /* NodeSecrets.swift in Sources */,
+				9D97EB593876394D9666E716 /* SceneDelegate.swift in Sources */,
+				5D2BF5EF5000CC8F1788E7E5 /* QuickAccessPlugin.swift in Sources */,
+				9590487C95EEEC02AA40A22E /* WalletShortcuts.swift in Sources */,
+				06D0BDB6C2E2105DDD7B77F2 /* OpenWalletControl.swift in Sources */,
+				343FD84154F632D9667B8957 /* QuickAccessGuide.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		5277B4FFEDFCA409153CE5F4 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = WalletControls;
+			target = E9CE2744930EA0FCC47532FF /* WalletControls */;
+			targetProxy = 904BA0A4933BDCC956811153 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		504EC30B1FED79650016851F /* Main.storyboard */ = {
@@ -252,6 +398,26 @@
 				504EC3111FED79650016851F /* Base */,
 			);
 			name = LaunchScreen.storyboard;
+			sourceTree = "<group>";
+		};
+		AAE673D612F751F38A34ED9A /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				FB64E16C1989C4E39D58C895 /* en */,
+				99978B2237D1002C5DA20BE2 /* de */,
+				6D3635D33A6B98D2753C47B2 /* es */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		F69E26821917250906FDBD31 /* AppShortcuts.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				AB0CBA0A6EDC10423F7A9C06 /* en */,
+				94EF80BDDD5DC469E9BABA53 /* de */,
+				EF773B2904A5A61125739FC7 /* es */,
+			);
+			name = AppShortcuts.strings;
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */
@@ -403,6 +569,53 @@
 			};
 			name = Release;
 		};
+		9BB2FFE569C1CAC7CF6905E4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 26;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = WalletControls/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = BuhoGO;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.11.0;
+				PRODUCT_BUNDLE_IDENTIFIER = de.mybuho.buhogo.controls;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WALLET_CONTROLS";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		E7C6D83C66B59E68F0003C54 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 26;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = WalletControls/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = BuhoGO;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.11.0;
+				PRODUCT_BUNDLE_IDENTIFIER = de.mybuho.buhogo.controls;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WALLET_CONTROLS";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -420,6 +633,15 @@
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
 				504EC3181FED79650016851F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		53097ACDF6DE9272E116A0BB /* Build configuration list for PBXNativeTarget "WalletControls" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9BB2FFE569C1CAC7CF6905E4 /* Release */,
+				E7C6D83C66B59E68F0003C54 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

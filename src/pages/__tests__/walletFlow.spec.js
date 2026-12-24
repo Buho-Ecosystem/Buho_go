@@ -1,7 +1,10 @@
+import { FIXED_SPARK_INVOICE, OPEN_SPARK_INVOICE, SPARK_RECEIVER } from '../../../scripts/fixtures/sparkRequests.mjs';
+import * as paymentDestination from '../../utils/paymentDestination.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
+import * as sparkPayment from '../../utils/sparkPayment.js';
 import * as bip21Helpers from '../../utils/bip21.js';
 import * as addresses from '../../utils/addressUtils.js';
 import * as metadata from '../../utils/lnurlMetadata.js';
@@ -9,6 +12,7 @@ import * as lnurlPay from '../../utils/lnurlPay.js';
 import { PAY_REQUEST, failed, fakeService, invoiceFor, lnurlPayWith, ok } from '../../utils/__tests__/lnurlPayFixtures.js';
 import * as lnurlWithdraw from '../../utils/lnurlWithdraw.js';
 import * as payingWallets from '../../utils/payingWallets.js';
+import * as clipboardSuggestion from '../../utils/clipboardSuggestion.js';
 import * as walletCapabilities from '../../utils/walletCapabilities.js';
 import * as walletKinds from '../../utils/walletKinds.js';
 import * as paymentMonitor from '../../utils/paymentMonitor.js';
@@ -29,6 +33,7 @@ import * as bitcoinDust from '../../utils/bitcoinDust.js';
 import { trackedSendsFor } from '../../stores/__tests__/openSendsHarness.js';
 import * as nwcReceive from '../../services/nwcReceive.js';
 import { profileInvoiceFixture } from '../../../scripts/fixtures/profileInvoice.mjs';
+import { SILENT_ADDRESS } from '../../../scripts/fixtures/silentPayments.mjs';
 import * as userErrors from '../../utils/userErrors.js';
 import * as refundAddress from '../../utils/refundAddress.js';
 import * as lud18 from '../../utils/lud18.js';
@@ -52,6 +57,7 @@ const deferred = () => {
   return { promise, resolve };
 };
 const component = (dependencies = {}) => evaluate('../Wallet.vue', {
+  '../utils/paymentDestination.js': paymentDestination,
   '../utils/addressUtils.js': addresses,
   '../utils/lnurlMetadata.js': metadata,
   '../utils/lnurlWithdraw.js': lnurlWithdraw,
@@ -65,6 +71,8 @@ const component = (dependencies = {}) => evaluate('../Wallet.vue', {
   '../utils/payAgain.js': payAgain,
   '../utils/contactAddress.js': contactAddress,
   '../utils/payingWallets.js': payingWallets,
+  '../utils/walletCapabilities.js': walletCapabilities,
+  '../utils/clipboardSuggestion.js': clipboardSuggestion,
   '../utils/refundAddress.js': refundAddress,
   '../utils/lud18.js': lud18,
   '../utils/merchantQR.js': merchantQR,
@@ -82,6 +90,36 @@ const component = (dependencies = {}) => evaluate('../Wallet.vue', {
   '../services/paymentNotifications.js': { isInternalRoute: (route) => typeof route === 'string' && route.startsWith('/') && !route.startsWith('//') },
   ...dependencies,
 }).default;
+
+test('the Contacts shortcut opens the address book only when the wallet can leave its current flow', () => {
+  const { methods, computed } = component();
+  const routes = [];
+  const vm = {
+    ...methods,
+    $: { isUnmounted: false },
+    $router: { push: path => routes.push(path) },
+    walletStore: { activeWallet: null },
+    showMenu: true,
+    get openActionWouldInterrupt() { return computed.openActionWouldInterrupt.call(this); },
+  };
+  const open = () => vm.runOpenAction({ kind: 'contacts' });
+  open();
+  vm.walletStore.activeWallet = { id: 'personal' };
+  vm.walletStore.kioskEnabled = true;
+  open();
+  vm.walletStore.kioskEnabled = false;
+  for (const sheet of ['showSendModal', 'showReceiveModal', 'showSendSheet', 'isSendingPayment']) {
+    vm[sheet] = true;
+    open();
+    assert.deepEqual(routes, [], sheet);
+    assert.equal(vm.showMenu, true);
+    assert.equal(vm[sheet], true);
+    vm[sheet] = false;
+  }
+  open();
+  assert.equal(vm.showMenu, false);
+  assert.deepEqual(routes, ['/address-book']);
+});
 
 function balanceHarness() {
   const notices = [];
@@ -1720,13 +1758,71 @@ test('Pay with: on-chain sends are the paying Spark wallet\'s, not the active on
   // Pay again: its own link, waiting for the withdrawal's id.
   const [link] = sent.links;
   assert.deepEqual({ ...link, payAgain: { ...link.payAgain, proof: undefined } }, {
-    amountSats: 5000, transactionId: 'req-1', walletId: 'personal',
+    amountSats: 5000, transactionId: 'req-1', walletId: 'personal', contactId: null,
     payAgain: { address: 'bc1qxyz', addressType: 'bitcoin', amountSats: 5000, payout: null, proof: undefined },
   });
   assert.ok(link.payAgain.proof.includes('req-1'));
   assert.equal(vm.sendingWalletId, null);
   assert.equal(store.activeWalletId, 'hub');
   assert.deepEqual(callsTo(calls, 'reconcileSpark'), [['*', 'reconcileSpark', ['personal'], 'user']]);
+});
+
+test('a silent payment address is paid on-chain by a Spark wallet, and History names the contact it belongs to', async () => {
+  // The open wallet cannot pay it: the first Spark wallet does.
+  const { vm, calls, sent } = payingHarness({ active: 'hub' });
+  vm.addressBookStore.findContactByAddress = address => (address === SILENT_ADDRESS ? { id: 'maria', name: 'Maria', address } : null);
+  await vm.onPaymentDetected({ type: 'silent_payment', data: SILENT_ADDRESS });
+  assert.equal(vm.sendingWalletId, 'biz');
+  assert.equal(vm.isSparkL1Payment, true, 'the speed panel is the Bitcoin address\'s own');
+  assert.deepEqual(vm.payingWalletEntries.filter(wallet => wallet.usable).map(wallet => wallet.type), ['spark', 'spark'], 'no other wallet is offered');
+  assert.equal(vm.paymentSheetProps.recipient.name, 'Maria');
+  const { networkLabel, addressLabel, address } = vm.paymentSheetProps.details;
+  assert.deepEqual([networkLabel, addressLabel, address], ['Bitcoin', 'Silent payment address', SILENT_ADDRESS]);
+
+  vm.l1Fee = { ready: true, speed: 'medium', feeQuoteId: 'q', totalFeeSats: 120, insufficient: false };
+  const monitored = [];
+  vm._monitorL1Withdrawal = (...args) => monitored.push(args);
+  await quietly(() => vm.executeSparkL1Withdrawal(5000));
+  assert.deepEqual(callsTo(calls, 'withdrawToL1'), [['biz', 'withdrawToL1', SILENT_ADDRESS, 5000]]);
+  assert.deepEqual(monitored, [['req-1', 'biz', 'maria']]);
+  const [link] = sent.links;
+  assert.deepEqual([link.contactId, link.transactionId, link.payAgain.addressType], ['maria', 'req-1', 'silent_payment']);
+});
+
+test('a code with a plain and a silent address: the wallet that pays decides, and its amount stays fixed', async () => {
+  const BTC = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
+  const code = `bitcoin:${BTC}?amount=0.0004&sp=${SILENT_ADDRESS}`;
+  const bip21 = bip21Helpers.parseBip21(code);
+  for (const [active, paid] of [['biz', SILENT_ADDRESS], ['ark', BTC]]) {
+    const { vm } = payingHarness({ active, funds: { ...PAY_FUNDS, ark: 90_000 }, deps: { '../utils/bip21.js': bip21Helpers } });
+    await vm.onPaymentDetected({ type: 'bitcoin_address', data: BTC, bip21 });
+    assert.equal(vm.sendingWalletId, active);
+    assert.equal(vm.pendingPayment.bitcoinAddress, paid, active);
+    assert.equal(vm.pendingPayment.fixedAmountSats, 40_000);
+  }
+  // Spark is open but short of the amount: another wallet can still pay the plain address.
+  const short = payingHarness({ active: 'biz', funds: { ...PAY_FUNDS, biz: 100, personal: 100, ark: 90_000 }, deps: { '../utils/bip21.js': bip21Helpers } });
+  const read = clipboardSuggestion.normalizeDestination(code, 'spark');
+  await short.vm.onPaymentDetected({ type: clipboardSuggestion.classifyDestination(code, 'spark'), data: read.cleaned, bip21: read.bip21 });
+  assert.deepEqual([short.vm.sendingWalletId, short.vm.pendingPayment.bitcoinAddress], ['ark', BTC]);
+  const { vm } = payingHarness({ deps: { '../utils/bip21.js': bip21Helpers } });
+  // Without a plain address, a wallet still takes its own free way when the code has one.
+  const native = bip21Helpers.parseBip21(`bitcoin:?sp=${SILENT_ADDRESS}&spark=${SPARK_RECEIVER}&ark=ark1qqelabc`);
+  const alone = { type: 'silent_payment', data: SILENT_ADDRESS, bip21: native };
+  assert.deepEqual(['spark', 'arkade', 'nwc'].map(type => vm.preferNativeBip21Rail(alone, type).type), ['spark_address', 'arkade_address', 'silent_payment']);
+  // A Lightning invoice in the same code still comes first.
+  const lightning = { type: 'lightning_invoice', data: 'inv-1000', bip21 };
+  assert.equal(vm.preferNativeBip21Rail(lightning, 'spark'), lightning);
+});
+
+test('without a Spark wallet a silent payment address opens no sheet and says to use another wallet', async () => {
+  const { vm, calls } = payingHarness({ wallets: PAY_WALLETS.filter(wallet => wallet.type !== 'spark'), active: 'ark' });
+  const said = [];
+  vm.failSendResolution = message => said.push(message);
+  await vm.onPaymentDetected({ type: 'silent_payment', data: SILENT_ADDRESS });
+  assert.deepEqual(said, ['This payment needs a different wallet.']);
+  assert.ok(!vm.showSendSheet);
+  assert.deepEqual(callsTo(calls, 'withdrawToL1'), []);
 });
 
 test('Pay with: an on-chain withdrawal is monitored by the wallet that submitted it', async () => {
@@ -2422,6 +2518,54 @@ test('the Home strip pays a copied phone number it can place, and hands one vali
 });
 
 
+test('Spark invoice handoffs keep the signed request, amount, payer and final route check', async () => {
+  const fixed = FIXED_SPARK_INVOICE;
+  const free = OPEN_SPARK_INVOICE;
+  for (const [type, invoice, requested] of [['spark_invoice', fixed, 500], ['spark_address', free, 750]]) {
+    const { vm, store } = payingHarness({ active: 'hub', deps: {
+      '../utils/sparkPayment.js': sparkPayment, '../utils/bip21.js': bip21Helpers,
+    } });
+    const data = type === 'spark_invoice' ? { sparkInvoice: invoice } : { data: invoice, bip21: bip21Helpers.parseBip21('bitcoin:?amount=0.0000075&spark=' + invoice) };
+    await vm.onPaymentDetected({ type, ...data, sendingWalletId: 'biz' });
+    assert.equal(vm.pendingPayment.sparkInvoice, invoice);
+    assert.equal(vm.pendingPayment.sparkAddress, SPARK_RECEIVER);
+    assert.equal(vm.getFixedPaymentSats(), requested);
+    assert.equal(vm.sendingWalletId, 'biz');
+    assert.equal(store.activeWalletId, 'hub');
+    const seen = [];
+    vm.brantaReview = () => ({ assertPrepared: (payment, route) => seen.push([payment, route]) });
+    store.ensureSparkConnected = async id => ({
+      getSparkAddress: async () => null,
+      fulfillSparkInvoice: async (value, args) => {
+        assert.equal(id, 'biz');
+        assert.equal(value, invoice);
+        assert.equal(args.amountSats, invoice === fixed ? null : requested);
+        assert.equal(args.idempotencyKey, 'attempt');
+        args.onPreparedRoute({ kind: 'sparkInvoice', value });
+        return { status: 'completed' };
+      },
+    });
+    await vm.sendSparkPayment(requested, null, null, 'biz', null, vm.pendingPayment, { key: 'attempt' });
+    assert.deepEqual(seen, [[vm.pendingPayment, { kind: 'sparkInvoice', value: invoice }]]);
+  }
+});
+
+test('a Spark request cannot fall back to an address or override an incompatible QR amount', async () => {
+  for (const data of [
+    { type: 'spark_invoice', data: SPARK_RECEIVER },
+    { type: 'spark_invoice', data: FIXED_SPARK_INVOICE, bip21: bip21Helpers.parseBip21('bitcoin:?amount=0.0000075&spark=' + FIXED_SPARK_INVOICE) },
+  ]) {
+    const { vm } = payingHarness({ deps: {
+      '../utils/sparkPayment.js': sparkPayment, '../utils/bip21.js': bip21Helpers,
+    } });
+    vm.showSendModal = true;
+    await vm.onPaymentDetected(data);
+    assert.ok(vm.sendResolveError);
+    assert.equal(vm.pendingPayment, null);
+    assert.equal(vm.showSendSheet, false);
+  }
+});
+
 test('payment details preserve the signed Spark invoice while the main card stays simple', () => {
   const { vm, options } = payingHarness();
   vm.resolveWalletBrand = () => null;
@@ -2715,4 +2859,62 @@ test('a node paying an address shows the limit for the largest invoice a payout 
   const ceiling = lnurlPay.payoutCeilingSats(20000);
   assert.deepEqual(options.computed.paymentSheetProps.call(vm).feeEstimate,
     { sats: 200, isEstimating: false, isLimit: true, payoutSats: ceiling - 20000 + Math.ceil(ceiling / 100) });
+});
+
+test('activity keeps human messages and handles, never a receiving address or encoded memo', () => {
+  const { activityTitle, isRawPaymentIdentifier } = paymentDestination;
+  for (const address of ['To bc1qcr8te4…8z306fyu', 'spark1pgss…uc489gg2', 'ark1qq4hfs…vrq8d3lt',
+    'lightning:LNURL1DP68GURN8GHJ7', 'lnbc2500u1example', 'bitcoin:bc1qexample?amount=1', 'To 1BoatSLR…ETtpyT']) {
+    assert.equal(isRawPaymentIdentifier(address), true, address);
+    assert.deepEqual(activityTitle({ address, message: address }, t), { full: 'Bitcoin sent', kind: 'generic' });
+    assert.deepEqual(activityTitle({ address, message: 'Lunch' }, t), { full: 'Lunch', kind: 'message' });
+  }
+  assert.equal(activityTitle({ address: 'maya@coffee.example' }, t).full, 'maya@coffee.example');
+  assert.equal(activityTitle({ address: 'me@coffee.example', incoming: true }, t).full, 'Bitcoin received');
+});
+
+test('the receipt is scoped to the payer and the outgoing leg, pending always opens History', () => {
+  const { paymentFollowup, followupLocation } = paymentDestination;
+  const walletId = 'personal';
+  for (const walletType of ['spark', 'arkade', 'lnbits', 'nwc']) {
+    const hashBased = ['lnbits', 'nwc'].includes(walletType);
+    const followup = paymentFollowup({ walletId, walletType, result: { id: 'tx/1', payment_hash: 'abc' } });
+    assert.deepEqual(followupLocation(followup, false), {
+      path: hashBased ? '/transaction/abc' : '/transaction/tx%2F1', query: { wallet: walletId, direction: 'outgoing' },
+    });
+    assert.deepEqual(followupLocation(followup, true), {
+      path: '/transactions', query: { wallet: walletId, payment: hashBased ? 'abc' : 'tx/1' },
+    });
+  }
+  for (const result of [{}, { preimage: 'abc', id: 'ABC' }, { id: 'lightning:LNURL1DP68GURN8GHJ7' }]) {
+    const followup = paymentFollowup({ walletId, walletType: 'spark', result });
+    assert.deepEqual(followupLocation(followup, false), { path: '/transactions', query: { wallet: walletId } });
+  }
+  assert.equal(paymentFollowup({ result: { id: 'abc' } }), null);
+});
+
+test('a pending History link finds only its outgoing row in the paying wallet', () => {
+  const history = evaluate('../TransactionHistory.vue', { '../utils/paymentDestination.js': paymentDestination }).default;
+  const sent = { type: 'outgoing', id: 'same', walletId: 'personal', status: 'pending' };
+  const vm = {
+    requestedPayment: 'same', requestedWallet: 'personal', initialWalletId: 'reserve',
+    filteredTransactions: [{ ...sent, type: 'incoming' }, { ...sent, walletId: 'reserve' }, sent], $t: t,
+  };
+  assert.equal(history.computed.historyWalletId.call(vm), 'personal');
+  assert.equal(history.computed.focusedPayment.call(vm), sent);
+  assert.equal(history.methods.resolveTxTitle.call(vm, sent).kind, 'status');
+  vm.filteredTransactions.pop();
+  assert.equal(history.computed.focusedPayment.call(vm), null);
+});
+
+test('an LNbits receipt finds the sending leg before provider directions are normalized', async () => {
+  const details = evaluate('../TransactionDetails.vue', { pinia: { mapState: () => ({}) } }).default;
+  const getTransactions = async () => [{ id: 'same', type: 'receive' }, { id: 'same', type: 'send' }];
+  const vm = {
+    $route: { query: { direction: 'outgoing' } },
+    walletStore: { providers: { payer: { getTransactions } } },
+    normalizeForDetails: tx => tx,
+  };
+  await details.methods.fetchLNBitsTransaction.call(vm, 'same', 'payer');
+  assert.equal(vm.transaction.type, 'send');
 });

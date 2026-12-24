@@ -1,5 +1,5 @@
 // Shared scanned/pasted confirmation in the real Vue app. All network and SDKs
-// are fixtures; no funds move. Start pnpm dev --port 9013, then run this file.
+// are fixtures; no funds move. Start npx quasar dev --port 9013, then run this file.
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -245,11 +245,9 @@ try {
       } else assert.equal(await displayedSats(), '500');
       await page.waitForFunction(() => document.querySelector('.sheet-card .fee-row-value')?.textContent.trim().startsWith('Free'));
       assert.ok(await page.evaluate(target => (window.__matrixSparkQuotes || []).some(quote => quote.request === target), request), 'Free follows an actual SDK preparation call');
-      assert.equal((await sheet().locator('.recipient-name').innerText()).trim(), 'Bitcoin payment');
-      assert.ok(!(await sheet().locator('.recipient-cell').innerText()).includes(request));
-      assert.ok(!(await sheet().locator('.recipient-cell').innerText()).includes(request.slice(0, 17)), 'encoded Spark destinations stay in details');
-      // Where the money goes: the address by its start and end, the whole of it in details.
-      assert.equal((await sheet().locator('.recipient-addr').innerText()).trim(), `${sparkAddress.slice(0, 10)}…${sparkAddress.slice(-8)}`);
+      assert.equal(await sheet().locator('.amount-destination .recipient-info').count(), 1);
+      assert.equal(await sheet().locator('.recipient-cell').count(), 0);
+      assert.ok(!(await sheet().innerText()).includes(sparkAddress.slice(0, 10)), 'Spark destinations stay in details');
       await details(request, request === sparkAddress ? /Network\s+Spark[\s\S]*Address/ : /Network\s+Spark[\s\S]*Payment request/);
       await shot(request === sparkAddress ? '05-spark-address' : '06-spark-invoice'); await cancel();
     }
@@ -257,10 +255,10 @@ try {
 
   await step('Bitcoin BIP21 uses prepared per-wallet SDK quotes and preserves selected amount', async () => {
     await open(`bitcoin:${bitcoin}?amount=0.00005`); assert.equal(await displayedSats(), '5000');
-    assert.equal((await sheet().locator('.recipient-name').innerText()).trim(), 'Bitcoin payment');
+    assert.equal(await sheet().locator('.amount-destination .recipient-info').count(), 1);
     await sheet().locator('.onchain-panel .speed-card').first().waitFor();
     assert.match(await sheet().locator('.onchain-panel .summary').innerText(), /40/);
-    assert.equal((await sheet().locator('.recipient-addr').innerText()).trim(), `${bitcoin.slice(0, 10)}…${bitcoin.slice(-8)}`, 'a pasted address shows its start and end on the review');
+    assert.ok(!(await sheet().innerText()).includes(bitcoin.slice(0, 10)), 'on-chain destinations stay in details');
     await details(bitcoin, /Network\s+Bitcoin/);
     assert.equal(await sheet().locator('.onchain-panel .speed-card').first().isVisible(), true);
     assert.equal(await sheet().locator('.onchain-panel .summary').isVisible(), true);
@@ -421,11 +419,11 @@ try {
     await page.evaluate(async () => {
       await document.querySelector('#q-app').__vue_app__.config.globalProperties.$router.push('/kiosk-mode');
     });
-    await page.locator('.id-large-title').waitFor();
+    await page.locator('.kiosk-owner').waitFor();
     await page.evaluate(() => {
-      let component = document.querySelector('.id-large-title').__vueParentComponent;
+      let component = document.querySelector('.kiosk-owner').__vueParentComponent;
       while (component && component.type.name !== 'KioskModePage') component = component.parent;
-      component.proxy.introOpen = false; component.proxy.pinSheet = 'change';
+      component.proxy.introOpen = false; component.proxy.pinSheetOpen = true;
     });
     const pin = page.locator('.kps-card'); await pin.waitFor();
     const deleteLabel = await page.evaluate(() => document.querySelector('#q-app').__vue_app__._instance.proxy.$t('Delete'));

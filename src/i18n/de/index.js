@@ -14,6 +14,7 @@ import identities from './identities.js';
 import lnbits from './lnbits.js';
 import nwc from './nwc.js';
 import walletRemoval from './walletRemoval.js';
+import paymentReceipts from './paymentReceipts.js';
 import autoTransfer from './autoTransfer.js';
 import boltCard from './boltCard.js';
 import walletApps from './walletApps.js';
@@ -23,7 +24,18 @@ import tillCodes from './tillCodes.js';
 import kioskPos from './kioskPos.js';
 import settingsLayout from './settingsLayout.js';
 import contacts from './contacts.js';
+import contactDestinations from './contactDestinations.js';
+import sendDestinations from './sendDestinations.js';
+import transferDestinations from './transferDestinations.js';
 export default {
+  ...contactDestinations,
+  "This payment has not appeared in History yet.": "Diese Zahlung ist noch nicht im Verlauf zu sehen.",
+  ...sendDestinations,
+  ...transferDestinations,
+  "Saved Bitcoin address": "Gespeicherte Bitcoin-Adresse",
+  "View receipt": "Beleg ansehen",
+  "View history": "Verlauf ansehen",
+
   ...lightningAddress,
   ...emoji,
   ...brantaReview,
@@ -78,6 +90,7 @@ export default {
   ...lnbits,
   ...nwc,
   ...walletRemoval,
+  ...paymentReceipts,
   ...autoTransfer,
   ...boltCard,
   ...walletApps,
@@ -1020,7 +1033,8 @@ export default {
   "Get the BuhoGO Android app": "BuhoGO Android-App holen",
   "Screen-capture protection runs on the device and is only available in the BuhoGO Android app. Install it from Google Play to keep your screen private.": "Bildschirm-Schutz läuft auf dem Gerät und ist nur in der BuhoGO Android-App verfügbar. Installiere sie aus dem Google Play Store, um deinen Bildschirm privat zu halten.",
   "Haptics are felt through the phone and are only available in the BuhoGO Android app. Install it from Google Play to feel a tap for payments, errors and other key moments.": "Haptik spürst du über das Handy, und sie ist nur in der BuhoGO Android-App verfügbar. Installiere sie aus dem Google Play Store, um bei Zahlungen, Fehlern und anderen wichtigen Momenten ein Tippen zu spüren.",
-  "Quick access puts Send, Receive and Scan QR on your Home screen and in Quick Settings, and is only available in the BuhoGO Android app. Install it from Google Play to open them in one tap.": "Schnellzugriff legt Senden, Empfangen und QR scannen auf deinen Startbildschirm und in die Schnelleinstellungen und ist nur in der BuhoGO Android-App verfügbar. Installiere sie aus dem Google Play Store, um sie mit einem Tippen zu öffnen.",
+  "Quick access lets you open BuhoGO actions from your phone’s Home screen. Use the mobile app to set up shortcuts.": "Mit dem Schnellzugriff öffnest du BuhoGO-Aktionen direkt vom Startbildschirm. Richte die Verknüpfungen in der App ein.",
+  "Could not open Quick access. Try again.": "Der Schnellzugriff konnte nicht geöffnet werden. Versuche es erneut.",
   "Biometric app lock runs on the device and is only available in the BuhoGO Android app. Install it from Google Play to unlock the app with your fingerprint or face.": "Biometrische App-Sperre läuft auf dem Gerät und ist nur in der BuhoGO Android-App verfügbar. Installiere sie aus dem Google Play Store, um die App per Fingerabdruck oder Gesicht zu entsperren.",
   "Learn & Earn is only available in the BuhoGO Android app. Install it from Google Play to complete lessons and earn sats.": "Lernen & Sats sammeln ist nur in der BuhoGO Android-App verfügbar. Installiere sie aus dem Google Play Store, um Lektionen abzuschließen und Sats zu verdienen.",
   "Open Google Play": "Google Play öffnen",
@@ -1041,8 +1055,8 @@ export default {
   "Kiosk needs a wallet that can create Lightning invoices. Add a Spark, LNbits or NWC wallet first.": "Der Kiosk braucht eine Wallet, die Lightning-Rechnungen erstellen kann. Füge zuerst eine Spark-, LNbits- oder NWC-Wallet hinzu.",
   "Arkade pays instantly - on-chain needs a confirmation": "Arkade zahlt sofort - On-Chain braucht eine Bestätigung",
   "Lightning is temporarily unavailable on Arkade wallets. Your Arkade address and Bitcoin address still work, and any other wallet can pay Lightning.": "Lightning ist auf Arkade-Wallets vorübergehend nicht verfügbar. Deine Arkade-Adresse und Bitcoin-Adresse funktionieren weiterhin, und jede andere Wallet kann Lightning zahlen.",
-  "Silent payment": "Silent Payment",
-  "This is a Silent Payment address. BuhoGO cannot pay these yet, so no money was sent. Ask the recipient for a Lightning address, an invoice, or a regular Bitcoin address instead.": "Das ist eine Silent-Payment-Adresse. BuhoGO kann diese noch nicht bezahlen, es wurde kein Geld gesendet. Bitte den Empfänger um eine Lightning-Adresse, eine Rechnung oder eine normale Bitcoin-Adresse.",
+  "Silent payment address": "Silent-Payment-Adresse",
+  "This is a newer kind of silent payment address. BuhoGO cannot pay it yet, so no money was sent. Ask the recipient for another address.": "Das ist eine neuere Art von Silent-Payment-Adresse. BuhoGO kann sie noch nicht bezahlen, es wurde kein Geld gesendet. Bitte den Empfänger um eine andere Adresse.",
   "Offline": "Offline",
   "Use this wallet": "Diese Wallet verwenden",
   "Reconnecting…": "Verbinde neu…",
@@ -1303,6 +1317,7 @@ export default {
   "user@domain.com": "benutzer{'@'}domain.com",
   "Invalid Lightning address format": "Ungültiges Lightning-Adressformat",
   "Invalid Bitcoin address format": "Ungültiges Bitcoin-Adressformat",
+  "Invalid silent payment address format": "Ungültiges Format der Silent-Payment-Adresse",
   "Invalid Bitcoin address": "Ungültige Bitcoin-Adresse",
   "Bitcoin addresses start with bc1, 1, or 3": "Bitcoin-Adressen beginnen mit bc1, 1 oder 3",
   "Switch to Spark wallet to send Bitcoin": "Wechsle zur Spark-Wallet, um Bitcoin zu senden",
@@ -2945,7 +2960,10 @@ export default {
   "Failed to create invoice": "Rechnung konnte nicht erstellt werden",
   "This payment code cannot be read.": "Dieser Zahlungscode kann nicht gelesen werden.",
   "This payment request has expired. Ask for a new one.": "Diese Zahlungsanfrage ist abgelaufen. Bitte um eine neue.",
-  "This payment request is for a token, which BuhoGO does not support.": "Diese Zahlungsanfrage ist für einen Token, den BuhoGO nicht unterstützt.",
+  "This payment request has expired. If a new one does too, check the date and time on your phone.": "Diese Zahlungsanfrage ist abgelaufen. Passiert das auch mit einer neuen, prüfe Datum und Uhrzeit auf deinem Handy.",
+  "The payment request changed. Ask the recipient for a new one.": "Die Zahlungsanfrage hat sich geändert. Bitte den Empfänger um eine neue Anfrage.",
+  "The amounts in this request do not match. Ask the recipient for a new one.": "Die Beträge in dieser Anfrage stimmen nicht überein. Bitte den Empfänger um eine neue Anfrage.",
+  "This request is for a token. Ask the recipient for a Bitcoin payment request.": "Diese Anfrage ist für einen Token. Bitte den Empfänger um eine Zahlungsanfrage für Bitcoin.",
   "This payment request is reserved for a different wallet.": "Diese Zahlungsanfrage ist für eine andere Wallet reserviert.",
   "Unlock your Spark wallet first, then try this payment request again.": "Entsperre zuerst deine Spark-Wallet und versuche die Zahlungsanfrage dann erneut.",
   "This is a one-time payment request, not a lasting address. Pay it and save the contact from the payment screen instead.": "Das ist eine einmalige Zahlungsanfrage, keine dauerhafte Adresse. Bezahle sie und speichere den Kontakt stattdessen im Zahlungsbildschirm.",
@@ -3287,8 +3305,8 @@ export default {
   "Home screen": "Startbildschirm",
   "Added": "Hinzugefügt",
   "Add the {name} tile": "Kachel {name} hinzufügen",
-  "An icon that opens the camera to pay": "Ein Symbol, das die Kamera zum Bezahlen öffnet",
-  "Add Scan QR to the Home screen": "QR scannen zum Startbildschirm hinzufügen",
+  "Where would you like a shortcut?": "Wo möchtest du eine Verknüpfung?",
+  "Add {name} to the Home screen": "{name} zum Startbildschirm hinzufügen",
   "Quick access is off while kiosk mode is on.": "Der Schnellzugriff ist aus, solange der Kiosk-Modus an ist.",
   "Quick access works once you have a wallet.": "Der Schnellzugriff funktioniert, sobald du eine Wallet hast.",
   "Swipe down from the top of the screen and tap a tile to open it. To add one yourself, swipe down twice, tap Edit and drag a BuhoGO tile into place.": "Wische vom oberen Bildschirmrand nach unten und tippe auf eine Kachel, um sie zu öffnen. Um selbst eine hinzuzufügen, wische zweimal nach unten, tippe auf Bearbeiten und zieh eine BuhoGO-Kachel an ihren Platz.",
@@ -3321,6 +3339,16 @@ export default {
   "This photo can't be opened. Choose another one.": "Dieses Foto lässt sich nicht öffnen. Wähle ein anderes.",
   "That code is not a profile or an address. Choose a photo of the code you want to add.": "Dieser Code ist weder ein Profil noch eine Adresse. Wähle ein Foto des Codes, den du hinzufügen möchtest.",
   "That code is not a sign-in code. Choose a photo of the code the website shows.": "Das ist kein Anmelde-Code. Wähle ein Foto des Codes, den die Website zeigt.",
+  "Report a problem": "Problem melden",
+  "Some events may be lost when you close the app. Save a copy now if you need it.": "Wenn du die App schließt, gehen möglicherweise Einträge verloren. Speicher bei Bedarf jetzt eine Kopie.",
+  "Support report": "Supportbericht",
+  "What’s included?": "Was enthält der Bericht?",
+  "Review report": "Bericht ansehen",
+  "Share report": "Bericht teilen",
+  "Report code {code}": "Berichtscode {code}",
+  "Show earlier events": "Frühere Ereignisse anzeigen",
+  "Screens opened and actions taken": "Geöffnete Ansichten und Aktionen",
+  "Could not clear the saved report. Try again.": "Der gespeicherte Bericht konnte nicht gelöscht werden. Versuch es erneut.",
   "Log for support": "Protokoll für den Support",
   "Share log": "Protokoll teilen",
   "Clear log": "Protokoll leeren",

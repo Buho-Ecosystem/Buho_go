@@ -1,7 +1,8 @@
-// Real Vue + Branta 4.4 cryptography. Guardrail, artwork and wallet SDK are
+// Real Vue + Branta 4.8 cryptography. Guardrail, artwork and wallet SDK are
 // local fixtures. No publishing request, funds or external messages.
 // Start the dev server (npm run dev -- --port 9019), then npm run check:branta.
 // Optional BRANTA_BASE_URL/BRANTA_CASE/BRANTA_OUTPUT.
+import { FIXED_SPARK_INVOICE as SPARK_INVOICE } from './fixtures/sparkRequests.mjs';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -18,6 +19,8 @@ const payoutServer = new LnurlServer({ ledger, domain: 'branta-local.example' })
 const INVOICE = ledger.mint({ amountSats: 2400 }).bolt11;
 const OTHER_INVOICE = ledger.mint({ amountSats: 3900 }).bolt11;
 const AMOUNTLESS = bech32.encode('lnbc', bech32.decode(INVOICE, 4096).words, 4096);
+const spark = await brantaFixture({ destinations: [{ value: SPARK_INVOICE, type: 'spark_invoice' }] });
+await spark.verify(SPARK_INVOICE);
 const bolt = await brantaFixture({ destinations: [{ value: INVOICE, type: 'bolt11' }] });
 const bitcoin = await brantaFixture({ destinations: [{ value: ADDRESS, type: 'bitcoin_address' }] });
 await bolt.verify(INVOICE); await bitcoin.verify(proofUri());
@@ -135,10 +138,18 @@ async function open({ answer = () => ({ json: [bolt.wire] }), enabled = true, bi
         // appear. Supply the real SDK read contract as well as prepare/send.
         getInfo: async () => ({ balanceSats: 184250n }),
         getPayment: async ({ paymentId }) => ({ payment: window.__brantaSdkPayments.find(payment => payment.id === paymentId) }),
-        prepareSendPayment: async request => ({ amount: request.amount ?? BigInt(parseLightningInvoice(request.paymentRequest.input).amount || 0), paymentMethod: {
-          type: 'bolt11Invoice', lightningFeeSats: 7, sparkTransferFeeSats: window.__brantaRoute === 'spark' ? 1 : null,
-          invoiceDetails: { invoice: { bolt11: request.paymentRequest.input } },
-        } }),
+        prepareSendPayment: async request => {
+          const input = request.paymentRequest.input;
+          if (input.startsWith('spark1')) {
+            return { amount: 500n, paymentMethod: {
+              type: 'sparkInvoice', fee: 0n, sparkInvoiceDetails: { invoice: input, amount: 500n },
+            } };
+          }
+          return { amount: request.amount ?? BigInt(parseLightningInvoice(input).amount || 0), paymentMethod: {
+            type: 'bolt11Invoice', lightningFeeSats: 7, sparkTransferFeeSats: window.__brantaRoute === 'spark' ? 1 : null,
+            invoiceDetails: { invoice: { bolt11: input } },
+          } };
+        },
         sendPayment: async request => {
           const amount = Number(request.prepareResponse.amount), invoice = request.prepareResponse.paymentMethod.invoiceDetails.invoice.bolt11;
           const paymentId = `branta-${id}-${window.__brantaSends.length + 1}`;
@@ -173,7 +184,21 @@ async function open({ answer = () => ({ json: [bolt.wire] }), enabled = true, bi
   return { context, requests, logs, close: async () => { await context.close(); contexts.delete(context); } };
 }
 try {
-  await step('Real 4.4 match gives a clean review and same-sheet proof with Back and focus restoration', async () => {
+  await step('Spark invoice carries the merchant proof for the exact prepared request', async () => {
+    const scenario = await open({ answer: () => ({ json: [spark.wire] }) });
+    await detect({ type: 'spark_invoice', data: SPARK_INVOICE, rawInput: SPARK_INVOICE });
+    await ready();
+    await sheet().locator('.recipient-verified').waitFor();
+    assert.equal(await rawSats(), 500);
+    assert.equal((await sheet().locator('.recipient-name').innerText()).trim(), MERCHANT);
+    assert.ok(!(await sheet().innerText()).includes('spark1'));
+    await shot('spark-invoice');
+    await showProof();
+    assert.match(await sheet().locator('.branta-verification-details').innerText(), /Kaffeehaus Lindgren/);
+    assert.equal((await sends()).length, 0);
+    await scenario.close();
+  });
+  await step('Real 4.8 match gives a clean review and same-sheet proof with Back and focus restoration', async () => {
     const scenario = await open({ answer: () => ({ json: [bolt.wire], delay: 600 }) });
     await detect(); await ready(); await sheet().locator('.recipient-cell--checking').waitFor(); assert.equal(await primary().isDisabled(), true);
     await sheet().locator('.recipient-verified').waitFor(); assert.equal(await rawSats(), 2400); assert.equal(await amount().inputValue(), '2,400');
@@ -266,9 +291,9 @@ try {
       const unit = (await sheet().locator('.unit-pill').innerText()).trim();
       assert.ok(denomination === 'btc' ? unit === 'BTC' : denomination === 'fiat' ? unit === 'EUR' : bip177 ? unit.includes('₿') : /sats/i.test(unit));
       const fee = await sheet().locator('.fee-row-value').innerText();
-      if (denomination === 'fiat') assert.match(fee, /<.*0\.01.*EUR/); else assert.ok(fee.includes(formatted(7)));
+      if (denomination === 'fiat') assert.match(fee, /<.*€.*0[.,]01|<.*0[.,]01.*€/); else assert.ok(fee.includes(formatted(7)));
       const total = await sheet().locator('.payment-total-row').innerText(); assert.ok(total.includes(formatted(2407)));
-      assert.ok(denomination === 'btc' ? total.includes('BTC') : denomination === 'fiat' ? total.includes('EUR') : bip177 ? total.includes('₿') : /sats/i.test(total));
+      assert.ok(denomination === 'btc' ? total.includes('BTC') : denomination === 'fiat' ? total.includes('€') : bip177 ? total.includes('₿') : /sats/i.test(total));
       await shot(`05-amount-${locale}-${denomination}-${bip177 ? 'bip177' : 'sats'}`); await scenario.close();
     }
     const scenario = await open({ denomination: 'btc', answer: () => ({ json: [] }) }); await detect({ type: 'lightning_invoice', data: AMOUNTLESS, rawInput: AMOUNTLESS }); await ready();
@@ -359,7 +384,7 @@ try {
       await showProof(); await fits(`${locale}: proof`); await shot(`10-large-proof-${locale}`); await scenario.close();
     }
   });
-  assert.deepEqual(errors,[]); console.log('PASS: Branta 4.4 verification, monetary values and saved proof');
+  assert.deepEqual(errors,[]); console.log('PASS: Branta 4.8 verification, monetary values and saved proof');
 } catch (error) {
   console.error(`FAIL at ${stepName}`); console.error(error); if(errors.length)console.error(errors);
   console.error(await page?.evaluate(() => ({ quotes: window.__brantaQuotes, status: window.__brantaWallet?.pendingPayment?.branta?.status,

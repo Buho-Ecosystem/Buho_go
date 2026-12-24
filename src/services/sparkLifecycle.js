@@ -59,6 +59,8 @@ export function createSparkLifecycle({
   deliverReceipt = () => {},
   processDeposits = async () => {},
   onActivity = () => {},
+  /** (walletId): a sync may have found money the operators moved on-chain. */
+  onMovedFunds = () => {},
   now = () => Date.now(),
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (t) => clearTimeout(t),
@@ -145,6 +147,10 @@ export function createSparkLifecycle({
         store.noteSparkNetworkSync?.(r.walletId, r.lastSyncAt);
         setHealth(r, HEALTH.HEALTHY);
         publishCachedBalance(r, gen, 'event');
+        onMovedFunds(r.walletId);
+        break;
+      case 'recoverableFunds':
+        onMovedFunds(r.walletId);
         break;
       case 'paymentSucceeded':
       case 'paymentFailed':

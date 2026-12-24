@@ -30,6 +30,8 @@ export const ADDRESS_TYPES = {
   SPARK: 'spark',
   ARKADE: 'arkade',
   BITCOIN: 'bitcoin',
+  // Paid on the Bitcoin network, but only by a wallet that knows the kind.
+  SILENT_PAYMENT: 'silent_payment',
   // LNURL static pay links (bech32 LNURL1… or LUD-17 lnurlp://…). Stored as
   // its own type for correct send routing, but presented as Lightning in the
   // UI since it ultimately pays over Lightning.
@@ -53,6 +55,7 @@ const INVALID_ADDRESS_MESSAGES = Object.freeze({
   spark: 'Invalid Spark address format',
   arkade: 'Invalid Arkade address format',
   bitcoin: 'Invalid Bitcoin address format',
+  silent_payment: 'Invalid silent payment address format',
   lightning: 'Invalid Lightning address format',
   lnurl: 'Invalid LNURL format',
 })
@@ -760,7 +763,7 @@ export const useAddressBookStore = defineStore('addressBook', {
      *   notes?:     string,
      *   allowWithoutLightningAddress?: boolean,  // see below
      *   paymentAddress?: string,                  // exact resolved/paid destination
-     *   paymentAddressType?: 'lightning'|'spark'|'arkade'|'bitcoin'|'lnurl',
+     *   paymentAddressType?: 'lightning'|'spark'|'arkade'|'bitcoin'|'silent_payment'|'lnurl',
      * }} input
      * @returns {Promise<object>} the newly stored entry
      *

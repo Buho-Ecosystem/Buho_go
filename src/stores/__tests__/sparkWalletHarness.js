@@ -194,6 +194,7 @@ export function createHarness({ evidence = {}, connect = null, storage = {}, exi
     './autoWithdraw': { useAutoWithdrawStore: () => ({ checkAndExecute() {}, async initialize(options) { calls.rulesLoaded.push(options); }, forgetWallet: async (id) => { calls.removedConfigs.push(id); } }) },
     './paymentPreferences.js': { usePaymentPreferencesStore: () => ({ forgetMissing: (ids) => { calls.defaultWalletChecks.push(ids); } }) },
     './exitKit': { useExitKitStore: () => ({ remove: (id) => calls.kitsRemoved.push(id) }) },
+    './movedFunds': { useMovedFundsStore: () => ({ forgetWallet() {} }) },
     './emergencyExit': { useEmergencyExitStore: () => exitStore },
     // The real ledger and tracked send behind every payment the store makes (services/trackedSend).
     './openSends': { useOpenSendsStore: () => openSends },

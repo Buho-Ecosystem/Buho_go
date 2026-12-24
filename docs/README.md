@@ -13,6 +13,8 @@ How each feature works and the rules that keep it right, written for developers 
 | [Nostr Wallet Connect](NWC.md) | Connecting a wallet over NWC (NIP-47), and the rules that keep it honest |
 | [Taking a wallet off this phone](WALLET_REMOVAL.md) | "Remove from this phone" and "Disconnect", never "delete" |
 | [Emergency exit](EMERGENCY_EXIT.md) | Leaving Spark to plain Bitcoin without Spark's help |
+| [Money that took a detour](MOVED_FUNDS.md) | Bringing back what Spark's operators moved to the Bitcoin network |
+| [Breez SDK](BREEZ_SDK.md) | The pinned version, what to check when upgrading it, the partner fee |
 
 ## Payments
 

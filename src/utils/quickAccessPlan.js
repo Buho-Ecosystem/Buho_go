@@ -1,7 +1,7 @@
 /**
  * What the Quick Settings tiles and the launcher shortcuts should show right
  * now (issues #445, #446). Pure: composables/useQuickAccessSync.js gathers the
- * app's state, this decides, services/quickAccess.js carries it to Android.
+ * app's state, this decides, services/quickAccess.js carries it to Android and iOS.
  *
  * The rules:
  * - Both work only with a wallet and outside kiosk mode. Otherwise the tiles
@@ -17,6 +17,7 @@
  * for the action they open. A contact's is `pay-<key>`, see shortcutKeysOf.
  */
 
+import { isRawPaymentIdentifier } from './paymentDestination.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
@@ -26,6 +27,9 @@ const FIXED = Object.freeze([
   { id: 'receive', action: 'receive', icon: 'receive', label: 'Receive' },
   { id: 'send', action: 'send', icon: 'send', label: 'Send' },
 ]);
+
+// The fourth launcher slot stays free for the last person paid.
+const PINNABLE = [...FIXED, { id: 'contacts', action: 'contacts', icon: 'contacts', label: 'Contacts' }];
 
 const CONTACT_PREFIX = 'pay-';
 
@@ -111,10 +115,10 @@ function contactShortcut(contact, key, rank, t) {
  */
 export function planQuickAccess({ hasWallet, kiosk, appLock, lastPaid, contacts, pinned }, t) {
   const available = hasWallet === true && kiosk !== true;
-  const tiles = { available, labels: { send: t('Send'), receive: t('Receive') } };
+  const tiles = { available, labels: { send: t('Send'), receive: t('Receive'), scan: t('Scan QR') } };
 
   if (!available) {
-    const ids = pinned.map((s) => s.id).filter((id) => FIXED.some((f) => f.id === id) || id.startsWith(CONTACT_PREFIX));
+    const ids = pinned.map((s) => s.id).filter((id) => PINNABLE.some((f) => f.id === id) || id.startsWith(CONTACT_PREFIX));
     const message = kiosk ? t('Not available while kiosk mode is on') : t('Set up a wallet in BuhoGO first');
     return { tiles, shortcuts: { menu: [], pinned: [], disabled: ids.length ? [{ ids, message }] : [] } };
   }
@@ -130,9 +134,9 @@ export function planQuickAccess({ hasWallet, kiosk, appLock, lastPaid, contacts,
   const keep = [];
   const removed = [];
   for (const { id } of pinned) {
-    const fixed = FIXED.findIndex((f) => f.id === id);
+    const fixed = PINNABLE.findIndex((f) => f.id === id);
     if (fixed >= 0) {
-      keep.push(fixedShortcut(FIXED[fixed], fixed, t));
+      keep.push(fixedShortcut(PINNABLE[fixed], fixed, t));
     } else if (id.startsWith(CONTACT_PREFIX)) {
       const key = id.slice(CONTACT_PREFIX.length);
       const contact = byKey.get(key);
@@ -151,7 +155,21 @@ export function planQuickAccess({ hasWallet, kiosk, appLock, lastPaid, contacts,
   };
 }
 
-/** The Scan QR shortcut, for "Add to Home screen" in Settings. */
-export function scanShortcut(t) {
-  return fixedShortcut(FIXED[0], 0, t);
+/**
+ * iOS receives just the four menu entries. Imported contacts sometimes use a
+ * payment destination as their name. Keep those out of the system menu, along
+ * with profile URLs, long labels and the rest of the address book.
+ */
+export function iosShortcutMenu(menu) {
+  return menu.flatMap(({ action, shortLabel, contactId }) => {
+    if (action !== 'pay') return [{ action, shortLabel }];
+    if (isRawPaymentIdentifier(shortLabel) || /@|:\/\/|\bnpub1[a-z0-9]{7,}/i.test(shortLabel)) return [];
+    return [{ action, shortLabel, contactId }];
+  });
+}
+
+/** Settings lists actions in reading order, independent of the launcher's rank. */
+export function homeShortcuts(t) {
+  const [scan, receive, send, contacts] = PINNABLE.map((entry, rank) => fixedShortcut(entry, rank, t));
+  return [scan, send, receive, contacts];
 }

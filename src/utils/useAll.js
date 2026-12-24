@@ -36,7 +36,7 @@
  */
 import { supportsWalletType } from './walletKinds.js'
 import { feeReserveSats } from './payingWallets.js'
-import { AMOUNTLESS_INVOICE } from './walletCapabilities.js'
+import { AMOUNTLESS_INVOICE, isPaidOnchain } from './walletCapabilities.js'
 
 export const USE_ALL = Object.freeze({ ALL: 'all', QUOTE: 'quote', RESERVE: 'reserve', KEEP: 'keep', OFF: 'off', NONE: 'none' })
 
@@ -54,7 +54,7 @@ const ADDRESS_OR_LINK = ['lightning_address', 'lnurl', 'lnurl_pay']
  */
 export function useAllPlan({ walletType, destinationType, amountMode, balanceSats }) {
   if (!supportsWalletType(walletType)) return USE_ALL.NONE
-  if (amountMode === 'fixed' || (walletType === 'spark' && destinationType === 'bitcoin')) return USE_ALL.NONE
+  if (amountMode === 'fixed' || (walletType === 'spark' && isPaidOnchain(destinationType))) return USE_ALL.NONE
   if (!Number.isSafeInteger(balanceSats) || balanceSats <= 0) return USE_ALL.OFF
   if ((walletType === 'spark' && destinationType === 'spark') || (walletType === 'arkade' && destinationType === 'arkade')) return USE_ALL.ALL
   if (walletType === 'spark' && destinationType === AMOUNTLESS_INVOICE) return USE_ALL.QUOTE

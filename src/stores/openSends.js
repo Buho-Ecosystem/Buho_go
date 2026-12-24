@@ -4,11 +4,11 @@
  * being closed or ended mid-send (the ledger idiom of stores/emergencyExit).
  * The rules are pure (utils/openSends); the flow is services/trackedSend.
  *
- * Holds no invoice, address book name, note or key: only what recognises the
- * payment again and what it can be looked up by.
+ * Only open records are persisted. Completed receipts stay in memory while
+ * the wallet refreshes its own history.
  */
 import { defineStore } from 'pinia';
-import { OPEN_SEND_STATE, findOpenSend, liveOpenSends, newOpenSend, newSendId } from '../utils/openSends.js';
+import { OPEN_SEND_STATE, findOpenSend, isUnresolvedSend, liveOpenSends, newOpenSend, newSendId } from '../utils/openSends.js';
 
 export const OPEN_SENDS_STORAGE_KEY = 'buhoGO_open_sends_v1';
 /** Where a saved ledger that cannot be read is set aside, for support. */
@@ -31,7 +31,9 @@ function load() {
   if (raw === null) return [];
   let saved = null;
   try { saved = JSON.parse(raw); } catch { /* set aside below */ }
-  if (Array.isArray(saved?.sends)) return liveOpenSends(saved.sends);
+  // A handover interrupted by shutdown has no known outcome either.
+  if (Array.isArray(saved?.sends)) return liveOpenSends(saved.sends).map(record =>
+    record.state === OPEN_SEND_STATE.SENDING ? { ...record, state: OPEN_SEND_STATE.UNKNOWN } : record);
   disk.setItem(OPEN_SENDS_UNREADABLE_KEY, raw);
   disk.removeItem(OPEN_SENDS_STORAGE_KEY);
   console.error('[openSends] set aside a saved ledger that could not be read');
@@ -40,18 +42,20 @@ function load() {
 
 export const useOpenSendsStore = defineStore('openSends', {
   state: () => {
-    try { return { sends: load(), unreadable: false }; }
-    catch { return { sends: [], unreadable: true }; }
+    const shown = { resolved: [], presentation: null };
+    try { return { sends: load(), unreadable: false, ...shown }; }
+    catch { return { sends: [], unreadable: true, ...shown }; }
   },
 
   getters: {
+    receipt: (state) => (id) => state.sends.find(item => item.id === id) || state.resolved.find(item => item.id === id),
     /** Records that still stand, oldest first. */
     live: (state) => liveOpenSends(state.sends),
     /** The live record of exactly this payment, left by an earlier try. */
     find: (state) => (send) => findOpenSend(state.sends, send),
     /** Whether a wallet has a payment of this context that may have been made (Auto-Transfer waits on it). */
     hasOpen: (state) => (walletId, context) => liveOpenSends(state.sends)
-      .some((record) => record.walletId === walletId && record.context === context && ![OPEN_SEND_STATE.REFUSED, OPEN_SEND_STATE.SETTLED].includes(record.state)),
+      .some((record) => record.walletId === walletId && record.context === context && isUnresolvedSend(record)),
   },
 
   actions: {
@@ -63,6 +67,37 @@ export const useOpenSendsStore = defineStore('openSends', {
       } catch {
         throw Object.assign(new Error('PAYMENT_RECORD_UNAVAILABLE'), {neverSent:true});
       }
+    },
+
+    showReceipt(id) {
+      if (!this.receipt(id) || this.presentation?.decide) return false;
+      this.presentation = { id };
+      return true;
+    },
+
+    // One decision for this handover only. No permission is saved with the record.
+    review(record, draft) {
+      if (this.presentation) return false;
+      return new Promise(decide => { this.presentation = { id: record.id, draft, decide }; });
+    },
+
+    dismiss(approved = false) {
+      const active = this.presentation;
+      this.presentation = null;
+      active?.decide?.(approved === true);
+    },
+
+    /**
+     * A removed wallet can no longer be asked how its payments ended, and a
+     * wallet added later has a new id: its records protect nothing more.
+     * Without an id every record goes.
+     */
+    forget(walletId) {
+      const discard = record => !walletId || record?.walletId === walletId || (record?.target.kind === 'wallet' && record.target.value === walletId);
+      if (this.presentation && (discard(this.receipt(this.presentation.id)) || discard(this.presentation.draft))) this.dismiss();
+      this.resolved = this.resolved.filter(record => !discard(record));
+      this.sends = this.sends.filter(record => walletId && record.walletId !== walletId);
+      this._persist();
     },
 
     /**
@@ -112,25 +147,20 @@ export const useOpenSendsStore = defineStore('openSends', {
     // (utils/openSends isOpenSendLive); after the window a repeat is a new payment.
     acknowledgeOnRetry(id) {
       const record = this.sends.find(entry => entry.id === id);
-      if (record) { record.state = OPEN_SEND_STATE.SETTLED; this._persist(); }
+      if (!record || record.state === OPEN_SEND_STATE.SETTLED) return false;
+      record.state = OPEN_SEND_STATE.SETTLED;
+      this._persist();
+      return true;
     },
 
     /** The outcome is known: the record goes. */
-    close(id) {
+    close(id, state, { remember = true } = {}) {
+      const record = this.sends.find(entry => entry.id === id);
+      if (!record) return false;
+      if (remember && state) this.resolved = [{ ...record, state }, ...this.resolved].slice(0, 20);
       this.sends = this.sends.filter((entry) => entry.id !== id);
       this._persist();
-    },
-
-    /**
-     * A removed wallet can no longer be asked how its payments ended, and a
-     * wallet added later has a new id, so its records protect nothing more:
-     * they go (a node's open payment would otherwise stay forever).
-     */
-    forgetWallet(walletId) {
-      const kept = this.sends.filter((entry) => entry.walletId !== walletId);
-      if (kept.length === this.sends.length) return;
-      this.sends = kept;
-      this._persist();
+      return true;
     },
 
     // Saves only over a ledger that was read: while storage is unavailable nothing

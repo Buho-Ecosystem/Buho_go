@@ -33,6 +33,26 @@ const walletOptions = load('../../stores/wallet.js', {
 const shop = load('../shop/PurchaseSheet.vue', { '../../services/nwcPayment.js': nwcPayment, '../../utils/userErrors.js': userErrors, '../../utils/paymentOutcome.js': paymentOutcome, '../../utils/lightningInvoice.js': lightningInvoice }).default;
 const username = load('../Nip05MarketplaceSheet.vue', { '../services/nwcPayment.js': nwcPayment, '../utils/userErrors.js': userErrors, '../utils/paymentOutcome.js': paymentOutcome }).default;
 
+test('external checkout copies the full original code for the shop and username', async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const copied = [];
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true, value: { clipboard: { writeText: async text => copied.push(text) } },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else delete globalThis.navigator;
+  });
+  const paymentRequest = 'lnbc1' + 'x'.repeat(120);
+  const invoice = 'LNBC2' + 'Y'.repeat(120);
+  const vm = { invoice: { invoice, paymentRequest }, external: {} };
+  await shop.methods.copyInvoice.call(vm);
+  await username.methods.copyInvoice.call(vm);
+  clearTimeout(vm.invoiceCopiedTimer);
+  clearTimeout(vm.copyTimer);
+  assert.deepEqual(copied, [paymentRequest, invoice]);
+});
+
 function harness(flow, type = 'nwc', { available = true, failPayment = false, settled = false } = {}) {
   const events = [];
   const wallet = { id: 'selected', name: 'Selected wallet', type };

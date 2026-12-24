@@ -171,8 +171,8 @@
           <!-- Paying from another wallet: the code, and the sheet watching for it. -->
           <div v-if="external.open && invoice" class="claim-external">
             <vue-qrcode :value="invoice.invoice.toUpperCase()" :options="qrOptions" class="claim-qr" />
-            <button type="button" class="claim-code" :aria-label="$t('Copy payment code')" @click="copyInvoice">
-              <span class="claim-code-text">{{ truncatedInvoice }}</span>
+            <button type="button" class="claim-code" @click="copyInvoice">
+              <span class="claim-code-text">{{ $t('Copy payment code') }}</span>
               <Icon :icon="external.copied ? 'tabler:copy-check' : 'tabler:copy'" width="15" height="15" />
             </button>
             <div class="claim-waiting">
@@ -493,11 +493,6 @@ export default {
     secondaryAction() {
       if (this.external.open) return 'back';
       return this.primaryAction === 'get' ? 'external' : '';
-    },
-
-    truncatedInvoice() {
-      const code = this.invoice?.invoice || '';
-      return code.length > 30 ? `${code.slice(0, 18)}…${code.slice(-8)}` : code;
     },
 
     qrOptions() {
@@ -1131,8 +1126,8 @@ body.body--dark .claim-status--muted { background: rgba(255, 255, 255, 0.06); co
   border-radius: 12px;
   background: var(--bg-input);
   color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 12.5px;
+  min-height: 44px;
+  font: 650 14px/1.4 'Manrope', sans-serif;
   text-align: left;
   cursor: pointer;
 }

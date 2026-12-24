@@ -20,6 +20,7 @@ import * as paymentAmountInput from '../../utils/paymentAmountInput.js'
 import * as payingWallets from '../../utils/payingWallets.js'
 import * as paymentOutcome from '../../utils/paymentOutcome.js'
 import * as walletKinds from '../../utils/walletKinds.js'
+import * as contactDisplay from '../../utils/contactDisplay.js'
 import * as walletCapabilities from '../../utils/walletCapabilities.js'
 import * as addressUtils from '../../utils/addressUtils.js'
 import * as nwcPayment from '../../services/nwcPayment.js'
@@ -124,6 +125,9 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, otherP
     '../utils/inAppBrowser.js': { openInAppBrowser() {} },
     '../utils/userErrors': { buildPaymentError: (error) => ({ reason: error.message }), formatInsufficientBalanceBreakdown: () => 'short' },
     './AddressBook/ContactAvatar.vue': {},
+    './AddressBook/ContactPaymentBadge.vue': {},
+    './PaymentAddressSheet.vue': {},
+    '../utils/contactDisplay.js': contactDisplay,
     './SuccessCheckmark.vue': {},
     '../utils/haptics.js': { haptics: { success() {}, warning() {}, error() {} } },
   }
@@ -535,3 +539,37 @@ test('a node payer cannot start a batch above what its channels can send now', a
   assert.equal(h.state.isOverNodeLimit, true, 'two rows of 1000 exceed 1500')
   assert.equal(h.state.canProceedFromAmount, false)
 })
+
+test('a silent payment contact is quoted and paid like a Bitcoin one, and only from a Spark wallet', async (ctx) => {
+  const maria = contact('maria', 'silent_payment', 'sp1-maria')
+  const h = harness(ctx, { provider: { getWithdrawalFeeQuote: async () => tiers('quote', 1900) } })
+  await h.review([maria], 20_000)
+  assert.equal(h.state.batchCost.ready, true)
+  await quiet(() => h.state.startBatch())
+  const { destinationAddress, amountSats, feeAmountSats } = h.paid('withdrawToL1')[0][1]
+  assert.deepEqual([destinationAddress, amountSats, feeAmountSats], ['sp1-maria', 20_000, 1901])
+  assert.equal(h.paid('payLightningAddress').length, 0)
+  for (const type of ['arkade', 'lnbits', 'nwc']) assert.equal(harness(ctx, { type }).state.canSelectContact(maria), false, type)
+})
+
+test('a withdrawal the wallet marks as failed is a failed row, never a paid one', async (ctx) => {
+  const h = harness(ctx, { provider: { getWithdrawalFeeQuote: async () => tiers('quote', 1900), withdrawToL1: async () => ({ requestId: 'request', status: 'failed' }) } })
+  await h.review([contact('ben', 'bitcoin', 'bc1-ben')], 20_000)
+  await quiet(() => h.state.startBatch())
+  assert.deepEqual(h.state.paymentResults.map(row => row.status), ['failed'])
+})
+
+test('duplicate contact names keep independent selection and routine progress icons get spoken labels', (ctx) => {
+  const { state } = harness(ctx);
+  const first = { ...contact('first', 'lightning'), name: 'Maya' };
+  const second = { ...contact('second', 'lightning'), name: ' MAYA ' };
+  state.addressBookStore.entries = [first, second];
+  assert.deepEqual([...state.duplicateIds].sort(), ['first', 'second']);
+  state.toggleContact(first);
+  state.toggleContact(second);
+  state.toggleContact(first);
+  assert.deepEqual(state.selectedContacts.map(c => c.id), ['second']);
+  assert.equal(state.selectedContacts[0].address, second.address);
+  assert.deepEqual(['pending', 'sending', 'success'].map(state.progressLabel), ['Waiting…', 'Sending…', 'Sent']);
+  for (const status of ['failed', 'skipped', 'unconfirmed']) assert.equal(state.progressLabel(status), null);
+});

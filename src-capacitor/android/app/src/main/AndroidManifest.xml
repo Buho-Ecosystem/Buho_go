@@ -35,7 +35,7 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
-        <!-- Quick Settings tiles (issue #445): Send and Receive open BuhoGO on
+        <!-- Quick Settings tiles (issue #445): Send, Receive and Scan QR open BuhoGO on
              that screen through the open link buhogo://open/... (#444). Action
              tiles, never switches; greyed out without a wallet and in kiosk
              mode (QuickAccessState). -->
@@ -58,6 +58,20 @@
             android:exported="true"
             android:icon="@drawable/ic_tile_receive"
             android:label="@string/quick_access_tile_receive"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="false" />
+        </service>
+
+        <service
+            android:name=".ScanTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_scan"
+            android:label="@string/quick_access_tile_scan"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

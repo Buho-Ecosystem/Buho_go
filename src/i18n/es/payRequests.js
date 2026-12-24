@@ -19,5 +19,6 @@ export default {
   // Under "Payment on its way" on the screen after a send (PaymentConfirmation `pending`).
   "It is not confirmed yet. History shows when it has arrived.": "Aún no está confirmado. En el Historial verás cuándo ha llegado.",
   "The wallet didn't answer in time. Nothing was sent.": "La cartera no respondió a tiempo. No se ha enviado nada.",
+  "Some of your Bitcoin isn't ready to send yet. Nothing was sent. Try again in a few minutes.": "Parte de tu Bitcoin aún no se puede enviar. No se ha enviado nada. Vuelve a intentarlo en unos minutos.",
   "This payment is already on its way.": "Este pago ya está en camino.",
 };

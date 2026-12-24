@@ -16,15 +16,17 @@
  *
  * The destination is another wallet on this phone or an address. The
  * payment route follows from the two ends, never from a choice the person
- * makes: Spark to Spark is free, a Bitcoin address goes on-chain, anything
- * else pays over Lightning.
+ * makes: Spark to Spark is free, a Bitcoin address or a silent payment
+ * address goes on-chain, anything else pays over Lightning.
  */
 
-import { canWalletPay, canWalletReceiveLightning } from './walletCapabilities.js';
+import { canWalletPay, canWalletReceiveLightning, isPaidOnchain } from './walletCapabilities.js';
 import { capabilitiesOf } from './nwcWallet.js';
 import { inferWalletType, supportsWalletType } from './walletKinds.js';
+import { bitcoinDustLimit } from './bitcoinDust.js';
 import { FEE_LIMIT_HOLDER, feeLimitHolder } from './payingWallets.js';
-import { classifyDestination, normalizeDestination } from './clipboardSuggestion.js';
+import { classifyDestination, normalizeDestination, silentPaymentInstead } from './clipboardSuggestion.js';
+import { canonicalContactAddress } from './contactAddress.js';
 import { isCounterpartyError } from './errorOrigin.js';
 
 export const DESTINATION_KIND = Object.freeze({
@@ -33,6 +35,7 @@ export const DESTINATION_KIND = Object.freeze({
   SPARK: 'spark',
   ARKADE: 'arkade',
   BITCOIN: 'bitcoin',
+  SILENT_PAYMENT: 'silent_payment',
 });
 
 export const ROUTE = Object.freeze({
@@ -73,7 +76,7 @@ export const PAUSED = Object.freeze({
   DESTINATION_REMOVED: 'destination_removed',
 });
 
-export const OUTCOME = Object.freeze({ SENT: 'sent', SKIPPED: 'skipped', FAILED: 'failed' });
+export const OUTCOME = Object.freeze({ UNKNOWN: 'unknown', SENT: 'sent', SKIPPED: 'skipped', FAILED: 'failed' });
 
 /** Why a destination cannot be used for a wallet's rule. */
 export const DESTINATION_PROBLEM = Object.freeze({
@@ -90,6 +93,7 @@ const KIND_BY_PAYMENT_TYPE = {
   spark_address: DESTINATION_KIND.SPARK,
   arkade_address: DESTINATION_KIND.ARKADE,
   bitcoin_address: DESTINATION_KIND.BITCOIN,
+  silent_payment: DESTINATION_KIND.SILENT_PAYMENT,
 };
 
 // The payment types canWalletPay understands, per destination kind.
@@ -98,6 +102,7 @@ const PAYMENT_TYPE_BY_KIND = {
   [DESTINATION_KIND.SPARK]: 'spark_address',
   [DESTINATION_KIND.ARKADE]: 'arkade_address',
   [DESTINATION_KIND.BITCOIN]: 'bitcoin_address',
+  [DESTINATION_KIND.SILENT_PAYMENT]: 'silent_payment',
 };
 
 const OLD_PAYOUT_KINDS = {
@@ -164,6 +169,8 @@ export function normalizeRule(raw = {}) {
 
 /**
  * Read pasted or scanned text as a destination for a wallet of `walletType`.
+ * The address is a lasting one in its stored form, the same as a contact's:
+ * a mistyped one is refused here, not by every run of the rule.
  * @returns {{ kind: string, address: string }|null} null when it is none of
  *   the kinds a rule can send to (invoices expire, so they are not one)
  */
@@ -171,17 +178,20 @@ export function readDestination(text, walletType) {
   const type = classifyDestination(text, walletType);
   const kind = KIND_BY_PAYMENT_TYPE[type];
   if (!kind) return null;
-  const { cleaned } = normalizeDestination(text, walletType);
-  return cleaned ? { kind, address: cleaned } : null;
+  const { cleaned, bip21 } = normalizeDestination(text, walletType);
+  const silent = silentPaymentInstead(bip21, type, walletType);
+  if (silent) return { kind: DESTINATION_KIND.SILENT_PAYMENT, address: silent };
+  const address = canonicalContactAddress(cleaned, kind);
+  return address ? { kind, address } : null;
 }
 
 /** How a transfer from a wallet of `sourceType` to `destination` travels. */
 export function routeFor(sourceType, destination, destinationWallet = null) {
   if (!supportsWalletType(sourceType)) return null;
+  if (isPaidOnchain(destination?.kind)) return ROUTE.BITCOIN;
   switch (destination?.kind) {
     case DESTINATION_KIND.SPARK: return ROUTE.SPARK;
     case DESTINATION_KIND.ARKADE: return ROUTE.ARKADE;
-    case DESTINATION_KIND.BITCOIN: return ROUTE.BITCOIN;
     case DESTINATION_KIND.WALLET:
       if (!supportsWalletType(inferWalletType(destinationWallet))) return null;
       return sourceType === 'spark' && destinationWallet?.type === 'spark' ? ROUTE.SPARK : ROUTE.LIGHTNING;
@@ -253,8 +263,20 @@ export function transferAmount({ balanceSats, thresholdSats, keepSats = 0, route
 }
 
 /**
+ * What an address paid on-chain takes, in the shape amountLimit reads, or
+ * null for any other destination. The network does not carry less than the
+ * address's dust limit; there is no upper end.
+ */
+export function onchainLimits(destination) {
+  return isPaidOnchain(destination?.kind)
+    ? { minSats: bitcoinDustLimit(destination.address), maxSats: Infinity }
+    : null;
+}
+
+/**
  * Where an amount stands against what a destination takes (`{ minSats,
- * maxSats }`, as utils/lnurlPay.js payRequestLimits reads them), or null
+ * maxSats }`, as utils/lnurlPay.js payRequestLimits or onchainLimits read
+ * them), or null
  * when it is within them or they are not known. `amountSats` is what the
  * rule would move, after its fee reserve.
  *   below_minimum  the rule waits for more: nothing is tried, nothing fails
@@ -362,11 +384,12 @@ export function addEvent(events, event) {
 
 /**
  * A wait the person has to hear about once it has lasted this long: the
- * balance could not be confirmed on every try (#430). A rule that waits for
- * an exchange rate or for more money is fine as it is.
+ * balance could not be confirmed on every try (#430), or there was no
+ * connection to send over. A rule that waits for an exchange rate or for more
+ * money is fine as it is.
  */
 export const STUCK_WAIT_MS = 10 * 60 * 1000;
-const STUCK_WAIT_REASONS = new Set(['balance_unverified']);
+const STUCK_WAIT_REASONS = new Set(['balance_unverified', 'offline']);
 
 /** The newest event is a wait of that kind that has gone on too long. */
 export function isStuckWait(event, now = Date.now()) {
@@ -380,8 +403,8 @@ const BLOCKING = new Set(Object.values(DESTINATION_PROBLEM));
 /**
  * Where a rule stands, for its row and its page:
  *   'attention' its newest transfer failed, it cannot reach its destination
- *               at all, it paused itself after failures, or it has not been
- *               able to check its balance for STUCK_WAIT_MS; `event` says why
+ *               at all, it paused itself after failures, or it has been
+ *               stuck in a wait for STUCK_WAIT_MS; `event` says why
  *   'paused'    switched off (with `reason` when the app switched it off)
  *   'sent'      it moved money; `event` is the newest transfer
  *   'waiting'   on, nothing moved yet
@@ -394,6 +417,7 @@ export function ruleStatus(rule, { now = Date.now() } = {}) {
   if (!rule?.enabled) return { kind: 'paused', reason: rule?.pausedReason || null };
   if (events[0]?.outcome === OUTCOME.SKIPPED && BLOCKING.has(events[0].reason)) return { kind: 'attention', event: events[0] };
   if (isStuckWait(events[0], now)) return { kind: 'attention', event: events[0] };
+  if (newest?.outcome === OUTCOME.UNKNOWN) return { kind: 'attention', event: newest };
   if (newest?.outcome === OUTCOME.FAILED) return { kind: 'attention', event: newest };
   if (newest?.outcome === OUTCOME.SENT) return { kind: 'sent', event: newest };
   return { kind: 'waiting' };

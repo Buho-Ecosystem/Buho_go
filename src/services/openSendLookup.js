@@ -30,7 +30,7 @@ function within(work, ms) {
  * @param {object} walletStore the wallet store: connects the wallet a record names
  * @param {{ waitMs?: number }} [options]
  * @returns {(record: object) => Promise<{ state: string, result?: object }>}
- *   `result` comes with a settled LNbits or NWC payment, in the shape their
+ *   `result` comes with a settled LNbits, LND or NWC payment, in the shape their
  *   own pay call returns, so a try that ends with the earlier payment reads
  *   like any other paid one.
  */
@@ -44,10 +44,11 @@ export function createOpenSendLookup(walletStore, { waitMs = PAYMENT_LOOKUP_WAIT
       if (!record.paymentHash) return UNKNOWN;
       const provider = await walletStore.ensureLndConnected(record.walletId);
       const payment = await provider.outgoingPayment(record.paymentHash);
-      // Not started yet is not never sent until the node had every chance to start it.
+      // Not started yet may still start. Once the node had every chance to,
+      // the payment was not made.
       if (payment.status === 'never_sent') {
-        const settled = Number.isFinite(record.createdAt) && now() >= record.createdAt + NODE_NOT_STARTED_AFTER_MS;
-        return settled ? { state: SEEN.NEVER_SENT } : UNKNOWN;
+        const tooLate = Number.isFinite(record.createdAt) && now() >= record.createdAt + NODE_NOT_STARTED_AFTER_MS;
+        return tooLate ? { state: SEEN.FAILED } : UNKNOWN;
       }
       const state = STATE_OF_STATUS[payment.status] || SEEN.UNKNOWN;
       if (state !== SEEN.SETTLED) return { state };

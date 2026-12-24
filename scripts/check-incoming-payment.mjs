@@ -26,6 +26,8 @@ async function open(theme = 'light') {
   }, theme);
   await page.goto(`${base}/#/wallet`, { timeout: 180000 });
   await page.waitForFunction(() => window.__audit?.app, null, { timeout: 180000 });
+  // The boot files run before the first screen: until it is up, nothing announces a receipt.
+  await page.evaluate(() => window.__audit.app.config.globalProperties.$router.isReady());
   await page.waitForTimeout(1200);
   await page.evaluate((w) => {
     const store = window.__audit.app.config.globalProperties.$pinia._s.get('wallet');

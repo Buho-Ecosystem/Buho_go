@@ -1,4 +1,4 @@
-// Auto-Transfer: rules read as sentences, statuses are a few words, reasons one short sentence (utils/autoTransferCopy.js). Keep the same keys in all three locales.
+// Auto-Transfer rules, statuses and reasons (utils/autoTransferCopy.js).
 export default {
   "{name} didn't answer.": "{name} hat nicht geantwortet.",
   "There was no connection.": "Es gab keine Verbindung.",
@@ -14,6 +14,7 @@ export default {
   "Can't check the balance": "Guthaben kann nicht geprüft werden",
   "Auto-Transfer can't check {name}'s balance": "Auto-Transfer kann das Guthaben von {name} nicht prüfen",
   "Waiting for an exchange rate.": "Wartet auf einen Wechselkurs.",
+  "Some of the balance isn't ready to send yet.": "Ein Teil des Guthabens kann gerade noch nicht gesendet werden.",
   "Too little to move.": "Zu wenig zum Verschieben.",
   "{name} can't pay this destination right now.": "{name} kann dieses Ziel gerade nicht bezahlen.",
   "{name} can't receive payments.": "{name} kann keine Zahlungen empfangen.",
@@ -23,8 +24,6 @@ export default {
   "It would send the money back to {name}.": "Das Geld ginge zurück an {name}.",
   "Choose another destination.": "Wähle ein anderes Ziel.",
   "It didn't go through.": "Sie ist nicht durchgegangen.",
-  "When {wallet} holds more than {threshold}, move everything above {keep} to {destination}.": "Wenn {wallet} mehr als {threshold} enthält, alles über {keep} zu {destination} verschieben.",
-  "When {wallet} holds more than {threshold}, move everything to {destination}.": "Wenn {wallet} mehr als {threshold} enthält, alles zu {destination} verschieben.",
   "Paused after failed tries": "Nach Fehlversuchen pausiert",
   "Couldn't send": "Nicht gesendet",
   "Moved {amount} · {when}": "{amount} verschoben · {when}",
@@ -34,8 +33,6 @@ export default {
   "Paused: where it sent is no longer on this phone.": "Pausiert: Das Ziel ist nicht mehr auf diesem Telefon.",
   "Waited": "Gewartet",
   "Auto-Transfer paused · {name}": "Auto-Transfer pausiert · {name}",
-  "Auto-Transfer couldn't send to {name}": "Auto-Transfer konnte nicht an {name} senden",
-  "Couldn't send to {name}": "Senden an {name} fehlgeschlagen",
   "{amount} stays in {name}.": "{amount} bleiben in {name}.",
   "Auto-Transfer can't send from {name}": "Auto-Transfer kann nicht von {name} senden",
   "Can't send to {name}": "Kann nicht an {name} senden",

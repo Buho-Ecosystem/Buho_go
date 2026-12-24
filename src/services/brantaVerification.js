@@ -26,7 +26,7 @@ export const brantaBindingKey = (context, target) => JSON.stringify([context, ta
 
 /** One original payment request; changing its selected route never clears a tamper result. */
 export function createBrantaVerification({
-  verify = checkWithBranta, environment = BRANTA_ENVIRONMENT, now = Date.now,
+  verify = checkWithBranta, sparkInvoice = null, environment = BRANTA_ENVIRONMENT, now = Date.now,
   holdMs = BRANTA_HOLD_MS, timeoutMs = BRANTA_LOOKUP_TIMEOUT_MS, onChange = () => {},
 } = {}) {
   let generation = 0, binding = 0, original = '', startedAt = 0, controller, deadline, releaseCancel, task
@@ -45,7 +45,7 @@ export function createBrantaVerification({
     controller = new AbortController()
     const signal = controller.signal, ticket = generation, request = original
     pending = true
-    const lookup = Promise.resolve().then(() => verify({ qrText: request, signal, environment, fresh })).then(result => {
+    const lookup = Promise.resolve().then(() => verify({ qrText: request, sparkInvoice, signal, environment, fresh })).then(result => {
       if (ticket !== generation || signal.aborted) return
       raw = { ...result, checkedAt: Number.isFinite(result?.checkedAt) ? result.checkedAt : now() }
       if (result?.status === 'tampered') { tampered = true; publish({ status: BRANTA_STATUS.TAMPERED }) }
@@ -67,6 +67,7 @@ export function createBrantaVerification({
     stale() { invalidated = true },
     get tampered() { return tampered },
     get original() { return original },
+    sparkInvoice,
     async bind(target, context, { refresh = false } = {}) {
       if (tampered) return publish({ status: BRANTA_STATUS.TAMPERED })
       if (!original) return publish({ status: BRANTA_STATUS.NONE })
@@ -122,7 +123,10 @@ export function brantaTargetFor(payment, { walletId = '', walletType = '', amoun
   if (!request) return null
   if (walletType === 'spark') {
     const prepared = route && route.payment === payment && route.walletId === walletId && route.request === request && route.amount === amount
-    return prepared ? route.target : null
+    if (!prepared) return null
+    if (payment.sparkInvoice && (route.target?.kind !== 'sparkInvoice'
+      || !sameBrantaDestination(route.target.value, payment.sparkInvoice))) return null
+    return route.target
   }
   return payment.invoice ? { kind: 'lightning', value: payment.invoice.replace(/^lightning:/i, '') } : null
 }
@@ -165,7 +169,7 @@ export function createBrantaReview(host, { createSession = createBrantaVerificat
   const target = payment => brantaTargetFor(payment, facts())
   const context = payment => {
     const { walletId, amount } = facts()
-    return JSON.stringify([brantaLookupText(payment), walletId, amount, !!host.enabled()])
+    return JSON.stringify([brantaLookupText(payment), payment.sparkInvoice, walletId, amount, !!host.enabled()])
   }
   const stopped = payment => { payment.brantaMismatch = true; payment.branta = { status: TAMPERED }; return payment.branta }
   const refuse = (message, reason) => Object.assign(new Error(message), { code: PAYMENT_REVIEW_REQUIRED, reason })
@@ -192,11 +196,12 @@ export function createBrantaReview(host, { createSession = createBrantaVerificat
     }
     const input = brantaLookupText(payment)
     if (!input) return Promise.resolve({ status: NONE })
-    if (owner !== payment || session?.original !== input) {
+    const sparkInvoice = payment.sparkInvoice || null
+    if (owner !== payment || session?.original !== input || session.sparkInvoice !== sparkInvoice) {
       // A route prepared for this payment before its first lookup still counts.
       dropSession()
       owner = payment
-      session = createSession({ onChange: answer => {
+      session = createSession({ sparkInvoice, onChange: answer => {
         if (!live(payment)) return
         if (answer.status === TAMPERED) payment.brantaMismatch = true
         if (JSON.stringify(payment.branta) !== JSON.stringify(answer)) payment.branta = answer
@@ -281,7 +286,7 @@ export function createBrantaReview(host, { createSession = createBrantaVerificat
       // The actual prepared rail changed after review. Do not debit or keep
       // the earlier business claim; the next explicit confirmation reviews it.
       const { walletId, amount } = facts()
-      setRoute(payment, { walletId, amount, request: payment.invoice, target: prepared })
+      setRoute(payment, { walletId, amount, request: payment.sparkInvoice || payment.invoice, target: prepared })
       payment.branta = { status: NONE }
       accepted = { payment, verification: null }
       throw refuse('Review the recipient before sending', 'unavailable')

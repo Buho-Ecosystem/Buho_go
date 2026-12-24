@@ -31,7 +31,8 @@ Only what the user chose to pay, recorded by the main send flow at send time
 - a reusable pay link (LUD-11, `disposable: false`), the link that was paid;
 - a Spark or Arkade address;
 - a Bitcoin (on-chain) address, typed, pasted or from a code that carries
-  only the address. Reusing it is the user's choice, as when typing it again.
+  only the address. Reusing it is the user's choice, as when typing it again;
+- a silent payment address, which is made to be reused.
 
 Never: an invoice, a Spark invoice, a payment code that names one order (an
 amount, a Lightning invoice or offer, a native `spark=`/`ark=` address, a
@@ -43,7 +44,11 @@ transfers between own wallets, Auto-Transfer and purchases.
 An on-chain send has no address stamp to be matched by, so its record is
 queued on its own with the id the send returned (Spark: the withdrawal id;
 Arkade: the transaction id) and waits for exactly that payment; the History
-row keeps its "Bitcoin sent" title.
+row keeps its "Bitcoin sent" title unless the address belongs to a saved
+contact, whose name the same record then brings. The receipt reads where the
+money went from the wallet's own record (`paidAddress` in
+`TransactionDetails.vue`): that is shown to check, and never paid again or
+saved unless a record above exists.
 
 The amount is the amount the user entered: what the recipient was sent, not
 the fee-inclusive total. Every on-chain send, Arkade's included, now adds its
@@ -81,7 +86,7 @@ swipe leaves out because that link can be stamped by time alone.
 ## Checks
 
 - Unit: `payAgain`, `transactionMetadata` (proof only), `usePayContact`, `paymentFlow`, `recipientPayments`, `walletFlow` (record, exclusions, sheet).
-- Browser: `node scripts/check-pay-again.mjs` against `pnpm dev --port 9036` (or `PAY_AGAIN_BASE_URL`): which rows slide, a short swipe springs back, a full swipe and the Details row open the sheet in place with the last amount and the slide, and closing it leaves the screen where it was, light, dark and German. A first run right after the dev server starts can time out waiting for History; run it again.
+- Browser: `node scripts/check-pay-again.mjs` against `npx quasar dev --port 9036` (or `PAY_AGAIN_BASE_URL`): which rows slide, a short swipe springs back, a full swipe and the Details row open the sheet in place with the last amount and the slide, and closing it leaves the screen where it was, light, dark and German. A first run right after the dev server starts can time out waiting for History; run it again.
 - Device: that each wallet type's payments get the record (the ids line up; Arkade's on-chain id is unverified), Android's back-gesture edge.
 
 Screens: `docs/images/pay-again/`, from `scripts/check-pay-again.mjs`.

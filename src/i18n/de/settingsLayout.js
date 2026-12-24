@@ -19,7 +19,7 @@ export default {
   "Optional backup. An encrypted copy of your wallets and identity in your Google Drive.": "Optionales Backup. Eine verschlüsselte Kopie deiner Wallets und deiner Identität in deinem Google Drive.",
   "Out of date": "Veraltet",
   "Payments to your contacts start from the default wallet. The transaction report is a PDF, CSV or XML file for your accountant.": "Zahlungen an deine Kontakte starten in der Standard-Wallet. Der Zahlungsbericht ist eine PDF-, CSV- oder XML-Datei für deine Buchhaltung.",
-  "Quick access opens Send, Receive or Scan QR in one tap from outside the app.": "Schnellzugriff öffnet Senden, Empfangen oder QR scannen mit einem Tippen von außerhalb der App.",
+  "Quick access opens Scan QR, Send, Receive or Contacts in one tap.": "Mit dem Schnellzugriff öffnest du QR scannen, Senden, Empfangen oder Kontakte mit einem Tippen.",
   "Saved today": "Heute gesichert",
   "Saved {date}": "Gesichert {date}",
   "Spark and Arkade wallets live on this phone, and their recovery words bring them back. NWC and LNbits wallets are connected: they live with their provider.": "Spark- und Arkade-Wallets liegen auf diesem Handy, ihre Wiederherstellungswörter holen sie zurück. NWC- und LNbits-Wallets sind verbunden: Sie liegen bei ihrem Anbieter.",

@@ -39,7 +39,7 @@
       <!-- Pending Bitcoin Deposits Chip (in header) -->
       <transition name="btc-banner-fade">
         <q-chip
-          v-if="isSparkWallet && pendingBitcoinDeposits.length > 0"
+          v-if="isSparkWallet && depositsForChip.length > 0"
           clickable
           dense
           :ripple="false"
@@ -276,6 +276,10 @@
           v-if="walletStore.isActiveWalletSpark && !walletStore.isKioskRestricted"
           :wallet-id="walletStore.activeWalletId"
         />
+        <MovedFundsLine
+          v-if="walletStore.isActiveWalletSpark && !walletStore.isKioskRestricted"
+          :wallet-id="walletStore.activeWalletId"
+        />
         <AutoTransferStatusLine v-if="!walletStore.isKioskRestricted" />
       </div>
 
@@ -334,6 +338,7 @@
       v-model="showReceiveModal"
       :vouchers="withdrawVouchersStore.active"
       :total-voucher-sats="withdrawVouchersStore.activeTotalSats"
+      @invoice-created="onReceiveInvoiceCreated"
       @bitcoin-deposits-updated="handleBitcoinDepositsUpdated"
       @scan-withdraw="handleScanWithdraw"
       :voucher-checking="withdrawVouchersStore.checking"
@@ -575,6 +580,9 @@
       :verified-recipient="sendSuccessVerified"
       :label="sendSuccessLabel"
       :pending="sendSuccessPending"
+      :paying-wallet="sendSuccessWallet"
+      :has-receipt="!!sendFollowup?.transactionId && !sendSuccessPending"
+      @view-payment="viewSentPayment"
       :fee-sats="sendSuccessFeeSats"
       :show-save-contact="sendSuccessShowSaveContact"
       :success-action="sendSuccessAction"
@@ -623,42 +631,11 @@
         </q-card-section>
 
         <q-card-section class="save-contact-content">
-          <!-- Preserve the identity the user just confirmed. Nostr recipients
-               keep their fetched avatar (or the contact silhouette); fiat
-               payout recipients keep the provider mark. -->
-          <div
-            v-if="saveContactData.nostrIdentity || saveContactData.service || saveContactServiceLogo"
-            class="save-contact-avatar-wrap"
-          >
-            <!-- A service shows its LUD-06 logo (local registry, by address)
-                 or the storefront glyph; the entry is passed so the avatar
-                 resolves both the same way the address book will. -->
-            <ContactAvatar
-              v-if="saveContactData.nostrIdentity || saveContactData.service"
-              class="save-contact-avatar"
-              :entry="saveContactData"
-              :picture="saveContactNostrPicture"
-              :name="saveContactData.name"
-            />
-            <img
-              v-else
-              :src="saveContactServiceLogo"
-              class="save-contact-avatar"
-              alt=""
-            />
-          </div>
-          <div class="save-contact-address" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'">
-            <Icon v-if="saveContactData.service" icon="tabler:building-store" width="16" height="16" class="q-mr-xs" />
-            <PaymentMark v-else class="q-mr-xs" :address-type="saveContactData.addressType" :address="saveContactData.address" :size="14" />
-            <span class="address-preview">{{ saveContactData.service ? saveContactData.service.domain : truncateAddress(saveContactData.address) }}</span>
-          </div>
-
           <q-input
             v-model="saveContactData.name"
             outlined
             :label="$t('Name')"
             :placeholder="$t('Enter a name for this contact')"
-            class="q-mt-md"
             :class="$q.dark.isActive ? 'save-input-dark' : 'save-input-light'"
             autofocus
           />
@@ -697,6 +674,7 @@
 </template>
 
 <script>
+import { logSupport } from '../services/supportLog.js';
 import { boundedPaymentMax } from '../utils/paymentMax.js';
 import { offerAddressRequest } from '../services/addressRequestIntake.js';
 import { assertPaymentInput } from '../utils/lud23.js';
@@ -715,12 +693,12 @@ import { diagnoseConnection } from '../utils/connectivity.js';
 import { counterpartyError, isCounterpartyError, keepOrigin } from '../utils/errorOrigin.js';
 import { PAY_REQUEST_ERROR, fetchAddressPayRequest, fetchPayRequest, lightningAddressUrl, payoutCeilingSats, readPayRequest, requestPayInvoice } from '../utils/lnurlPay.js';
 import {parsePayRequestMetadata, serviceTitle, normalizeServiceImage, serviceIdentity} from '../utils/lnurlMetadata.js';
-import {isLightningInvoice as isLightningInvoiceShared, isLightningAddress as isLightningAddressShared, stripWrapperScheme, nativeRailsFromBip21, canonicalLnurl, lnurlDomain, lnurlToUrl} from '../utils/addressUtils.js';
+import {isLightningInvoice as isLightningInvoiceShared, isLightningAddress as isLightningAddressShared, stripWrapperScheme, nativeRailsFromBip21, canonicalLnurl, lnurlDomain, lnurlToUrl, onchainAddressType} from '../utils/addressUtils.js';
 // One rule for "what is this string", shared with the Send field and the
 // home clipboard strip, so resolving from Home can't disagree with the sheet.
-import {classifyDestination, normalizeDestination} from '../utils/clipboardSuggestion.js';
+import {classifyDestination, normalizeDestination, silentPaymentInstead} from '../utils/clipboardSuggestion.js';
 import {classifyIdentifier} from '../utils/nostrLookup.js';
-import { AMOUNTLESS_INVOICE, canWalletPay } from '../utils/walletCapabilities.js';
+import { AMOUNTLESS_INVOICE, canWalletPay, isPaidOnchain, walletSwitchHint } from '../utils/walletCapabilities.js';
 import {
   APP_MAX_PAYMENT_SATS,
   PAYING_REASON,
@@ -738,6 +716,7 @@ import {
   identityPublicKeyFromSparkAddress,
 } from '../utils/sparkPayment.js';
 import {zapInfoFromTx} from '../utils/zaps.js';
+import { activityTitle, isDirectDestination, followupLocation, isRawPaymentIdentifier, paymentFollowup } from '../utils/paymentDestination.js';
 import {getTxMessage} from '../utils/txMessage.js';
 import {zapperDisplayName, zapperPicture} from '../services/zapperProfiles.js';
 import {NOSTRICH_HEAD_ICON} from '../utils/nostrIcon.js';
@@ -792,8 +771,6 @@ import LndAttentionLine from '../components/lnd/LndAttentionLine.vue';
 import WalletBrandMark from '../components/WalletBrandMark.vue';
 import WalletSwitcherSheet from '../components/wallets/WalletSwitcherSheet.vue';
 import PaymentConfirmSheet from '../components/PaymentConfirmSheet.vue';
-import ContactAvatar from '../components/AddressBook/ContactAvatar.vue';
-import PaymentMark from '../components/PaymentMark.vue';
 import { canonicalContactAddress } from '../utils/contactAddress.js';
 import WaitingForYou from '../components/WaitingForYou.vue';
 import {useWaiting} from '../composables/useWaiting.js';
@@ -801,8 +778,9 @@ import BatchSendModal from '../components/BatchSendModal.vue';
 import BackupBanner from '../components/BackupBanner.vue';
 import BackupShortcut from '../components/BackupShortcut.vue';
 import SparkStatusLine from '../components/spark/SparkStatusLine.vue';
+import MovedFundsLine from '../components/spark/MovedFundsLine.vue';
 import ExitStatusLine from '../components/spark/ExitStatusLine.vue';
-import { formatSats, whenText } from '../utils/autoTransferCopy.js';
+import { formatSats, transferCaption, whenText } from '../utils/autoTransferCopy.js';
 import AutoTransferStatusLine from '../components/autoTransfer/AutoTransferStatusLine.vue';
 import ClipboardSuggestion from '../components/ClipboardSuggestion.vue';
 import IdentityAuthDialog from '../components/IdentityAuthDialog.vue';
@@ -818,6 +796,7 @@ import {
   BITCOIN_DEPOSIT_POLL_MS
 } from '../stores/bitcoinPreferences';
 import { useBitcoinDepositsStore } from '../stores/bitcoinDeposits';
+import { useMovedFundsStore } from '../stores/movedFunds';
 import {MERCHANT_FAILURE, MERCHANT_PROVIDER, SA_RETAIL_SOURCE, describeMerchantFailure, describeTillLookupFailure, isMerchantProviderUrl, isTillAddress, lightningAddressCase, tillMerchant, tillPrefillSats} from '../utils/merchantQR.js';
 import {PAYER_ADDRESS_PURPOSE, REFUND_PROBLEM, chosenRefundAddress, payerAddressRule, refundAddressOptions, refundRefusal, sameRefundAddress} from '../utils/refundAddress.js';
 import {payerIdentifier} from '../utils/lud18.js';
@@ -865,7 +844,6 @@ export default {
     paymentIntent: { type: Object, default: null },
   },
   components: {
-    PaymentMark,
     DefaultPaymentWalletDialog,
     WalletBrandMark,
     LndAttentionLine,
@@ -887,11 +865,11 @@ export default {
     BackupBanner,
     BackupShortcut,
     SparkStatusLine,
+    MovedFundsLine,
     ExitStatusLine,
     AutoTransferStatusLine,
     ClipboardSuggestion,
     IdentityAuthDialog,
-    ContactAvatar,
     WithdrawAuthorization,
     CardFace,
     BrantaChangedCode,
@@ -916,6 +894,7 @@ export default {
       // Something waits (a request, a voucher): the Home line shows, and the content makes room.
       somethingWaits: props.paymentOnly ? false : useWaiting().hasAny,
       bitcoinDepositsStore: useBitcoinDepositsStore(),
+      movedFundsStore: useMovedFundsStore(),
       serviceImagesStore,
       walletStore,
       addressBookStore,
@@ -1106,6 +1085,8 @@ export default {
       sendSuccessFeeSats: null,
       sendSuccessFiat: '',
       sendSuccessRecipient: '',
+      sendSuccessWallet: '',
+      sendFollowup: null,
       // A Branta-verified business, named on the paid screen with its seal.
       sendSuccessVerified: null,
       sendSuccessLabel: '',
@@ -1189,6 +1170,9 @@ export default {
      */
     openActionWouldInterrupt() {
       return this.paymentFlow?.active || this.isSendingPayment
+        // The sheets own their drafts. Hiding Send resets its text, and
+        // reopening Receive resets the amount, note and generated invoice.
+        || this.showSendModal || this.showReceiveModal
         || this.sendResolving || this.clipboardResolving
         || this.showSendSheet || this.showWithdrawSheet
         || this.showRequestMoney
@@ -1406,48 +1390,30 @@ export default {
     },
 
     /**
-     * The preview's top line, and what kind of thing it is. Same
-     * priority chain as the history list's resolveTxTitle(), so the two
-     * surfaces never disagree about the same payment: contact → zap
-     * sender → auxiliary label → recipient address (sends) → the
-     * payment's own message → a generic direction label.
-     *
-     * `kind: 'message'` is counterparty-written text, which the template
-     * renders quoted and unbolded so it can never pass for a contact.
-     *
-     * @returns {{ text: string, kind: 'name'|'address'|'message'|'generic' }}
+     * Keep the same identity and quoted-message hierarchy as History.
+     * The destination remains available for lookup even when it isn't a title.
      */
     lastTxHeading() {
-      // Prefer the linked contact's name so the home-screen preview
-      // reads as "DrShift" instead of the generic direction label.
-      if (this.lastTxContact?.name) return { text: this.lastTxContact.name, kind: 'name' };
-      // A zap is about WHO zapped — resolved profile name, shortened
-      // npub until the relays answer. Same rule as the history list.
+      const tx = this.lastTransaction;
+      const walletId = this.activeWallet?.id;
+      if (tx?.status === 'pending') {
+        return { text: this.$t(this.lastTxIsIncoming ? 'Awaiting payment' : 'Sending…'), kind: 'generic' };
+      }
+      const store = this.transactionMetadataStore;
+      const business = tx?.type === 'outgoing' && tx.id && store?.getMerchantVerificationForTransaction(tx.id, walletId);
+      const label = tx?.id && store?.getLabelForTransaction(tx.id, walletId);
+      const name = [business?.name, this.lastTxContact?.name, label].find(value => value && !isRawPaymentIdentifier(value));
+      if (name) return { text: name, kind: 'name' };
+      const source = tx?.id && store?.getSourceForTransaction(tx.id, walletId);
+      if (source === 'auto-transfer') return { text: this.$t('Auto-Transfer'), kind: 'name' };
+      if (source === 'returned') return { text: this.$t('Back in your balance'), kind: 'name' };
       if (this.lastTxZap) {
         return { text: zapperDisplayName(this.lastTxZap) || this.$t('Zap received'), kind: 'name' };
       }
-      // Auxiliary payment paths provide a human label (for example a payout
-      // from this profile's Social Bucket). Keep it above the raw invoice memo
-      // so the home preview agrees with history and transaction details.
-      const tx = this.lastTransaction;
-      if (tx?.id && this.transactionMetadataStore) {
-        const label = this.transactionMetadataStore.getLabelForTransaction(tx.id, this.activeWallet?.id);
-        if (label) return { text: label, kind: 'name' };
-      }
-      // Next best identity: the recipient address stamped at send time.
-      if (tx?.type === 'outgoing' && tx.id && this.transactionMetadataStore) {
-        const meta = this.transactionMetadataStore.getMetadataForTransaction(tx.id, this.activeWallet?.id);
-        if (meta?.recipientAddress) return { text: meta.recipientAddress, kind: 'address' };
-      }
-      // Nothing identifies the counterparty, which is the normal case on
-      // a receive: let what they wrote speak instead of a placeholder.
-      const message = this.lastTxMessage;
-      if (message) return { text: message, kind: 'message' };
-
-      // Nothing identified this payment. Direction already rides the
-      // signed amount and the badge, so the line says what it is, not
-      // which way it went. Same wording as the transaction list.
-      return { text: this.$t('Bitcoin payment'), kind: 'generic' };
+      const title = activityTitle({
+        address: this.lastTxIsIncoming ? '' : this.lastTxAvatarAddress, message: this.lastTxMessage, incoming: this.lastTxIsIncoming,
+      }, this.$t.bind(this));
+      return { text: title.full, kind: title.kind };
     },
 
     /**
@@ -1457,7 +1423,7 @@ export default {
      * the payment carries no text at all.
      */
     lastTxMessage() {
-      if (this.lastTxZap) return this.lastTxZap.note || '';
+      if (this.lastTxZap) return isRawPaymentIdentifier(this.lastTxZap.note) ? '' : this.lastTxZap.note || '';
       return getTxMessage(this.lastTransaction);
     },
 
@@ -1475,6 +1441,10 @@ export default {
       // Same rule as the history list: the message rides here in quotes,
       // unless the top line is already carrying it — the same text must
       // never appear twice in one preview.
+      const address = this.lastTxAvatarAddress;
+      if (!this.lastTxIsIncoming && this.lastTxHeading.kind === 'generic' && isDirectDestination(address) && address.length > 15) {
+        return time + ' · …' + address.slice(-6);
+      }
       if (this.lastTxHeading.kind === 'message') return time;
       const message = this.lastTxMessage;
       return message ? `“${message}” · ${time}` : time;
@@ -1646,16 +1616,6 @@ export default {
      * here keeps Wallet.vue's send-pipeline state untouched while the
      * sheet stays decoupled from any wallet/legacy specifics.
      */
-    // Provider logo for the save-contact dialog preview (Bitzed for Zambia,
-    // …). Null for any non-payout address, so the avatar simply doesn't show.
-    saveContactServiceLogo() {
-      return matchLnAddressService(this.saveContactData.address)?.logo || null;
-    },
-
-    saveContactNostrPicture() {
-      return sanitizeImageUrl(this.saveContactData.nostrIdentity?.profile?.picture);
-    },
-
     paymentSheetProps() {
       const p = this.pendingPayment;
       if (!p) return null;
@@ -1772,7 +1732,7 @@ export default {
           fallbackName: p.contactName || this.$t('Bitcoin payment'),
           fallbackColor: '#F7931A',
           fallbackInitial: p.contactName ? undefined : '₿',
-          addressType: 'bitcoin',
+          addressType: onchainAddressType(p.bitcoinAddress),
           address: p.bitcoinAddress,
         });
       } else if (p.type === 'lnurl' || p.type === 'lnurl_pay') {
@@ -1836,6 +1796,7 @@ export default {
       }
 
       if (p.contactName && !recipient.matchedContact && !p.merchant) recipient.name = p.contactName;
+      if (isRawPaymentIdentifier(recipient.name)) recipient.name = this.$t('Bitcoin payment');
 
       // ── Branta merchant verification (brantaReview) ──
       // While the check runs, the row holds its place. A verified business
@@ -2121,7 +2082,7 @@ export default {
       if (!p) return 'lightning';
       if (p.sparkAddress) return 'spark';
       if (p.arkadeAddress) return 'arkade';
-      if (p.bitcoinAddress) return 'bitcoin';
+      if (p.bitcoinAddress) return onchainAddressType(p.bitcoinAddress);
       // An invoice that names no amount is a destination of its own: not
       // every wallet that pays invoices can pay it (utils/walletCapabilities).
       if (p.type === 'lightning_invoice' && !(Number(p.amount) > 0)) return AMOUNTLESS_INVOICE;
@@ -2414,8 +2375,13 @@ export default {
     storeActiveWalletId() {
       return this.walletStore.activeWalletId;
     },
+    /** MovedFundsLine speaks for the wallet's own money on its way back, until the person has to add it. */
+    depositsForChip() {
+      return this.pendingBitcoinDeposits.filter(deposit => this.bitcoinDepositsStore.needsManual(deposit)
+        || !this.movedFundsStore.isReturn(this.walletStore.activeWalletId, deposit.txId));
+    },
     bitcoinDepositStatus() {
-      return this.pendingBitcoinDeposits.some(deposit => this.bitcoinDepositsStore.needsManual(deposit))
+      return this.depositsForChip.some(deposit => this.bitcoinDepositsStore.needsManual(deposit))
         ? 'Ready to claim' : 'Incoming';
     },
 
@@ -2658,6 +2624,9 @@ export default {
     this.cancelBrantaLookup();
   },
   watch: {
+    showReceiveModal(open) {
+      if (open) logSupport('action', 'info', 'Receive screen opened');
+    },
     brantaBindingKey: {
       handler() { void this.brantaReview().run(this.pendingPayment); },
       flush: 'sync',
@@ -2764,6 +2733,7 @@ export default {
      * shared confirm sheet rather than the legacy dialog.
      */
     showSendSheet(open) {
+      if (open) logSupport('action', 'info', 'Send screen opened');
       if (open && this.pendingPayment?.merchant) {
         this.startMerchantCountdown();
       } else {
@@ -2850,7 +2820,7 @@ export default {
       this.$q.notify({
         type: 'positive',
         message: this.$t('Moved {amount}', { amount: formatSats(result.amount, { bip177: this.walletStore.useBip177Format }) }),
-        caption: this.$t('To {name}', { name: result.destinationName }),
+        caption: transferCaption(result, { t: this.$t.bind(this), wallets: this.walletStore.wallets }),
         timeout: 4000
       })
       useAutoWithdrawStore().lastResult = null
@@ -2863,6 +2833,10 @@ export default {
     },
   },
   methods: {
+    onReceiveInvoiceCreated() {
+      logSupport('receive', 'info', 'Invoice created');
+    },
+
     async applyKioskWithdrawalMax() {
       if (this.isSendingPayment || this.paymentIntent?.context !== 'kiosk-withdraw') return;
       const walletId = this.getSendingWallet()?.id;
@@ -2927,7 +2901,7 @@ export default {
         if (!this.isContextualAttemptCurrent(attempt)) return;
         const target = { ...intent, ...resolved };
         if (!target.address) throw new Error('Missing destination');
-        const types = { spark: 'spark_address', arkade: 'arkade_address', bitcoin: 'bitcoin_address', lightning: 'lightning_address', lnurl: 'lnurl', invoice: 'lightning_invoice', nostr: 'nostr_identifier' };
+        const types = { spark: 'spark_address', arkade: 'arkade_address', bitcoin: 'bitcoin_address', silent_payment: 'silent_payment', lightning: 'lightning_address', lnurl: 'lnurl', invoice: 'lightning_invoice', nostr: 'nostr_identifier' };
         await this.onPaymentDetected({
           // Keep parsed request amounts and verification parameters from the
           // shared destination chooser; these remain subject to its pipeline.
@@ -3176,7 +3150,7 @@ export default {
         case 'expired':
           return this.$t('This payment request has expired. Ask for a new one.');
         case 'token_invoice':
-          return this.$t('This payment request is for a token, which BuhoGO does not support.');
+          return this.$t('This request is for a token. Ask the recipient for a Bitcoin payment request.');
         case 'sender_mismatch':
           return this.$t('This payment request is reserved for a different wallet.');
         case 'sender_unknown':
@@ -3252,6 +3226,8 @@ export default {
         networkLabel = this.$t('Arkade'); address = p.arkadeAddress;
       } else if (p.bitcoinAddress) {
         networkLabel = this.$t('Bitcoin'); address = p.bitcoinAddress;
+        // Only the details name the kind: everywhere else it is a Bitcoin payment.
+        if (onchainAddressType(address) === 'silent_payment') addressLabel = this.$t('Silent payment address');
       } else if (p.lightningAddress) {
         address = p.lightningAddress; addressLabel = this.$t('Payment address');
       } else if (p.lnurl || p.type === 'lnurl' || p.type === 'lnurl_pay') {
@@ -3580,9 +3556,10 @@ export default {
         // Written down before the wallet is asked: a retry of this payment
         // never pays twice (services/trackedSend).
         const openSend = describeSend({
-          payment: { bitcoinAddress: destinationAddress }, walletId: walletId || this.walletStore.activeWalletId, walletType: 'spark', amountSats,
+          payment: { bitcoinAddress: destinationAddress, bip21: payment?.bip21 }, walletId: walletId || this.walletStore.activeWalletId, walletType: 'spark', amountSats,
           context: this.paymentIntent?.context || 'send',
         });
+        if (openSend) openSend.fee = { sats: fee.totalFeeSats };
         const result = await this.walletStore.trackedSend(openSend, (hand) => provider.withdrawToL1({
           amountSats,
           destinationAddress,
@@ -3624,6 +3601,10 @@ export default {
         this.refreshPayerBalance(walletId);
         this._monitorL1Withdrawal(result.requestId, walletId, paidContactId);
       } catch (error) {
+        if (error?.code === 'PAYMENT_REVIEW_CLOSED') {
+          if (this.pendingPayment === payment) this.clearSendSheet();
+          return;
+        }
         console.error('Withdrawal failed:', error);
         // Sent off, and nobody has said how it ended. A second payment to a
         // Bitcoin address cannot be taken back: the slide is never offered
@@ -3979,7 +3960,10 @@ export default {
 
       if (action.kind === 'pay') {
         const contact = findShortcutContact(this.addressBookStore.entries, action.contactId);
-        if (!contact) {
+        // A cached iOS menu item may outlive App lock or a contact edit.
+        const ios = Capacitor.getPlatform() === 'ios';
+        if (ios && this.walletStore.biometricsEnabled) return;
+        if (!contact || (ios && !this.addressBookStore.isEntryPayable(contact))) {
           this.$q.notify({ type: 'info', message: this.$t('This contact was removed'), timeout: 3000 });
           return;
         }
@@ -3989,7 +3973,9 @@ export default {
       }
 
       this.closeSheetsForOpenAction();
-      if (action.kind === 'receive') {
+      if (action.kind === 'contacts') {
+        this.$router.push('/address-book');
+      } else if (action.kind === 'receive') {
         this.openReceive();
       } else if (action.kind === 'send' || action.kind === 'scan') {
         this.openSend();
@@ -4001,8 +3987,6 @@ export default {
 
     /** Sheets an open action replaces: nothing in them is lost that the person cannot reopen. */
     closeSheetsForOpenAction() {
-      this.showSendModal = false;
-      this.showReceiveModal = false;
       this.showRedeemScanner = false;
       this.showWalletSwitcher = false;
       this.showMenu = false;
@@ -4532,7 +4516,7 @@ export default {
      */
     onRedeemScanned(value) {
       const parsed = parsePaymentDestination(value);
-      if (!parsed || parsed.type === 'unknown' || (!parsed.valid && parsed.type !== 'bolt12_offer')) {
+      if (!parsed || parsed.type === 'unknown' || (!parsed.valid && !parsed.unsupported)) {
         // Nothing will consume the stashed receive amount — drop it so it
         // can never leak into a later, unrelated withdraw.
         this.pendingWithdrawTargetSats = null;
@@ -4918,20 +4902,26 @@ export default {
      * wallet can settle for free (Spark transfer) or near-free (ark1 → ark1).
      * `payerType` is that wallet's type (the active wallet's when omitted).
      *
-     * Only destinations that came out of the URI itself are re-routed
-     * (lightning_invoice / bitcoin_address / bolt12_offer); a payload that is
-     * already on a native rail, or that never was a BIP21 URI, passes through
-     * untouched. The rail values are pre-validated by nativeRailsFromBip21 —
-     * a malformed spark=/ark= param can never hijack the destination.
+     * A silent payment address (`sp=`) takes the place of the plain address
+     * next to it for a wallet that can pay it (silentPaymentInstead).
      *
-     * Main send flow only, on purpose: batch send, auto-withdraw, internal
-     * transfer and kiosk keep their existing rails.
+     * Only destinations that came out of the URI itself are re-routed
+     * (lightning_invoice / bitcoin_address / silent_payment / bolt12_offer);
+     * a payload that is already on a native rail, or that never was a BIP21
+     * URI, passes through untouched. The rail values are pre-validated by
+     * nativeRailsFromBip21 — a malformed spark=/ark= param can never hijack
+     * the destination.
+     *
+     * For the send flow, which the kiosk's withdraw opens too. Batch send and
+     * internal transfers read no codes, and an Auto-Transfer rule reads one
+     * for its own wallet (utils/autoTransfer readDestination).
      */
     preferNativeBip21Rail(paymentData, payerType = this.walletStore.activeWalletType) {
       const bip21 = paymentData?.bip21;
       if (!bip21) return paymentData;
       const reroutable = paymentData.type === 'lightning_invoice'
         || paymentData.type === 'bitcoin_address'
+        || paymentData.type === 'silent_payment'
         || paymentData.type === 'bolt12_offer';
       if (!reroutable) return paymentData;
 
@@ -4942,6 +4932,8 @@ export default {
       if (payerType === 'spark' && rails.spark) {
         return { ...paymentData, type: 'spark_address', data: rails.spark, ...withAmount };
       }
+      const silent = silentPaymentInstead(bip21, paymentData.type, payerType);
+      if (silent) return { ...paymentData, type: 'silent_payment', data: silent };
       if (payerType === 'arkade' && rails.ark) {
         return { ...paymentData, type: 'arkade_address', data: rails.ark, ...withAmount };
       }
@@ -5004,7 +4996,14 @@ export default {
       // carries it - and rides along explicitly when this call re-dispatches
       // itself.
       const { sendingWalletId: requestedWalletId = null, ...payload } = paymentData;
+      // A typed invoice handoff and a scanned spark1… string share the
+      // decoder. Never downgrade an explicitly requested invoice to a transfer.
+      const invoiceOnly = payload.type === 'spark_invoice';
       paymentData = payload;
+      if (invoiceOnly) {
+        paymentData.data ||= payload.sparkInvoice || payload.invoice;
+        delete paymentData.invoice;
+      }
 
       // The wallet that pays. Decided on first use - a withdrawal (a receive)
       // never needs one - and decided again when a branch learns the amount,
@@ -5028,7 +5027,7 @@ export default {
       try {
         // A contact handoff is exclusively a payment. Do not let a stale or
         // unexpected destination open authentication, receive or address UI.
-        if (this.paymentOnly && !['lightning_invoice', 'lnurl', 'lightning_address', 'nostr_identifier', 'spark_address', 'arkade_address', 'bitcoin_address'].includes(paymentData.type)) {
+        if (this.paymentOnly && !['lightning_invoice', 'lnurl', 'lightning_address', 'nostr_identifier', 'spark_address', 'spark_invoice', 'arkade_address', 'bitcoin_address', 'silent_payment'].includes(paymentData.type)) {
           resolved = false;
           this.failSendResolution(this.$t('This link cannot be used for a payment. Ask the recipient for a payment request.'), true, { retryable: false });
           return;
@@ -5047,12 +5046,11 @@ export default {
         );
 
         // Transform the payment data to match expected structure
-        if (paymentData.type === 'silent_payment' && paymentData.data) {
-          // Recognized BIP-352 format, unpayable on every rail we have.
-          // Stop before any provider call with the explanation, exactly
-          // like BOLT12 offers.
+        if (paymentData.type === 'unsupported_silent_payment' && paymentData.data) {
+          // A later version than any wallet can pay. Stop before any
+          // provider call with the explanation, exactly like BOLT12 offers.
           this.walletStore.showUnsupportedSilentPayment({
-            route: 'Silent Payment address',
+            route: 'Silent payment address',
             t: this.$t.bind(this),
           });
           return;
@@ -5324,13 +5322,14 @@ export default {
               return;
             }
           }
-        } else if (paymentData.type === 'spark_address' && paymentData.data) {
+        } else if (invoiceOnly || (paymentData.type === 'spark_address' && paymentData.data)) {
           // A spark-prefixed string is either a durable address or a signed
           // one-time invoice; the prefix cannot tell them apart. Decode to
           // route correctly — transfer() rejects invoice strings by design.
           let dest;
           try {
             dest = decodeSparkDestination(paymentData.data);
+            if (invoiceOnly && dest.kind === 'address') throw new Error('Expected a Spark invoice');
           } catch (decodeErr) {
             console.warn('Spark destination decode failed:', decodeErr?.message);
             resolved = false;
@@ -5349,7 +5348,16 @@ export default {
             // key; otherwise the check runs again at pay time against the
             // connected wallet. "Own" is the paying wallet's: the active
             // wallet's unless "Pay with" says otherwise.
-            const payerWalletId = payerFor(dest.amountSats || 0);
+            const requestedSats = paymentData.bip21
+              ? this.requestAmountSats(paymentData)
+              : Number(paymentData.fixedAmountSats) || 0;
+            if (dest.amountSats && requestedSats && requestedSats !== dest.amountSats) {
+              resolved = false;
+              this.failSendResolution(this.$t('The amounts in this request do not match. Ask the recipient for a new one.'), fromField, { retryable: false });
+              return;
+            }
+            const fixedAmountSats = dest.amountSats || requestedSats;
+            const payerWalletId = payerFor(fixedAmountSats);
             const ownAddress = this.walletStore.getSparkAddress(payerWalletId);
             const problem = sparkInvoiceProblem(dest, {
               ownIdentityPublicKey: ownAddress
@@ -5364,7 +5372,7 @@ export default {
             }
 
             const payerBalance = this.walletBalanceOf(payerWalletId);
-            if (!this.paymentOnly && dest.amountSats > 0 && payerBalance !== null && dest.amountSats > payerBalance) {
+            if (!this.paymentOnly && fixedAmountSats > 0 && payerBalance !== null && fixedAmountSats > payerBalance) {
               resolved = false;
               this.failSendResolution(this.$t('Insufficient balance'), fromField);
               return;
@@ -5375,10 +5383,11 @@ export default {
               // The durable receiver identity — what contacts, transaction
               // linking, and the confirm sheet's recipient lookup use. The
               // single-use invoice string never leaks into any of them.
+              type: 'spark_invoice',
               sparkAddress: dest.receiverAddress,
               sparkInvoice: dest.invoice,
               sparkInvoiceExpiresAt: dest.expiresAt,
-              fixedAmountSats: dest.amountSats || 0,
+              fixedAmountSats,
               description: dest.memo || paymentData.description || '',
             };
           }
@@ -5388,14 +5397,17 @@ export default {
             ...paymentData,
             arkadeAddress: paymentData.data
           };
-        } else if (paymentData.type === 'bitcoin_address' && paymentData.data) {
-          // Bitcoin on-chain: Spark (L1 withdraw) or Arkade (Ramps offboard).
-          // The paying wallet must be one of them, not necessarily the active one.
+        } else if (isPaidOnchain(paymentData.type) && paymentData.data) {
+          // Bitcoin on-chain: Spark (L1 withdraw) or Arkade (Ramps offboard),
+          // and only Spark for a silent payment address. The paying wallet must
+          // be one that can, not necessarily the active one.
           // A request's amount (bitcoin:…?amount=0.0005) is paid as asked, like an invoice's.
           const fixedAmountSats = this.requestAmountSats(paymentData);
           const payerType = this.walletTypeOf(payerFor(fixedAmountSats));
-          if (!this.paymentOnly && payerType !== 'spark' && payerType !== 'arkade') {
-            throw new Error('Bitcoin withdrawals require a Spark or Arkade wallet');
+          if (!this.paymentOnly && !canWalletPay(payerType, paymentData.type)) {
+            resolved = false;
+            this.failSendResolution(walletSwitchHint(paymentData.type, this.$t.bind(this)), fromField, { retryable: false });
+            return;
           }
           this.pendingPayment = {
             ...paymentData,
@@ -5538,6 +5550,12 @@ export default {
     returnToReview(reason) {
       this.$refs.sendSheetRef?.resetSlide();
       if (!reason || !this.pendingPayment) return;
+      if (reason === 'spark_request') {
+        this.cancelBrantaLookup();
+        this.pendingPayment.branta = { status: BRANTA_STATUS.NONE };
+        this.reviewNotice = this.$t('The payment request changed. Ask the recipient for a new one.');
+        return;
+      }
       if (reason === 'fee') {
         // The route costs more than the quote on the sheet: the new quote
         // replaces it there, and nothing is paid until it is confirmed.
@@ -5629,7 +5647,7 @@ export default {
       return true;
     },
 
-    async confirmPayment() {
+    async confirmPayment(fee = null) {
       if (!this.canConfirmPayment) {
         // An amount outside the limits is never dropped without a word: it
         // goes back to the review with the limit said.
@@ -5709,6 +5727,7 @@ export default {
           invoice: payment.invoice ? readInvoice(payment.invoice) : null,
           context: this.paymentIntent?.context || 'send',
         });
+        if (openSend) openSend.fee = fee;
         result = await this.walletStore.trackedSend(openSend, (hand) => {
           if (walletType === 'spark') return this.sendSparkPayment(amount, comment, payout, sendingWalletId, payerData, payment, hand);
           if (walletType === 'arkade') return this.sendArkadePayment(amount, comment, payout, sendingWalletId, payerData, payment);
@@ -5807,8 +5826,8 @@ export default {
         // already decided it is one (never a checkout's address for one
         // order, a till or a verified business). It carries no address stamp
         // (see below), so it only finds its contact and offers the save.
-        const onChainAddress = payAgain?.addressType === 'bitcoin'
-          ? canonicalContactAddress(payAgain.address, 'bitcoin') || null : null;
+        const paidOnchain = !!payAgain && isPaidOnchain(payAgain.addressType);
+        const onChainAddress = paidOnchain ? canonicalContactAddress(payAgain.address, payAgain.addressType) || null : null;
         const onChainContact = onChainAddress ? this.addressBookStore.findContactByAddress(onChainAddress) : null;
         const saveAddress = recipientAddress || onChainAddress;
         const shouldOfferSave = isCompletedSend && !!(saveAddress && !existingContact && !onChainContact);
@@ -5852,8 +5871,8 @@ export default {
         const merchantVerification = this.brantaReceipt(payment);
         // An on-chain send has no address stamp to be matched by, so its
         // Pay again record waits on its own for the payment's id.
-        if (payAgain?.addressType === 'bitcoin') this.queueOnChainPayAgain(payAgain, result?.id, sendingWalletId);
-        const addressPayAgain = payAgain?.addressType === 'bitcoin' ? null : payAgain;
+        if (paidOnchain) this.queueOnChainPayAgain(payAgain, result?.id, sendingWalletId);
+        const addressPayAgain = paidOnchain ? null : payAgain;
 
         if (invoiceContactId && !existingContact) {
           try {
@@ -5935,10 +5954,6 @@ export default {
         // needs even after the input state is reset. `saveContactData`
         // is what the existing save dialog already reads.
         if (shouldOfferSave) {
-          // Fiat-payout numbers (Bitzed/Tando): prefill the note so the saved
-          // contact reads clearly as a mobile-money recipient. Empty for any
-          // other address.
-          const payoutService = matchLnAddressService(saveAddress);
           const profile = payment.nostrProfile || null;
           const profileEvent = payment.nostrProfileEvent || null;
           const nostrIdentity = recipientNostrPubkey && recipientNostrNpub && profileEvent
@@ -5954,11 +5969,9 @@ export default {
             : null;
           this.saveContactData = {
             address: saveAddress,
-            addressType: onChainAddress && !recipientAddress ? 'bitcoin' : recipientAddressType,
-            name: nostrIdentity
-              ? (profileDisplayName(profile) || shortenNpub(recipientNostrNpub))
-              : serviceName,
-            notes: payoutService?.note ? this.$t(payoutService.note) : '',
+            addressType: onChainAddress && !recipientAddress ? payAgain.addressType : recipientAddressType,
+            name: '',
+            notes: '',
             // LUD-11 storeable service: what it said about itself (LUD-06),
             // kept on the entry so the address book can show it as a service.
             service: isServiceSend
@@ -6014,6 +6027,7 @@ export default {
         this.openSendSuccess({
           amount: sentSats,
           recipient: recipientLabel,
+          followup: paymentFollowup({ walletId: sendingWalletId, walletType, result, invoiceHash: this.paymentHashOf(payment.invoice) }),
           status,
           showSaveContact: shouldOfferSave,
           successAction,
@@ -6035,6 +6049,13 @@ export default {
       } catch (error) {
         if (error?.code === PAYMENT_REVIEW_REQUIRED) {
           this.returnToReview(error.reason);
+          return;
+        }
+        if (error?.code === 'PAYMENT_REVIEW_CLOSED') {
+          if (this.pendingPayment === payment) {
+            this.clearSendSheet();
+            this.returnAfterPayment();
+          }
           return;
         }
         console.error('Payment failed:', error);
@@ -6149,6 +6170,7 @@ export default {
     routeLabelForPendingPayment(p = this.pendingPayment) {
       if (!p) return null;
       if (p.bitcoinAddress)    return 'Bitcoin on-chain';
+      if (p.sparkInvoice)      return 'Spark invoice';
       if (p.sparkAddress)      return 'Spark transfer';
       if (p.arkadeAddress)     return 'Arkade transfer';
       if (p.invoice)           return 'BOLT11 invoice';
@@ -6166,7 +6188,7 @@ export default {
      * fields that `confirmPayment` reads. On failure we reset the slide
      * thumb so the user can try again without dismissing the sheet.
      */
-    async onSendSheetConfirm({ amountSats, comment, payout = null }) {
+    async onSendSheetConfirm({ amountSats, comment, payout = null, fee = null }) {
       if (this.isEstimatingFee || this.brantaConfirming || this.pendingPayment?.brantaMismatch) return;
       if (this.paymentOnly && (this.preparationState !== 'ready' || !this.isContextualAttemptCurrent() || !this.paymentSheetWalletCanPay || this.isSendingPayment)) return;
       if (this.pendingPayment) {
@@ -6205,7 +6227,7 @@ export default {
         // the recipient's currency) so the invoice fetch uses Option A.
         this.sendPayout = payout || null;
 
-        await this.confirmPayment();
+        await this.confirmPayment(fee);
 
         // On success confirmPayment plays the CTA completion animation, shows the
         // success screen, and closes the sheet itself. On failure pendingPayment
@@ -6373,6 +6395,9 @@ export default {
         // been open past the expiry, and sender pinning could only be
         // finally decided now that the wallet is connected.
         const dest = decodeSparkDestination(invoice);
+        if (dest.kind === 'address' || (dest.amountSats != null && dest.amountSats !== amount)) {
+          throw ownWordsError(this.$t('This payment code cannot be read.'));
+        }
         const ownAddress = await beforePaymentLeaves(provider.getSparkAddress());
         const problem = sparkInvoiceProblem(dest, {
           ownIdentityPublicKey: identityPublicKeyFromSparkAddress(ownAddress),
@@ -6384,6 +6409,7 @@ export default {
           // An encoded amount wins SDK-side; only free-amount invoices take
           // the amount from the sheet.
           amountSats: dest.amountSats > 0 ? null : amount,
+          onPreparedRoute: route => this.brantaReview().assertPrepared(payment, route),
           idempotencyKey,
         });
       }
@@ -6628,7 +6654,7 @@ export default {
         : payLink ? { address: payLink, addressType: 'lnurl' }
           : p.sparkAddress ? { address: p.sparkAddress, addressType: 'spark' }
             : p.arkadeAddress ? { address: p.arkadeAddress, addressType: 'arkade' }
-              : p.bitcoinAddress ? { address: p.bitcoinAddress, addressType: 'bitcoin' }
+              : p.bitcoinAddress ? { address: p.bitcoinAddress, addressType: onchainAddressType(p.bitcoinAddress) }
                 : null;
       if (!destination) return null;
       return {
@@ -6649,6 +6675,8 @@ export default {
       this.transactionMetadataStore.enqueuePendingContactLink({
         amountSats: record.amountSats,
         payAgain: record,
+        // The id proves the payment, so it can name who was paid as well.
+        contactId: this.addressBookStore.findContactByAddress(record.address)?.id || null,
         transactionId,
         walletId,
       }).catch((err) => console.warn('[wallet] could not queue Pay again:', err));
@@ -6663,26 +6691,20 @@ export default {
     },
 
     /**
-     * Build the human-readable recipient string for the success
-     * modal's "To {recipient}" line. Order of preference:
-     *   1. Existing contact name (most personal)
-     *   2. The store of a till payment (its address is a one-sale code)
-     *   3. Lightning address (already human-readable)
-     *   4. Spark or Arkade address (truncated, machine-y but identifies a peer)
-     *   5. '' → modal omits the line entirely (raw bolt11 / generic
-     *      LNURL have no stable counterparty identity to show)
-     *
-     * @param {object|null} existingContact - May be null for new recipients.
-     * @returns {string}
+     * A machine destination never stands in for a person's name.
      */
     getRecipientDisplayLabel(existingContact, p = this.pendingPayment) {
-      if (existingContact?.name) return existingContact.name;
-      if (!p) return '';
-      if (p.merchant?.displayName) return p.merchant.displayName;
-      if (p.lightningAddress) return p.lightningAddress;
-      if (p.sparkAddress) return this.truncateAddress(p.sparkAddress);
-      if (p.arkadeAddress) return this.truncateAddress(p.arkadeAddress);
-      return '';
+      return [existingContact?.name, p?.merchant?.displayName, p?.lightningAddress]
+        .find(value => value && !isRawPaymentIdentifier(value)) || '';
+    },
+
+    viewSentPayment() {
+      const followup = this.sendFollowup;
+      if (!followup || !this.isPaymentIdentityCurrent() || !this.getWalletById(followup.walletId)) return;
+      const location = followupLocation(followup, this.sendSuccessPending);
+      this.defaultWalletCandidate = null;
+      this.onSendSuccessClosed();
+      this.$router.push(location);
     },
 
     /**
@@ -6701,7 +6723,7 @@ export default {
      * COMPLETED — promoting a contact off a payment that may yet
      * fail would be misleading.
      */
-    async openSendSuccess({ amount, recipient, status, showSaveContact, successAction = null, verifyUrl = null, verifiedBusiness = null, feeSats = null }) {
+    async openSendSuccess({ amount, recipient, status, followup = null, showSaveContact, successAction = null, verifyUrl = null, verifiedBusiness = null, feeSats = null }) {
       const isCompleted = status === 'completed';
       // Capture the wallet that actually paid, before the executor clears it.
       const payer = this.paymentOnly ? this.getSendingWallet() : null;
@@ -6739,7 +6761,9 @@ export default {
       this.sendSuccessAmount = Number(amount) || 0;
       // Only what the wallet itself reported for a paid payment, as a whole figure.
       this.sendSuccessFeeSats = isCompleted && Number.isSafeInteger(feeSats) && feeSats > 0 ? feeSats : null;
-      this.sendSuccessRecipient = recipient || '';
+      this.sendSuccessRecipient = isRawPaymentIdentifier(recipient) ? '' : recipient || '';
+      this.sendFollowup = followup;
+      this.sendSuccessWallet = followup ? this.getWalletById(followup.walletId)?.name || this.$t('Wallet') : '';
       this.sendSuccessVerified = verifiedBusiness
         ? { ...verifiedBusiness, name: verifiedBusiness.name || recipient || '' }
         : null;
@@ -6793,6 +6817,8 @@ export default {
       this.sendSuccessFeeSats = null;
       this.sendSuccessFiat = '';
       this.sendSuccessRecipient = '';
+      this.sendFollowup = null;
+      this.sendSuccessWallet = '';
       this.sendSuccessVerified = null;
       this.sendSuccessLabel = '';
       this.sendSuccessPending = false;
@@ -6899,7 +6925,7 @@ export default {
         // refresh, so we don't need to know the provider-assigned id.
         // An on-chain send is matched by its id alone: by amount and time it
         // could take an unrelated payment.
-        const linkable = data.addressType !== 'bitcoin' || !!data.transactionId;
+        const linkable = !isPaidOnchain(data.addressType) || !!data.transactionId;
         if (newContact?.id && linkable) {
           try {
             await this.transactionMetadataStore.enqueuePendingContactLink({
@@ -6942,15 +6968,6 @@ export default {
     closeSaveContactDialog() {
       this.showSaveContactDialog = false;
       this.saveContactData = emptySaveContactData();
-    },
-
-    // Helper: Truncate address for display
-    truncateAddress(address) {
-      if (!address) return '';
-      if (address.length <= 30) return address;
-      const start = address.slice(0, 14);
-      const end = address.slice(-10);
-      return `${start}...${end}`;
     },
 
     /**
@@ -7312,6 +7329,8 @@ export default {
       // The wallet that pays decides who can estimate: the active wallet,
       // unless "Pay with" chose another.
       const walletType = this.getSendingWalletType();
+      // A wallet that cannot pay this is not asked what it would cost.
+      if (!canWalletPay(walletType, this.pendingDestinationType)) return;
 
       if (walletType === 'lnd') {
         const run = this._feeEstimateRun, id = this.getSendingWallet()?.id;
@@ -8977,35 +8996,6 @@ export default {
 
 .save-contact-content {
   padding: 1.25rem;
-}
-
-.save-contact-avatar-wrap {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 0.75rem;
-}
-
-.save-contact-avatar {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  object-fit: cover;
-}
-
-.save-contact-address {
-  display: flex;
-  align-items: center;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  padding: 0.75rem;
-  border-radius: 8px;
-  background: rgba(128, 128, 128, 0.1);
-}
-
-.address-preview {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .save-contact-actions {

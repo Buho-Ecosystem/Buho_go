@@ -7,8 +7,8 @@
  * and the record stays until the wallet has said how it ended.
  *
  * What each kind of wallet does, as measured or read (2026-11-30; Spark on
- * regtest with the pinned SDK 0.26.1 and in its source, the others in their
- * spec or server source):
+ * regtest with the Breez SDK 0.26.1 and 0.32.0 and in its source, the others
+ * in their spec or server source):
  *
  *   Spark    The payment's id IS the key it was sent with. The same key again
  *            returns the first payment and sends nothing, also after a
@@ -25,6 +25,10 @@
  *            repeat does. A pay request carries no expiry, so a wallet that
  *            was unreachable can still act on it later. A payment is looked
  *            up by its hash.
+ *   LND      No key. An invoice is written down with its hash before it is
+ *            paid, and the node is asked by that hash. "Not started" counts
+ *            as not made only once the first request can no longer start it
+ *            (openSendLookup).
  *   Arkade   No key and no id before the send: nothing to look up by.
  *
  * So, for a payment an earlier try left open:
@@ -33,18 +37,27 @@
  *   - a wallet that knows none is asked how that try ended. Made: this try
  *     ends with that payment, and nothing is sent. Failed: this try pays.
  *     Anything else: nothing is sent, and the outcome stays unknown;
- *   - "failed" is only ever the wallet's own word. Not found is not failed;
+ *   - "failed" is only ever the wallet's own word. Not found is not failed
+ *     (a node's "not started" is its word too, see above);
+ *   - a node payment found paid in the background still answers a repeat of
+ *     it for a while: the person may not know yet that it went through;
  *   - a payment a wallet with keys turned down keeps its key for the next
  *     try: nothing is lost by it, and a refusal read wrongly cannot pay twice.
  *
  * Nothing here sends on its own: a payment is only handed over inside the
  * `pay` a caller passes, which runs because a person or a rule asked for it.
  */
-import { OPEN_SEND_STATE, sendFingerprint } from '../utils/openSends.js';
+import { OPEN_SEND_STATE, isUnresolvedSend, recipientSends, sendFingerprint } from '../utils/openSends.js';
 import { PAYMENT_FAILED, PAYMENT_OUTCOME, isUnconfirmedPayment, outcomeOfResult, unconfirmedPayment } from '../utils/paymentOutcome.js';
 
 /** How an earlier try ended, as its wallet says. */
-export const SEEN = Object.freeze({ SETTLED: 'settled', NEVER_SENT: 'never_sent', FAILED: 'failed', PENDING: 'pending', UNKNOWN: 'unknown' });
+export const SEEN = Object.freeze({ SETTLED: 'settled', FAILED: 'failed', PENDING: 'pending', UNKNOWN: 'unknown' });
+
+/**
+ * Whether a payment that settled in the background still answers a repeat of
+ * it. A rule's next run is a new payment, never a repeat.
+ */
+const answersRetry = (record, state) => record.walletType === 'lnd' && state === SEEN.SETTLED && record.context !== 'auto-transfer';
 
 /** Wallets that take a payment key and return the first payment for it. */
 export const knowsPaymentKeys = (walletType) => walletType === 'spark';
@@ -55,13 +68,40 @@ export const knowsPaymentKeys = (walletType) => walletType === 'spark';
  *   the open sends store
  * @param {(record: object) => Promise<{ state: string, result?: object }>} deps.lookup
  *   how an earlier try ended (services/openSendLookup); never throws
+ * @param {Function} [deps.review] Ask about a different payment to the same recipient.
+ * @param {Function} [deps.canProceed] Recheck payer availability after the decision.
+ * @param {Function} [deps.onResolved] Deliver a terminal answer once to the owner.
  * @returns {{ trackedSend: Function, settle: Function }}
  */
-export function createTrackedSend({ ledger, lookup }) {
+export function createTrackedSend({ ledger, lookup, review, canProceed, onResolved }) {
   // Records being paid by this running app: a second hand-over of the same
   // payment while the first is still out is refused, not raced.
   const inFlight = new Set();
   const resolving = new Set();
+
+  function resolve(record, state, { keepForRetry = false } = {}) {
+    if (!(keepForRetry ? ledger.acknowledgeOnRetry(record.id) : ledger.close(record.id, state))) return false;
+    try { onResolved?.(record, state); } catch { /* a refresh cannot change the payment */ }
+    return true;
+  }
+
+  function stopped(record) {
+    return Object.assign(new Error('Payment review closed'), {
+      code: 'PAYMENT_REVIEW_CLOSED', neverSent: true, sendId: record.id,
+    });
+  }
+
+  // A decision authorizes only this draft against only this open payment.
+  // Never reuse its key for another amount. A rule has nobody to ask.
+  async function reviewAnother(record, send) {
+    if (!review || (await review(record, send)) !== true) throw stopped(record);
+    const seen = await lookup(record);
+    if (seen.state === SEEN.SETTLED || seen.state === SEEN.FAILED) {
+      resolve(record, seen.state);
+      ledger.showReceipt(record.id);
+      throw stopped(record);
+    }
+  }
 
   /**
    * @param {object} send what is paid: see utils/openSends.newOpenSend
@@ -79,35 +119,59 @@ export function createTrackedSend({ ledger, lookup }) {
     try { return await resolveAndPay(send, pay); }
     finally { resolving.delete(key); }
   }
+
   async function resolveAndPay(send, pay) {
     if (send.walletType === 'lnd' && ledger.unreadable) ledger.restoreUnreadLedger();
     let record = ledger.find(send);
-    if (record && inFlight.has(record.id)) {
+    let earlier = recipientSends(ledger.live, send);
+    if (send.context === 'auto-transfer' && earlier.length) throw stopped(earlier[0]);
+    if (earlier.some(item => inFlight.has(item.id))) {
       throw Object.assign(new Error('This payment is already being sent'), { code: 'PAYMENT_ALREADY_SENDING', neverSent: true });
     }
 
     // One the wallet turned down has nothing to be asked about: it keeps its key.
     if (record && record.state !== OPEN_SEND_STATE.REFUSED) {
       const seen = await lookup(record);
-      if (record.state === OPEN_SEND_STATE.SETTLED && seen.state !== SEEN.SETTLED)
-        throw unconfirmedPayment('Cannot verify the earlier settlement', {paymentHash:record.paymentHash});
-      if (seen.state === SEEN.FAILED || seen.state === SEEN.NEVER_SENT) {
+      // A parallel lookup or a background settlement may already have won.
+      if (ledger.find(send)?.id !== record.id || inFlight.has(record.id)) throw stopped(record);
+      // Known to be paid: only the wallet's own proof of it can end this try.
+      if (record.state === OPEN_SEND_STATE.SETTLED && seen.state !== SEEN.SETTLED) {
+        throw unconfirmedPayment('Cannot verify the earlier settlement', { sendId: record.id, paymentHash: record.paymentHash });
+      }
+      if (seen.state === SEEN.FAILED) {
         // The earlier try was not made: this one is a new payment.
-        ledger.close(record.id);
+        resolve(record, SEEN.FAILED);
         record = null;
+        earlier = recipientSends(ledger.live, send);
       } else if (!knowsPaymentKeys(send.walletType)) {
         if (seen.state === SEEN.SETTLED && seen.result) {
           // The earlier try was made: this try ends with that payment.
-          ledger.close(record.id);
+          resolve(record, SEEN.SETTLED);
           return seen.result;
         }
         // Still on its way, or nothing can be said: paying now could pay twice.
         ledger.keep(record.id);
-        throw unconfirmedPayment('An earlier try of this payment is not confirmed', { paymentHash: record.paymentHash || null });
+        throw unconfirmedPayment('An earlier try of this payment is not confirmed', { sendId: record.id, paymentHash: record.paymentHash || null });
       }
       // A wallet that knows keys gets the same key again below.
     }
 
+    // Exact retries keep their existing guard above. A fresh handover needs
+    // consent even if just the payer, payout or form of address changed.
+    const retry = record && record.state !== OPEN_SEND_STATE.REFUSED;
+    if (!retry && earlier.length) {
+      const previous = earlier.at(-1);
+      const fingerprint = sendFingerprint(send);
+      if (earlier.length > 1) {
+        // One confirmation must never cover several unresolved payments.
+        ledger.showReceipt(previous.id);
+        throw stopped(previous);
+      }
+      await reviewAnother(previous, send);
+      const current = recipientSends(ledger.live, send);
+      if (current.length !== 1 || current[0].id !== previous.id || inFlight.has(previous.id)
+        || sendFingerprint(send) !== fingerprint || (canProceed && !canProceed(send))) throw stopped(previous);
+    }
     record = record || ledger.begin(send);
     inFlight.add(record.id);
     try {
@@ -126,25 +190,38 @@ export function createTrackedSend({ ledger, lookup }) {
           ledger.note(record.id, facts || {});
         },
       });
-      // Accepted but still on its way (an on-chain withdrawal, a Lightning
-      // payment the wallet reports as pending): the record stays until the
-      // wallet says how it ended, so a repeat of it is checked, not paid again.
-      if (outcomeOfResult(result) === PAYMENT_OUTCOME.PENDING) ledger.keep(record.id, { paymentHash: result?.paymentHash || null });
-      // Otherwise the wallet answered: its history is the word on this payment now.
-      else ledger.close(record.id);
+      const outcome = outcomeOfResult(result);
+      if (outcome === PAYMENT_OUTCOME.PENDING) {
+        ledger.keep(record.id, { paymentHash: result.paymentHash });
+        if (send.context === 'auto-transfer') throw unconfirmedPayment('Transfer pending');
+      } else if (retry) {
+        resolve(record, outcome === PAYMENT_OUTCOME.FAILED ? SEEN.FAILED : SEEN.SETTLED);
+      } else {
+        ledger.close(record.id, outcome, { remember: false });
+      }
       return result;
     } catch (error) {
       if (isUnconfirmedPayment(error)) {
-        ledger.keep(record.id, { paymentHash: error.paymentHash || null });
+        error.sendId = record.id;
+        ledger.keep(record.id, { paymentHash: error.paymentHash || null, code: error.code });
+      } else if (retry) {
+        // A refusal of a replay says nothing about the original payment.
+        if (error?.code === PAYMENT_FAILED) resolve(record, SEEN.FAILED);
+        else {
+          ledger.keep(record.id);
+          // "Nothing was sent" is true of this try alone: the payment itself
+          // stays what the earlier try left it, not confirmed.
+          if (error?.neverSent) throw unconfirmedPayment(error, { sendId: record.id, paymentHash: record.paymentHash || null });
+        }
       } else if (knowsPaymentKeys(send.walletType) && error?.code !== PAYMENT_FAILED) {
         // Turned down before it left, as far as the wording tells. The same
         // payment keeps its key: should it have left after all, the wallet
         // returns it instead of paying again.
-        ledger.refuse(record.id);
+        ledger.refuse(record.id, { code: error?.code });
       } else {
         // The wallet said it failed (a failed payment's key would only ever
         // return that failure), or a wallet without keys turned it down.
-        ledger.close(record.id);
+        ledger.close(record.id, SEEN.FAILED, { remember: false, code: error?.code });
       }
       throw error;
     } finally {
@@ -156,20 +233,18 @@ export function createTrackedSend({ ledger, lookup }) {
    * Find out how the open sends ended, quietly: after a launch, and when the
    * app comes back to the front. Made or failed: the record goes, and
    * `onSeen` is told so the wallet's figures can be read again. Anything
-   * else stays until its time is over (the ledger drops it then). One that
+   * else stays open until the wallet answers. One that
    * this running app is still paying has its own answer coming.
    *
    * @param {(record: object, state: string) => void} [onSeen]
    */
   async function settle(onSeen = () => {}) {
     for (const record of [...ledger.live]) {
-      if (inFlight.has(record.id) || resolving.has(record.fingerprint) ||
-          [OPEN_SEND_STATE.REFUSED, OPEN_SEND_STATE.SETTLED].includes(record.state)) continue;
+      if (inFlight.has(record.id) || resolving.has(record.fingerprint) || !isUnresolvedSend(record)) continue;
       const seen = await lookup(record);
+      if (seen.state !== SEEN.SETTLED && seen.state !== SEEN.FAILED) continue;
       if (inFlight.has(record.id) || resolving.has(record.fingerprint)) continue;
-      if (![SEEN.SETTLED, SEEN.FAILED, SEEN.NEVER_SENT].includes(seen.state)) continue;
-      if (record.walletType === 'lnd' && seen.state === SEEN.SETTLED) ledger.acknowledgeOnRetry(record.id);
-      else ledger.close(record.id);
+      if (!resolve(record, seen.state, { keepForRetry: answersRetry(record, seen.state) })) continue;
       try { onSeen(record, seen.state); } catch { /* the outcome stands */ }
     }
   }

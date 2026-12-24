@@ -1,8 +1,9 @@
 import { offerKioskPayment } from '../services/kioskPaymentIntake.js';
 import { offerAddressRequest } from '../services/addressRequestIntake.js';
 import { offerNwcConnection, offerPairingReturn } from '../services/nwcConnectionIntake.js';
+import { usePaymentFlowStore } from '../stores/paymentFlow'
 import { offerOpenAction } from '../services/openActionIntake.js';
-import { reportShortcutUsed } from '../services/quickAccess.js';
+import { listenForQuickActions, reportShortcutUsed } from '../services/quickAccess.js';
 import { boot } from 'quasar/wrappers'
 import { Notify } from 'quasar'
 import { Capacitor } from '@capacitor/core'
@@ -73,8 +74,7 @@ function parseDeepLinkURI(url) {
 
   const parsed = parsePaymentDestination(input)
 
-  const EXPLAINED_UNPAYABLE = ['bolt12_offer', 'silent_payment']
-  if (!parsed || (!parsed.valid && !EXPLAINED_UNPAYABLE.includes(parsed.type)) || parsed.type === 'unknown') {
+  if (!parsed || (!parsed.valid && !parsed.unsupported) || parsed.type === 'unknown') {
     return null
   }
 
@@ -96,7 +96,19 @@ function cantOpenLink() {
   })
 }
 
-function handleDeepLink(incoming, router, walletStore) {
+// A shortcut may arrive on a contact payment, a form or a chat composer. An
+// open dialog keeps the screen as well, except one that holds nothing to lose
+// and says so (`data-replaceable`): a tap must not end there without a word.
+// Wallet.vue also checks its own sheets when it consumes the queued action.
+function busyWithDraft() {
+  if (usePaymentFlowStore().active) return true
+  if (typeof document === 'undefined') return false
+  if (document.querySelector('.q-dialog[role="dialog"]:not([data-replaceable])')) return true
+  return Array.from(document.querySelectorAll('textarea, input:not([type="hidden"])'))
+    .some(field => field.clientHeight && !field.readOnly && field.value !== field.defaultValue)
+}
+
+function handleDeepLink(incoming, router, walletStore, receivedAt) {
   // A BuhoGO payment link carries a request; from here on it is read as if
   // that request had come as a link of its own. One BuhoGO cannot read is
   // refused rather than guessed at.
@@ -121,7 +133,7 @@ function handleDeepLink(incoming, router, walletStore) {
   if (offerKioskPayment(url, walletStore, router)) return
 
   // A Quick Settings tile or a launcher shortcut: open one screen.
-  if (offerOpenAction(url, walletStore, router, { reportShortcutUsed })) return
+  if (offerOpenAction(url, walletStore, router, { reportShortcutUsed, busy: busyWithDraft, receivedAt })) return
 
   // A wallet's connection link ("Connect" in Alby Hub and others) adds that
   // wallet, and so does a Hub's return after approving BuhoGO. Neither needs
@@ -154,7 +166,7 @@ function handleDeepLink(incoming, router, walletStore) {
     walletStore.showUnsupportedBolt12Offer({ route: 'Android deep link' })
     return
   }
-  if (paymentData.type === 'silent_payment') {
+  if (paymentData.type === 'unsupported_silent_payment') {
     walletStore.showUnsupportedSilentPayment({ route: 'Android deep link' })
     return
   }
@@ -202,6 +214,9 @@ export default boot(async ({ router: appRouter }) => {
 
   const { useWalletStore } = await import('../stores/wallet')
   const walletStore = useWalletStore()
+
+  listenForQuickActions((url, receivedAt) => handleDeepLink(url, router, walletStore, receivedAt))
+    .catch(() => console.warn('[quick-access] Could not start the shortcut listener'))
 
   // Listen for deep links while app is running (warm start)
   App.addListener('appUrlOpen', ({ url }) => {

@@ -77,6 +77,13 @@
           >
             {{ namedRecipient(recipient) }}
           </div>
+          <div v-if="payingWallet && (pending || (!verifiedRecipient && !recipient))" class="payment-followup">
+            <span>{{ $t('From {wallet}', { wallet: payingWallet }) }}</span>
+            <button type="button" @click.stop="viewPayment">
+              {{ hasReceipt ? $t('View receipt') : $t('View history') }}
+              <Icon icon="tabler:chevron-right" width="16" height="16" />
+            </button>
+          </div>
           <!-- Where a payment that is still on its way can be followed. -->
           <div
             v-if="pending"
@@ -331,9 +338,11 @@ export default {
       type: Boolean,
       default: false
     },
+    payingWallet: { type: String, default: '' },
+    hasReceipt: { type: Boolean, default: false },
     /**
      * Counterparty for this transaction (display string, e.g. a
-     * Lightning address, contact name, or truncated address). Renders
+     * Lightning address or contact name). Renders
      * as "To {recipient}" by default. The send flow passes this; the
      * receive and withdraw flows leave it empty.
      */
@@ -394,7 +403,7 @@ export default {
       default: null
     }
   },
-  emits: ['update:modelValue', 'closed', 'hidden', 'save-contact-clicked'],
+  emits: ['update:modelValue', 'closed', 'hidden', 'view-payment', 'save-contact-clicked'],
   setup() {
     const walletStore = useWalletStore();
     return {
@@ -499,6 +508,11 @@ export default {
         clearTimeout(this.closeTimer)
         this.closeTimer = null
       }
+    },
+
+    viewPayment() {
+      this.cleanup()
+      this.$emit('view-payment')
     },
 
     closeNow() {
@@ -724,6 +738,30 @@ export default {
 }
 .verified-recipient-name { min-width: 0; overflow-wrap: anywhere; }
 .verified-recipient-seal { display: inline-flex; flex: none; color: var(--brand-accent-text); }
+
+.payment-followup {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-top: 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.payment-followup button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--brand-accent-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
 
 .recipient-line {
   font-family: 'Manrope', sans-serif;

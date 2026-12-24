@@ -133,6 +133,11 @@ export function formatAmount(amount, useBip177 = true) {
   }
 }
 
+/** An amount whose last digits are not settled yet, to the nearest hundred. The words around it say "about". */
+export function formatRoundAmount(amount, useBip177 = true) {
+  return formatAmount(Math.round(amount / 100) * 100, useBip177)
+}
+
 /**
  * Format amount with sign prefix (for transactions)
  * @param {number} amount - Amount in satoshis

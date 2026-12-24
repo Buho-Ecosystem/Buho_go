@@ -1,5 +1,5 @@
 // Local UI integration check. Real store/modal/router; scripted providers only.
-// Run against `pnpm dev --port 9012`. Never sends a real payment.
+// Run against `npx quasar dev --port 9012`. Never sends a real payment.
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';

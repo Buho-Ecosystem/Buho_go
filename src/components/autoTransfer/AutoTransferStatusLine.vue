@@ -1,19 +1,14 @@
 <!--
-  AutoTransferStatusLine: a rule that needs the person, said in one written
-  line on Home ("Auto-Transfer couldn't send to Savings"). Tapping it opens
-  a sheet: what happened, that the money stayed, and what to do (Try Again,
-  Change Destination, Pause Rule). Nothing to dismiss: the line leaves once
-  the rule sends again or is paused.
+  Name the source wallet on Home. Open the receipt for an unanswered
+  transfer and keep retry out of the sheet until failure is certain.
 
   A background transfer never opens an alert over what the person is
   doing; this line is the only place it speaks up.
 -->
 <template>
-  <button v-if="entry" type="button" class="at-line" data-audit="auto-transfer-line" @click="open = true">
-    <Icon icon="tabler:arrow-autofit-right" width="16" height="16" class="at-line__icon" />
-    <span class="at-line__text">{{ copy.line }}</span>
-    <Icon icon="tabler:chevron-right" width="14" height="14" class="at-line__chevron" />
-  </button>
+  <HomeStatusLine v-if="entry" icon="tabler:arrow-autofit-right" warn data-audit="auto-transfer-line" @click="showStatus">
+    {{ copy.sendId && walletStore.balanceHidden ? copy.title : copy.line }}
+  </HomeStatusLine>
 
   <q-dialog v-model="open" position="bottom">
     <section v-if="entry" class="at-alert" :aria-labelledby="titleId">
@@ -21,6 +16,10 @@
       <span class="at-alert__icon" aria-hidden="true"><Icon icon="tabler:arrow-autofit-right" width="26" height="26" /></span>
       <h2 :id="titleId">{{ copy.title }}</h2>
       <p v-if="copy.text">{{ copy.text }}</p>
+      <p v-if="destination && (!destination.address || destination.name || destination.kind === 'lightning')">
+        {{ $t('To {name}', { name: destinationLabel(destination, context) || $t('the destination') }) }}
+      </p>
+      <PaymentAddressCheck v-if="destination?.address" :address="destination.address" />
       <div class="at-alert__actions">
         <button v-if="copy.canRetry" type="button" class="form-sheet-primary" :disabled="trying" @click="tryAgain">
           <q-spinner v-if="trying" size="18px" />
@@ -38,8 +37,11 @@ import { computed, getCurrentInstance, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Icon } from '@iconify/vue'
 import { useWalletStore } from '../../stores/wallet'
+import { useOpenSendsStore } from '../../stores/openSends'
 import { useAutoWithdrawStore } from '../../stores/autoWithdraw'
-import { attentionCopy } from '../../utils/autoTransferCopy.js'
+import HomeStatusLine from '../HomeStatusLine.vue'
+import PaymentAddressCheck from '../PaymentAddressCheck.vue'
+import { destinationLabel, attentionCopy } from '../../utils/autoTransferCopy.js'
 
 // vue-i18n runs in legacy mode, so useI18n() throws; use the instance's $t.
 const { proxy } = getCurrentInstance()
@@ -53,17 +55,29 @@ const titleId = `at-alert-${Math.random().toString(36).slice(2, 8)}`
 /** The first rule needing attention, in the wallets' order. */
 const entry = computed(() => autoTransfer.rulesOf(walletStore.wallets).find((e) => e.status.kind === 'attention') || null)
 
+const destination = computed(() => entry.value?.rule.destination)
+const context = computed(() => ({
+  t: (key, values) => proxy.$t(key, values),
+  locale: proxy.$i18n.locale,
+  bip177: walletStore.useBip177Format,
+  wallets: walletStore.wallets,
+}))
 const copy = computed(() => {
   const wallet = entry.value?.wallet
   if (!wallet) return {}
-  const ctx = { t: (key, values) => proxy.$t(key, values), locale: proxy.$i18n.locale, bip177: walletStore.useBip177Format, wallets: walletStore.wallets }
-  return attentionCopy(entry.value.rule, { walletName: wallet.name, balanceSats: walletStore.getDisplayBalance(wallet.id)?.balance ?? 0 }, ctx) || {}
+  return attentionCopy(entry.value.rule, { walletName: wallet.name, balanceSats: walletStore.getDisplayBalance(wallet.id)?.balance ?? 0 }, context.value) || {}
 })
 
-// The sheet closes by itself once nothing needs the person.
-watch(entry, (value) => { if (!value) open.value = false })
+// Do not redirect an open sheet's actions to another wallet when a warning clears.
+watch(() => entry.value?.walletId, () => { open.value = false })
+
+function showStatus() {
+  if (copy.value?.sendId && useOpenSendsStore().showReceipt(copy.value.sendId)) return
+  open.value = true
+}
 
 async function tryAgain() {
+  if (trying.value || !copy.value.canRetry) return
   trying.value = true
   try {
     await autoTransfer.tryNow(entry.value.walletId, walletStore)
@@ -85,32 +99,13 @@ function pause() {
 </script>
 
 <style scoped>
-.at-line {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  max-width: 100%;
-  min-height: 44px;
-  margin: 2px auto 0;
-  padding: 0 12px;
-  border: 0;
-  background: none;
-  color: var(--text-secondary);
-  font: 500 14px 'Manrope', sans-serif;
-  cursor: pointer;
-}
-.at-line__icon { flex-shrink: 0; color: #8A5A00; }
-.body--dark .at-line__icon { color: #F5C451; }
-.at-line__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.at-line__chevron { flex-shrink: 0; color: var(--text-muted, var(--text-secondary)); }
-.at-line:focus-visible { outline: 2px solid var(--brand-accent-text); outline-offset: 2px; border-radius: 10px; }
-
 /* Quasar only makes a dialog's direct child <div> tappable; this root is a <section>. */
 .at-alert {
   pointer-events: all;
   width: 100%;
   max-width: 520px;
+  max-height: 90dvh;
+  overflow-y: auto;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;

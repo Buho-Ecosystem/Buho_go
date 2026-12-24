@@ -252,12 +252,7 @@
             />
           </template>
         </SettingsRow>
-        <!--
-          Quick access: the Quick Settings tiles and the Home screen
-          shortcuts, in a sheet. Android only; on the web the row is there
-          so people find it, and opens the Get-the-App dialog. The iOS app
-          has no tiles or shortcuts, so it has no row.
-        -->
+        <!-- Android offers pin requests. iOS presents the native setup guide. -->
         <SettingsRow
           v-if="showQuickAccessRow"
           icon="tabler:layout-grid-add"
@@ -267,7 +262,7 @@
         />
         <template #footer>
           {{ $t('Haptics let you feel a tap for payments, errors and other key moments.') }}
-          <template v-if="showQuickAccessRow">{{ $t('Quick access opens Send, Receive or Scan QR in one tap from outside the app.') }}</template>
+          <template v-if="showQuickAccessRow">{{ $t('Quick access opens Scan QR, Send, Receive or Contacts in one tap.') }}</template>
         </template>
       </SettingsSection>
 
@@ -292,6 +287,17 @@
         <template #footer>
           {{ $t('Payments to your contacts start from the default wallet. The transaction report is a PDF, CSV or XML file for your accountant.') }}
         </template>
+      </SettingsSection>
+
+      <SettingsSection v-if="!walletStore.isKioskRestricted">
+        <SettingsRow
+          icon="tabler:lifebuoy"
+          :tile="TILE.gray"
+          :label="$t('Report a problem')"
+          data-audit="settings-support-log"
+          @click="showSupportLog = true"
+        />
+        <template #footer>{{ $t('When something goes wrong, you can send us what happened.') }}</template>
       </SettingsSection>
 
       <!-- ─────────────── ADVANCED ───────────────
@@ -391,13 +397,6 @@
               @click="openExchangeRates"
             />
             <template #footer>{{ $t('Where BuhoGO gets Bitcoin prices.') }}</template>
-          </SettingsSection>
-
-          <!-- The log a person can hand to support. In Advanced, so reaching
-               it is already deliberate. -->
-          <SettingsSection>
-            <SettingsRow icon="tabler:lifebuoy" :label="$t('Log for support')" data-audit="settings-support-log" @click="showSupportLog = true" />
-            <template #footer>{{ $t('When something goes wrong, you can send us what happened.') }}</template>
           </SettingsSection>
 
           <!-- The existing device preference, with a short description.
@@ -974,7 +973,7 @@ import { supportsWalletType } from '../utils/walletKinds.js'
 import {useWalletStore} from '../stores/wallet'
 import {useUnseenReceiptsStore} from '../stores/unseenReceipts.js'
 import {useAutoWithdrawStore} from '../stores/autoWithdraw'
-import { destinationLabel } from '../utils/autoTransferCopy.js'
+import { transferSummary } from '../utils/autoTransferCopy.js'
 import {useBitcoinPreferencesStore} from '../stores/bitcoinPreferences'
 import {useIdentityStore} from '../stores/identity'
 import {useProfileStore} from '../stores/profile'
@@ -1008,7 +1007,7 @@ import AddSparkWalletSheet from '../components/wallets/AddSparkWalletSheet.vue'
 import NotificationsSheet from '../components/settings/NotificationsSheet.vue'
 import PreferredPaymentWalletSheet from '../components/settings/PreferredPaymentWalletSheet.vue'
 import QuickAccessSheet from '../components/settings/QuickAccessSheet.vue'
-import { quickAccessSupported } from '../services/quickAccess.js'
+import { iosQuickAccessSupported, quickAccessSupported, showIOSQuickAccess } from '../services/quickAccess.js'
 import MoveLightningAddressSheet from '../components/wallets/MoveLightningAddressSheet.vue'
 import { removalCopy, removalBlockerLabel, sparkRemovalCopy, disconnectAllCopy, walletKind, WALLET_KIND } from '../utils/walletRemoval.js'
 import GetAppDialog from '../components/GetAppDialog.vue'
@@ -1326,9 +1325,8 @@ export default {
       return this.screenPrivacySupported || !this.isNativeApp;
     },
 
-    /** Quick access in the Android app, and on the web to point there; never in the iOS app. */
     showQuickAccessRow() {
-      return this.quickAccessSupported || !this.isNativeApp;
+      return this.quickAccessSupported || iosQuickAccessSupported() || !this.isNativeApp;
     },
 
     bitcoinPrefsStore() {
@@ -1558,7 +1556,7 @@ export default {
       const { section, ...query } = this.$route.query;
       const dropped = section === 'quick-access' ? this.$router.replace({ query }).catch(() => {}) : Promise.resolve();
       dropped.then(() => {
-        if (this.quickAccessSupported) this.showQuickAccessSheet = true;
+        if (this.quickAccessSupported || iosQuickAccessSupported()) this.openQuickAccess();
       });
     },
 
@@ -1974,13 +1972,27 @@ export default {
     },
 
     /** Quick access in the app; the Get-the-App dialog on the web. */
-    openQuickAccess() {
+    async openQuickAccess() {
+      if (iosQuickAccessSupported()) {
+        try {
+          await showIOSQuickAccess({
+            locale: this.$i18n.locale,
+            dark: this.$q.dark.isActive,
+            hasWallet: !!this.walletStore.activeWallet,
+            kiosk: this.walletStore.kioskEnabled,
+            appLock: this.walletStore.biometricsEnabled,
+          });
+        } catch {
+          this.$q.notify({ message: this.$t('Could not open Quick access. Try again.'), timeout: 3000 });
+        }
+        return;
+      }
       if (this.quickAccessSupported) {
         this.showQuickAccessSheet = true;
         return;
       }
       this.promptForApp(
-        this.$t('Quick access puts Send, Receive and Scan QR on your Home screen and in Quick Settings, and is only available in the BuhoGO Android app. Install it from Google Play to open them in one tap.')
+        this.$t('Quick access lets you open BuhoGO actions from your phone’s Home screen. Use the mobile app to set up shortcuts.')
       );
     },
 
@@ -2245,7 +2257,7 @@ export default {
       const rule = useAutoWithdrawStore().getConfig(walletId);
       if (!rule) return '';
       if (!rule.enabled) return this.$t('Paused');
-      return this.$t('To {name}', { name: destinationLabel(rule.destination, { wallets: this.wallets }) });
+      return transferSummary(rule.destination, { wallets: this.wallets, t: this.$t.bind(this) });
     },
 
     /** The wallet's rule, or the setup sheet for a new one. */

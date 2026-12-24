@@ -12,7 +12,7 @@
  *     (MAX_FEE_SATS 3000, MAX_FEE_RATIO 0.05) and category names verbatim
  *   - withdrawal status synthesis: only three SDK statuses exist;
  *     'broadcasting' = pending + txid and is terminal-for-UX
- *   - claim outcome (SDK 0.26): settled/submitted are claims; deferred and
+ *   - claim outcome: settled/submitted are claims; deferred and
  *     unrecognised answers never are, so nothing marks them claimed
  *   - SDK deposit records: merged with the explorer list, and the only
  *     proof that lets a wrong claimed mark be released
@@ -60,18 +60,17 @@ console.log('breezPayments provider-contract behaviors');
 
 // --- bolt11 receive method -----------------------------------------------
 
-test('receive method without an expiry is byte-identical to the old payload', () => {
+test('receive method without a usable expiry leaves it to the SDK', () => {
   for (const expiry of [undefined, null, 0, -5, 1.5, NaN, '3600']) {
     const method = bolt11ReceiveMethod({ description: 'Pizza', amountSats: 100, expiry });
-    assert.equal(JSON.stringify(method), JSON.stringify({ type: 'bolt11Invoice', description: 'Pizza', amountSats: 100 }));
-    assert.equal('expirySecs' in method, false);
+    assert.deepEqual(method, { type: 'bolt11Invoice', description: { type: 'memo', memo: 'Pizza' }, amountSats: 100 });
   }
 });
 
 test('a positive integer expiry is forwarded as expirySecs', () => {
   assert.deepEqual(
     bolt11ReceiveMethod({ description: '', amountSats: undefined, expiry: 86400 }),
-    { type: 'bolt11Invoice', description: '', amountSats: undefined, expirySecs: 86400 }
+    { type: 'bolt11Invoice', description: { type: 'memo', memo: '' }, amountSats: undefined, expirySecs: 86400 }
   );
 });
 
@@ -114,27 +113,36 @@ test('no embedded spark rail: lightning regardless of preference', () => {
 test('already-running/claimed variants are a race, not a failure', () => {
   // The SDK's own (0-sat capped) sync attempt holds this lock and fails:
   // never a success, or the deposit is hidden while still unclaimed.
-  assert.equal(claimErrorKind('Deposit claim already in progress: abc'), 'in_progress');
-  assert.equal(claimErrorKind('Static deposit has already been claimed'), 'processing');
-  assert.equal(claimErrorKind('utxo already claimed'), 'processing');
-  assert.equal(claimErrorKind('TRANSFER_LOCKED by concurrent stream'), 'processing');
-  assert.equal(claimErrorKind('leaf is locked'), 'processing');
+  assert.equal(claimErrorKind(new Error('Deposit claim already in progress: abc')), 'in_progress');
+  assert.equal(claimErrorKind(new Error('Static deposit has already been claimed')), 'processing');
+  assert.equal(claimErrorKind(new Error('utxo already claimed')), 'processing');
+  assert.equal(claimErrorKind(new Error('TRANSFER_LOCKED by concurrent stream')), 'processing');
+  assert.equal(claimErrorKind(new Error('leaf is locked')), 'processing');
 });
 
 test('too-small comes from the not-enough-to-cover wording, before fee', () => {
   // Breez's claim-side message contains the word "fee" too; the too-small
   // triage must win or the user sees "fee changed" for a dust deposit.
-  assert.equal(claimErrorKind('1200 sats is not enough to cover fee of 1500'), 'too_small');
-  assert.equal(claimErrorKind('output is dust'), 'too_small');
+  assert.equal(claimErrorKind(new Error('1200 sats is not enough to cover fee of 1500')), 'too_small');
+  assert.equal(claimErrorKind(new Error('output is dust')), 'too_small');
+});
+
+test('the kind the SDK names wins over words in its text', () => {
+  const thrown = (kind, message) => Object.assign(new Error(message), { kind });
+  // A transaction id is hex: "fee" can be part of it.
+  assert.equal(claimErrorKind(thrown('depositTooSmall', 'Deposit too small to claim: 0fee9a:1')), 'too_small');
+  assert.equal(claimErrorKind(thrown('depositClaimInProgress', 'Deposit claim already in progress: 0fee9a:1')), 'in_progress');
+  assert.equal(claimErrorKind(thrown('maxDepositClaimFeeExceeded', 'Max deposit claim fee exceeded for utxo: 0fee9a:1')), 'fee_changed');
+  assert.equal(claimErrorKind(thrown('sparkError', 'SparkSdkError: leaf is locked')), 'processing');
 });
 
 test('confirmations and fee-changed keep their triage', () => {
-  assert.equal(claimErrorKind('needs more confirmations'), 'confirmations');
-  assert.equal(claimErrorKind('Max deposit claim fee exceeded for utxo: x'), 'fee_changed');
+  assert.equal(claimErrorKind(new Error('needs more confirmations')), 'confirmations');
+  assert.equal(claimErrorKind(new Error('Max deposit claim fee exceeded for utxo: x')), 'fee_changed');
 });
 
 test('unknown errors triage to null (rethrow path)', () => {
-  assert.equal(claimErrorKind('some transport failure'), null);
+  assert.equal(claimErrorKind(new Error('some transport failure')), null);
   assert.equal(claimErrorKind(undefined), null);
 });
 

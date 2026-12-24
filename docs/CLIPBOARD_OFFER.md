@@ -8,7 +8,7 @@ When the app comes to the foreground on a phone, the home screen reads the clipb
 - One read per return to the app, plus one on start. A return counts only after the app was away for at least 1.5 seconds, so the unlock prompt and the paste-consent dialog closing do not trigger a second read.
 - No read while the app lock is up (it runs once the lock clears), and none while a sheet or dialog is in front.
 - The same clipboard content is offered once. Used or dismissed, it is not offered again until the clipboard changes.
-- What counts as payable is one rule for the strip and the Send chip: `isSuggestibleDestination` in `src/utils/clipboardSuggestion.js`. It mirrors the Send field's detection set (rails, Nostr identities, payout phone numbers), excludes BOLT12 and silent payments, and applies the wallet capability check.
+- What counts as payable is one rule for the strip and the Send chip: `isSuggestibleDestination` in `src/utils/clipboardSuggestion.js`. It mirrors the Send field's detection set (rails, Nostr identities, payout phone numbers), excludes BOLT12 and later versions of silent payment addresses, and applies the wallet capability check. A silent payment address is offered with the same words as a Bitcoin address, to a wallet that can pay it.
 - The strip leaves when the countdown ends or on an upward swipe; a finger resting on it pauses the countdown. Reduced motion keeps the strip but ends it by timer.
 
 ## Platform notes

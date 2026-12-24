@@ -1,6 +1,6 @@
 /** Controlled browser check for connecting a wallet over Nostr Wallet Connect
  * and for the NWC details on the wallet's own page, opened from its row on
- * Settings. Start `pnpm dev --port 9031` first (or set NWC_BASE_URL). Every
+ * Settings. Start `npx quasar dev --port 9031` first (or set NWC_BASE_URL). Every
  * external request is blocked; the wallet behind the connection is a
  * stand-in on the page's own connection test, so each step renders as a
  * person sees it. */

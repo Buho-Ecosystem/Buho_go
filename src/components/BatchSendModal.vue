@@ -97,36 +97,42 @@
               v-for="contact in filteredContacts"
               :key="contact.id"
               class="contact-item"
-              :class="{ 'contact-selected': isSelected(contact), 'contact-disabled': !canSelectContact(contact) }"
-              @click="toggleContact(contact)"
+              :class="{ 'contact-selected': isSelected(contact) }"
             >
-              <!-- Checkbox -->
-              <div class="contact-checkbox">
-                <div class="checkbox-box" :class="{ 'checkbox-checked': isSelected(contact) }">
+              <button
+                type="button"
+                class="contact-select"
+                :aria-pressed="isSelected(contact)"
+                :disabled="!canSelectContact(contact)"
+                @click="toggleContact(contact)"
+              >
+                <span class="checkbox-box" :class="{ 'checkbox-checked': isSelected(contact) }" aria-hidden="true">
                   <Icon v-if="isSelected(contact)" icon="tabler:check" />
-                </div>
-              </div>
-
-              <!-- Avatar with Type Indicator -->
-              <div class="avatar-wrap">
-                <ContactAvatar class="contact-avatar" :entry="contact" />
-                <div class="type-dot" :style="{ background: getTypeColor(contact.addressType) }">
-                  <svg v-if="contact.addressType === 'spark'" width="10" height="10" viewBox="0 0 135 128" fill="white">
-                    <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z"/>
-                  </svg>
-                  <Icon v-else-if="contact.addressType === 'bitcoin'" icon="tabler:currency-bitcoin" width="10" height="10" />
-                  <Icon v-else icon="tabler:bolt" width="10" height="10" />
-                </div>
-              </div>
-
-              <!-- Info -->
-              <div class="contact-info">
-                <div class="contact-name">
-                  {{ contact.name }}
-                  <Icon v-if="contact.isFavorite" icon="tabler:star-filled" width="12" height="12" class="favorite-star" />
-                </div>
-                <div class="contact-address">{{ truncateAddress(contact.address || contact.lightningAddress) }}</div>
-              </div>
+                </span>
+                <span class="avatar-wrap">
+                  <ContactAvatar class="contact-avatar" :entry="contact" />
+                  <ContactPaymentBadge :entry="contact" />
+                </span>
+                <span class="contact-info">
+                  <span class="contact-name">
+                    {{ contactDisplayName(contact, t) }}
+                    <Icon v-if="contact.isFavorite" icon="tabler:star-filled" width="12" height="12" class="favorite-star" />
+                  </span>
+                  <span v-if="!canSelectContact(contact)" class="contact-unavailable">
+                    {{ addressBookStore.isEntryPayable(contact) ? $t('Unavailable with this wallet') : $t('No payment address yet') }}
+                  </span>
+                </span>
+              </button>
+              <button
+                v-if="duplicateIds.has(contact.id) && canSelectContact(contact)"
+                type="button"
+                class="check-contact"
+                :aria-label="$t('Check address')"
+                aria-haspopup="dialog"
+                @click="inspecting = contact"
+              >
+                <Icon icon="tabler:info-circle" width="20" height="20" />
+              </button>
             </div>
 
             <!-- Empty: no contacts at all -->
@@ -169,13 +175,7 @@
                 :style="{ zIndex: 10 - idx }"
               >
                 <ContactAvatar class="mini-avatar" :entry="contact" />
-                <div class="mini-type-dot" :style="{ background: getTypeColor(contact.addressType) }">
-                  <svg v-if="contact.addressType === 'spark'" width="6" height="6" viewBox="0 0 135 128" fill="white">
-                    <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z"/>
-                  </svg>
-                  <Icon v-else-if="contact.addressType === 'bitcoin'" icon="tabler:currency-bitcoin" width="10" height="10" />
-                  <Icon v-else icon="tabler:bolt" width="10" height="10" />
-                </div>
+                <ContactPaymentBadge :entry="contact" :size="14" />
               </div>
               <div v-if="selectedContacts.length > 4" class="mini-avatar-wrap">
                 <div class="mini-avatar more-count">
@@ -281,15 +281,9 @@
                 <div class="custom-contact">
                   <div class="avatar-wrap">
                     <ContactAvatar class="custom-avatar" :entry="contact" />
-                    <div class="type-dot" :style="{ background: getTypeColor(contact.addressType) }">
-                      <svg v-if="contact.addressType === 'spark'" width="10" height="10" viewBox="0 0 135 128" fill="white">
-                        <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z"/>
-                      </svg>
-                      <Icon v-else-if="contact.addressType === 'bitcoin'" icon="tabler:currency-bitcoin" width="10" height="10" />
-                      <Icon v-else icon="tabler:bolt" width="10" height="10" />
-                    </div>
+                    <ContactPaymentBadge :entry="contact" />
                   </div>
-                  <span class="custom-name">{{ contact.name }}</span>
+                  <span class="custom-name">{{ contactDisplayName(contact, t) }}</span>
                 </div>
                 <div class="custom-input-wrap">
                   <input
@@ -369,17 +363,10 @@
             >
               <div class="avatar-wrap">
                 <ContactAvatar class="review-avatar" :entry="contact" />
-                <div class="type-dot" :style="{ background: getTypeColor(contact.addressType) }">
-                  <svg v-if="contact.addressType === 'spark'" width="10" height="10" viewBox="0 0 135 128" fill="white">
-                    <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z"/>
-                  </svg>
-                  <Icon v-else-if="contact.addressType === 'bitcoin'" icon="tabler:currency-bitcoin" width="10" height="10" />
-                  <Icon v-else icon="tabler:bolt" width="10" height="10" />
-                </div>
+                <ContactPaymentBadge :entry="contact" />
               </div>
               <div class="review-info">
-                <div class="review-name">{{ contact.name }}</div>
-                <div class="review-address">{{ truncateAddress(contact.address || contact.lightningAddress) }}</div>
+                <div class="review-name">{{ contactDisplayName(contact, t) }}</div>
               </div>
               <div class="review-amount">
                 <div class="amount-sats">{{ amountText(getContactAmount(contact)) }}</div>
@@ -428,8 +415,8 @@
             <div class="progress-bar">
               <div class="progress-fill" :style="{ width: progressPercent + '%' }"></div>
             </div>
-            <div class="progress-text">
-              {{ completedCount }} / {{ selectedContacts.length }} {{ $t('payments sent') }}
+            <div class="progress-text" role="status">
+              {{ $t('{count} of {total} complete', { count: completedCount, total: selectedContacts.length }) }}
             </div>
           </div>
 
@@ -443,27 +430,18 @@
             >
               <div class="avatar-wrap avatar-wrap-sm">
                 <ContactAvatar class="exec-avatar" :entry="result.contact" />
-                <div class="type-dot type-dot-sm" :style="{ background: getTypeColor(result.contact.addressType) }">
-                  <svg v-if="result.contact.addressType === 'spark'" width="8" height="8" viewBox="0 0 135 128" fill="white">
-                    <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z"/>
-                  </svg>
-                  <Icon v-else-if="result.contact.addressType === 'bitcoin'" icon="tabler:currency-bitcoin" width="10" height="10" />
-                  <Icon v-else icon="tabler:bolt" width="10" height="10" />
-                </div>
+                <ContactPaymentBadge :entry="result.contact" :size="16" />
               </div>
               <div class="exec-info">
-                <div class="exec-name">{{ result.contact.name }}</div>
-                <div class="exec-status">
-                  <span v-if="result.status === 'pending'" class="status-text">{{ $t('Waiting…') }}</span>
-                  <span v-else-if="result.status === 'sending'" class="status-text">{{ $t('Sending…') }}</span>
-                  <span v-else-if="result.status === 'success'" class="status-text status-success">{{ $t('Sent') }}</span>
-                  <span v-else-if="result.status === 'failed'" class="status-text status-failed">{{ result.error }}</span>
+                <div class="exec-name">{{ contactDisplayName(result.contact, t) }}</div>
+                <div v-if="!progressLabel(result.status)" class="exec-status">
+                  <span v-if="result.status === 'failed'" class="status-text status-failed">{{ result.error }}</span>
                   <span v-else-if="result.status === 'skipped'" class="status-text status-skipped">{{ result.error }}</span>
                   <span v-else-if="result.status === 'unconfirmed'" class="status-text status-skipped">{{ $t('Payment not confirmed') }}</span>
                 </div>
               </div>
               <div class="exec-amount">{{ amountText(result.amount) }}</div>
-              <div class="exec-icon">
+              <div class="exec-icon" :role="progressLabel(result.status) ? 'img' : null" :aria-label="progressLabel(result.status)">
                 <q-spinner-dots v-if="result.status === 'sending'" size="20px" color="brand-green" />
                 <Icon v-else-if="result.status === 'success'" icon="tabler:circle-check" class="icon-success" />
                 <Icon v-else-if="result.status === 'failed'" icon="tabler:circle-x" class="icon-failed" />
@@ -544,7 +522,7 @@
                 class="link-item"
                 @click="openResultLink(result)"
               >
-                <span class="link-name">{{ result.contact.name }}</span>
+                <span class="link-name">{{ contactDisplayName(result.contact, t) }}</span>
                 <span class="link-url">{{ formatSuccessActionUrl(result.successAction.url, 28) }}</span>
                 <Icon icon="tabler:external-link" width="15" height="15" class="link-icon" />
               </button>
@@ -558,7 +536,7 @@
                 :key="result.contact.id"
                 class="failed-item"
               >
-                <span class="failed-name">{{ result.contact.name }}</span>
+                <span class="failed-name">{{ contactDisplayName(result.contact, t) }}</span>
                 <span class="failed-error">{{ result.error }}</span>
               </div>
             </div>
@@ -571,7 +549,7 @@
                 :key="result.contact.id"
                 class="failed-item"
               >
-                <span class="failed-name">{{ result.contact.name }}</span>
+                <span class="failed-name">{{ contactDisplayName(result.contact, t) }}</span>
                 <span class="failed-error">{{ result.error }}</span>
               </div>
             </div>
@@ -668,6 +646,14 @@
       </div>
     </div>
   </q-dialog>
+  <PaymentAddressSheet
+    v-if="inspecting"
+    :model-value="!!inspecting"
+    :address="inspecting.address || inspecting.lightningAddress"
+    :address-type="inspecting.addressType"
+    :title="contactDisplayName(inspecting, t)"
+    @update:model-value="inspecting = null"
+  />
 </template>
 
 <script setup>
@@ -677,7 +663,7 @@ import { ref, shallowRef, computed, watch, nextTick, getCurrentInstance } from '
 import { normalizePaymentAmountInput, formatPaymentAmountDraft } from '../utils/paymentAmountInput.js'
 import { approximately, formatNumber, formatPaymentAmount, fiatDecimals } from '../utils/amountFormatting.js'
 import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, paymentFeeText, paymentTotalText, PAYING_REASON, payingWalletHint } from '../utils/payingWallets.js'
-import { canWalletPay } from '../utils/walletCapabilities'
+import { canWalletPay, isPaidOnchain } from '../utils/walletCapabilities'
 import { useQuasar } from 'quasar'
 import { useWalletStore } from '../stores/wallet'
 import { fiatRatesService } from '../utils/fiatRates.js'
@@ -694,6 +680,9 @@ import { isUnconfirmedPayment, outcomeOfResult, PAYMENT_FAILED, PAYMENT_OUTCOME 
 import { describeSend } from '../utils/openSends.js'
 import { capabilitiesOf, openSendFactsOf } from '../utils/nwcWallet.js'
 import ContactAvatar from './AddressBook/ContactAvatar.vue'
+import ContactPaymentBadge from './AddressBook/ContactPaymentBadge.vue'
+import PaymentAddressSheet from './PaymentAddressSheet.vue'
+import { contactDisplayName, duplicateContactIds } from '../utils/contactDisplay.js'
 import SuccessCheckmark from './SuccessCheckmark.vue'
 import { haptics } from '../utils/haptics.js'
 
@@ -719,7 +708,6 @@ const transactionMetadataStore = useTransactionMetadataStore()
 // Constants
 // ─────────────────────────────────────────────────────────────
 const totalSteps = 5
-const DEFAULT_AVATAR_COLOR = '#3B82F6'
 
 // ─────────────────────────────────────────────────────────────
 // State
@@ -727,6 +715,7 @@ const DEFAULT_AVATAR_COLOR = '#3B82F6'
 const step = ref(1)
 const searchQuery = ref('')
 const selectedContacts = ref([])
+const inspecting = ref(null)
 const amountDisplay = ref('')
 const currency = ref('sats')
 // What was typed before the unit was switched (utils/amountSwitch.js).
@@ -822,6 +811,8 @@ const allContacts = computed(() => {
   })
 })
 
+const duplicateIds = computed(() => duplicateContactIds(allContacts.value, t))
+
 const selectableContacts = computed(() => {
   return allContacts.value.filter(c => canSelectContact(c))
 })
@@ -836,11 +827,11 @@ const filteredContacts = computed(() => {
 })
 
 const hasBitcoinSelected = computed(() => {
-  return selectedContacts.value.some(c => c.addressType === 'bitcoin')
+  return selectedContacts.value.some(c => isPaidOnchain(c.addressType))
 })
 
 const hasSparkOnlySelected = computed(() => {
-  return selectedContacts.value.some(c => c.addressType === 'spark' || c.addressType === 'bitcoin')
+  return selectedContacts.value.some(c => c.addressType === 'spark' || isPaidOnchain(c.addressType))
 })
 
 // ─────────────────────────────────────────────────────────────
@@ -963,7 +954,7 @@ function rowCost(contact) {
   const type = contact.addressType || 'lightning'
   if (isSparkWallet.value) {
     if (type === 'spark') return { kind: 'free', sats: 0 }
-    if (type === 'bitcoin') {
+    if (isPaidOnchain(type)) {
       const entry = onchainQuotes.value[quoteKey(contact)]
       if (entry?.status === 'ready') return { kind: 'exact', sats: entry.quote.totalFee }
       return { kind: entry?.status === 'failed' ? 'failed' : 'loading', sats: null }
@@ -1025,7 +1016,7 @@ const stepTitle = computed(() => {
     1: t('Select contacts'),
     2: t('Set amount'),
     3: t('Review'),
-    4: t('Sending…'),
+    4: t('Batch payment'),
     5: t('Complete')
   }
   return titles[step.value]
@@ -1087,6 +1078,7 @@ const isComplete = computed(() => {
 // Watch
 // ─────────────────────────────────────────────────────────────
 watch(isVisible, async (val) => {
+  inspecting.value = null
   if (val && !isExecuting.value) {
     resetState()
     await addressBookStore.initialize()
@@ -1128,10 +1120,12 @@ watch(exchangeRate, (rate) => {
 // ─────────────────────────────────────────────────────────────
 // Methods - Helpers
 // ─────────────────────────────────────────────────────────────
-function truncateAddress(addr) {
-  if (!addr) return ''
-  if (addr.length <= 20) return addr
-  return `${addr.slice(0, 8)}...${addr.slice(-6)}`
+// Routine states use icons. Failures and uncertain payments keep their text.
+function progressLabel(status) {
+  if (status === 'pending') return t('Waiting…')
+  if (status === 'sending') return t('Sending…')
+  if (status === 'success') return t('Sent')
+  return null
 }
 
 /** A Bitcoin amount in the person's format, through the app's formatter. */
@@ -1167,25 +1161,6 @@ function updateCustomAmount(contactId, value) {
 //   }
 // }
 
-function getTypeLabel(type) {
-  const labels = { lightning: 'Lightning', spark: 'Spark', bitcoin: 'Bitcoin', arkade: 'Arkade' }
-  return labels[type] || labels.lightning
-}
-
-function getTypeColor(type) {
-  const colors = {
-    lightning: '#F7931A',  // Orange
-    spark: '#000',         // Black
-    bitcoin: '#F7931A',    // Orange
-    arkade: 'var(--arkade-ink)' // Arkade: purple in light mode, orange in dark
-  }
-  return colors[type] || colors.lightning
-}
-
-function getAvatarColor(contact) {
-  return contact?.color || DEFAULT_AVATAR_COLOR
-}
-
 function getStepClass(n) {
   if (n < step.value) return 'step-completed'
   if (n === step.value) return 'step-current'
@@ -1193,16 +1168,12 @@ function getStepClass(n) {
 }
 
 function canSelectContact(contact) {
-  // Identity-only Nostr contact — no resolved Lightning address yet,
-  // so it can't be a batch recipient. Still rendered in the list
-  // (dimmed via the existing `contact-disabled` class) so the user
-  // sees it's saved; it just isn't selectable until a refresh lands
-  // a lud16.
+  // Keep identity-only contacts visible but disabled until a payment address resolves.
   if (!addressBookStore.isEntryPayable(contact)) {
     return false
   }
   // Bitcoin and Spark contacts only available with Spark wallet
-  if ((contact.addressType === 'bitcoin' || contact.addressType === 'spark') && !isSparkWallet.value) {
+  if ((isPaidOnchain(contact.addressType) || contact.addressType === 'spark') && !isSparkWallet.value) {
     return false
   }
   // ark1 contacts only payable with an Arkade wallet
@@ -1334,7 +1305,7 @@ async function loadOnchainQuotes() {
   if (step.value !== 3 || !payer.value) return
   const run = ++quoteRun
   const walletId = payer.value.id
-  const rows = isSparkWallet.value ? selectedContacts.value.filter(contact => contact.addressType === 'bitcoin') : []
+  const rows = isSparkWallet.value ? selectedContacts.value.filter(contact => isPaidOnchain(contact.addressType)) : []
   onchainQuotes.value = Object.fromEntries(rows.map(contact => [quoteKey(contact), { status: 'loading', quote: null }]))
   for (const contact of rows) {
     const key = quoteKey(contact)
@@ -1463,7 +1434,7 @@ async function fetchLnurlInvoice(lnurl, requestedSats) {
 }
 
 /** The field of a payment that names a batch row's recipient, by its address type (utils/openSends.sendTargetOf). */
-const BATCH_TARGET_FIELD = Object.freeze({ spark: 'sparkAddress', arkade: 'arkadeAddress', lightning: 'lightningAddress', bitcoin: 'bitcoinAddress', lnurl: 'lnurl' })
+const BATCH_TARGET_FIELD = Object.freeze({ spark: 'sparkAddress', arkade: 'arkadeAddress', lightning: 'lightningAddress', bitcoin: 'bitcoinAddress', silent_payment: 'bitcoinAddress', lnurl: 'lnurl' })
 
 /**
  * Payments use the reviewed wallet's NWC connection and spending limit.
@@ -1555,12 +1526,13 @@ async function startBatch() {
       requirePayer()
       const address = result.contact.address || result.contact.lightningAddress
       const addressType = result.contact.addressType || 'lightning'
+      const needsSpark = addressType === 'spark' || isPaidOnchain(addressType)
 
       if (!Object.prototype.hasOwnProperty.call(BATCH_TARGET_FIELD, addressType)
-        || (['bitcoin', 'spark'].includes(addressType) && walletType !== WALLET_TYPES.SPARK)
+        || (needsSpark && walletType !== WALLET_TYPES.SPARK)
         || (addressType === 'arkade' && walletType !== WALLET_TYPES.ARKADE)) {
         result.status = 'skipped'
-        result.error = t(addressType === 'arkade' ? 'Requires Arkade' : ['bitcoin', 'spark'].includes(addressType) ? 'Requires Spark' : 'Unknown type')
+        result.error = t(addressType === 'arkade' ? 'Requires Arkade' : needsSpark ? 'Requires Spark' : 'Unknown type')
         continue
       }
 
@@ -1620,8 +1592,8 @@ async function startBatch() {
             throw new Error('Unsupported wallet type')
           }
         }
-        // Handle Bitcoin address type (only works with Spark wallet)
-        else if (addressType === 'bitcoin') {
+        // Handle addresses paid on-chain (only works with Spark wallet)
+        else if (isPaidOnchain(addressType)) {
           if (walletType !== WALLET_TYPES.SPARK) {
             result.status = 'skipped'
             result.error = t('Requires Spark')
@@ -1706,6 +1678,11 @@ async function startBatch() {
         await addressBookStore.recordPayment(result.contact.id).catch(() => {})
       }
     } catch (error) {
+      if (error?.code === 'PAYMENT_REVIEW_CLOSED') {
+        result.status = 'skipped'
+        result.error = t('Payment skipped')
+        continue
+      }
       console.error('Batch send payment failed:', error)
       // A payment whose outcome is unknown may have gone through: it is
       // neither counted as failed nor offered by "Retry Failed", which
@@ -2010,11 +1987,9 @@ function openResultLink(result) {
 .contact-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px;
+  padding: 0 12px;
   background: var(--c-bg2);
   border-radius: 12px;
-  cursor: pointer;
   transition: all 0.15s ease;
 }
 
@@ -2027,17 +2002,38 @@ function openResultLink(result) {
   border: 1px solid rgba(21, 222, 114, 0.3);
 }
 
-.contact-disabled {
-  opacity: 0.4;
+.contact-select,
+.check-contact {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.contact-select {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 0;
+  gap: 12px;
+  text-align: left;
+}
+
+.contact-select:disabled {
+  opacity: 0.65;
   cursor: not-allowed;
 }
 
-/* Checkbox */
-.contact-checkbox {
-  flex-shrink: 0;
+.check-contact {
+  min-width: 44px;
+  justify-content: center;
+  color: var(--c-text2);
 }
 
 .checkbox-box {
+  flex-shrink: 0;
   width: 22px;
   height: 22px;
   border-radius: 6px;
@@ -2076,43 +2072,6 @@ function openResultLink(result) {
   font-weight: 600;
 }
 
-.type-dot {
-  position: absolute;
-  bottom: -2px;
-  right: -2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid var(--c-bg);
-  color: #fff;
-}
-
-.type-dot i {
-  font-size: 10px;
-}
-
-.type-dot svg {
-  width: 10px;
-  height: 10px;
-}
-
-.type-dot-sm {
-  width: 16px;
-  height: 16px;
-}
-
-.type-dot-sm i {
-  font-size: 8px;
-}
-
-.type-dot-sm svg {
-  width: 8px;
-  height: 8px;
-}
-
 /* Info */
 .contact-info {
   flex: 1;
@@ -2133,10 +2092,13 @@ function openResultLink(result) {
   font-size: 12px;
 }
 
-.contact-address {
-  font-size: 12px;
-  color: var(--c-text3);
-  font-family: var(--font-mono);
+.contact-unavailable {
+  font-size: 13px;
+  color: var(--c-text2);
+}
+
+.contact-name, .review-name, .exec-name {
+  overflow-wrap: anywhere;
 }
 
 /* Empty State */
@@ -2249,29 +2211,6 @@ function openResultLink(result) {
   font-size: 12px;
   font-weight: 600;
   border: 2px solid var(--c-bg);
-}
-
-.mini-type-dot {
-  position: absolute;
-  bottom: -1px;
-  right: -1px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid var(--c-bg);
-  color: #fff;
-}
-
-.mini-type-dot i {
-  font-size: 7px;
-}
-
-.mini-type-dot svg {
-  width: 6px;
-  height: 6px;
 }
 
 .more-count {
@@ -2767,12 +2706,6 @@ function openResultLink(result) {
   font-size: 14px;
   font-weight: 500;
   color: var(--c-text);
-}
-
-.review-address {
-  font-size: 11px;
-  color: var(--c-text3);
-  font-family: var(--font-mono);
 }
 
 .review-amount {

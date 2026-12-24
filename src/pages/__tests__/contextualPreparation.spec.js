@@ -120,7 +120,7 @@ test('authentication, withdraw and unsupported links fail in the same payment sh
   for (const payment of [
     { type: 'lnurl', data: 'keyauth://recipient.example' },
     { type: 'lnurl', data: 'lnurl-withdraw', withdraw: true },
-    { type: 'silent_payment', data: 'sp1unsupported' },
+    { type: 'unsupported_silent_payment', data: 'sp1later' },
     { type: 'bolt12_offer', data: 'lno1unsupported' },
   ]) {
     const { vm, settled } = harness();
@@ -159,6 +159,25 @@ function preparing(intent) {
   });
   return { vm, stages, forgotten };
 }
+
+test('each kind of address the kiosk\'s withdraw reads is paid as that kind', async () => {
+  const source = readFileSync(new URL('../../components/kiosk/KioskWithdraw.vue', import.meta.url), 'utf8');
+  const kiosk = {};
+  const { code } = transformSync(source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replaceAll(/^import .*$/gm, '') + '\nresult.review = review', { format: 'cjs' });
+  const begun = [];
+  new Function('result', 'defineProps', 'defineEmits', 'ref', 'watch', 'getCurrentInstance', 'useQuasar', 'usePaymentFlowStore', 'useWalletStore', code)(
+    kiosk, () => ({ sourceWalletId: 'main' }), () => () => {}, value => ({ value }), () => {}, () => ({ proxy: { $t: key => key } }), () => ({ notify: ({ message }) => assert.fail(message) }),
+    () => ({ begin: intent => begun.push(intent) }), () => ({ isKioskRestricted: false, wallets: [{ id: 'main' }] }));
+  for (const type of ['spark_address', 'arkade_address', 'bitcoin_address', 'silent_payment', 'lightning_address', 'lnurl', 'lightning_invoice', 'nostr_identifier']) {
+    kiosk.review({ type, data: 'where-to' });
+    const { vm } = preparing(begun.at(-1));
+    const paid = [];
+    vm.onPaymentDetected = async payment => { paid.push([payment.type, payment.data, payment.sendingWalletId]); };
+    await vm.prepareContextualPayment();
+    clearTimeout(vm._preparationSlowTimer);
+    assert.deepEqual(paid, [[type, 'where-to', 'main']]);
+  }
+});
 
 test('a handed-over lookup that fails says its own reason and whether another try can help', async () => {
   for (const [failure, expected] of [

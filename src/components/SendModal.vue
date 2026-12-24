@@ -270,27 +270,12 @@
               data-audit="send-contact-row"
               @click="onContactPicked(contact)"
             >
-              <!-- Rail dot: icon-only nuance on the avatar, and ONLY for
-                   the constrained rails (spark / arkade / on-chain) — a
-                   Lightning contact is the payable-everywhere norm and
-                   stays clean. Unpayable rows dim; tapping still explains
-                   why via the shared capability toast. -->
               <span class="row-avatar-wrap">
                 <ContactAvatar class="row-avatar" :entry="contact" />
-                <span
-                  v-if="contactRailDot(contact)"
-                  class="row-rail-dot"
-                  :style="{ background: contactRailDot(contact).color }"
-                >
-                  <svg v-if="contactRailDot(contact).kind === 'spark'" width="9" height="9" viewBox="0 0 135 128" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z" fill="white"/>
-                  </svg>
-                  <ArkadeLogo v-else-if="contactRailDot(contact).kind === 'arkade'" variant="mark" color="white" :size="9" />
-                  <img v-else src="/icons/bitcoin.svg" alt="" class="row-rail-coin" />
-                </span>
+                <ContactPaymentBadge :entry="contact" />
               </span>
               <span class="row-name">
-                {{ contact.name }}
+                {{ contactDisplayName(contact, $t) }}
                 <Icon v-if="contact.isFavorite" icon="tabler:star-filled" width="11" height="11" class="row-star" />
               </span>
               <Icon icon="tabler:chevron-right" width="16" height="16" class="row-chev" />
@@ -398,6 +383,7 @@ import { isTelUri } from '../utils/telUri.js';
 import { convertToLightningAddress, getMerchantInfo, lightningAddressCase, SA_RETAIL_SOURCE } from '../utils/merchantQR';
 import { parseBip21, extractLnFallbackParam } from '../utils/bip21';
 import {
+  isSilentPaymentAddress,
   isSparkAddress,
   isArkadeAddress,
   isBolt12Offer,
@@ -422,16 +408,19 @@ import {
   classifyDestination,
   isSuggestibleDestination,
   normalizeDestination,
+  offerDetail,
+  offerLabelKey,
 } from '../utils/clipboardSuggestion.js';
 import { resolveNostrLightningTarget, NOSTR_TARGET_ERROR } from '../services/nostrPaymentTarget';
 import { usernameAddressFromInput } from '../services/nip05';
 import ContactAvatar from './AddressBook/ContactAvatar.vue';
-import ArkadeLogo from './ArkadeLogo.vue';
+import ContactPaymentBadge from './AddressBook/ContactPaymentBadge.vue';
+import { contactDisplayName } from '../utils/contactDisplay.js';
 import ProgressCta from './ProgressCta.vue';
 
 export default {
   name: 'SendModal',
-  components: { ArkadeLogo, ContactAvatar, ProgressCta, QrScanSheet },
+  components: { ContactPaymentBadge, ContactAvatar, ProgressCta, QrScanSheet },
   props: {
     modelValue: {
       type: Boolean,
@@ -541,6 +530,8 @@ export default {
       const cleaned = lnFallback ? lnFallback : stripWrapperScheme(raw);
 
       if (isAddressRequest(cleaned)) return 'address_request';
+      // Before Spark, whose legacy prefix it shares.
+      if (isSilentPaymentAddress(cleaned)) return 'silent_payment';
       if (isSparkAddress(cleaned)) return 'spark';
       if (isArkadeAddress(cleaned)) return 'arkade';
       if (isBolt12Offer(cleaned)) return 'bolt12_offer';
@@ -589,7 +580,7 @@ export default {
         wallet_connection: this.$t('Wallet connection'),
         spark: this.$t('Bitcoin'),
         bolt12_offer: this.$t('BOLT12 offer'),
-        silent_payment: this.$t('Silent payment'),
+        silent_payment: this.$t('Bitcoin'),
         lightning_invoice: this.$t('Bitcoin'),
         lightning_address: this.$t('Bitcoin'),
         lnurl: this.$t('Bitcoin'),
@@ -610,7 +601,7 @@ export default {
         address_request: 'tabler:address-book',
         wallet_connection: 'tabler:plug-connected',
         bolt12_offer: 'tabler:bolt',
-        silent_payment: 'tabler:eye-off',
+        silent_payment: 'tabler:currency-bitcoin',
         lightning_invoice: 'tabler:currency-bitcoin',
         lightning_address: 'tabler:currency-bitcoin',
         lnurl: 'tabler:link',
@@ -742,9 +733,9 @@ export default {
     },
 
     clipboardPreview() {
-      const v = this.clipboardSuggestion?.value || '';
-      if (v.length <= 30) return v;
-      return `${v.slice(0, 18)}…${v.slice(-8)}`;
+      const value = this.clipboardSuggestion?.value || '';
+      const type = this.walletStore.activeWalletType;
+      return offerDetail(value, type) || this.$t(offerLabelKey(value, type));
     },
 
     // Unrecognized text doubles as a contact search. Empty while the input
@@ -837,6 +828,8 @@ export default {
     clearTimeout(this.pasteAdvanceTimer);
   },
   methods: {
+    contactDisplayName,
+
     // Hydrate the address book on first open (idempotent — the store guards
     // itself). The skeleton only shows while entries are still empty, so a
     // warm store re-opens instantly.
@@ -1127,10 +1120,8 @@ export default {
         this.$emit('payment-detected', {
           data: cleanData,
           type: paymentType,
-          // Original, un-normalized input. Branta needs this for on-chain
-          // verification because the ZK params (branta_id / branta_secret)
-          // live in the bitcoin: URI query string, which normalization
-          // strips out of `data`.
+          // Retain every original instruction and any Branta proof when a
+          // combined request selects Bitcoin, Lightning, Arkade or Spark.
           rawInput: trimmedData,
           ...(bip21 ? { bip21 } : {})
         });
@@ -1297,20 +1288,6 @@ export default {
 
     getContactAddressType(contact) {
       return this.addressBookStore.getEntryAddressType(contact);
-    },
-
-    /**
-     * Rail dot for a contact row — only the constrained rails get one
-     * (a Lightning/LNURL contact is the norm and stays undecorated).
-     * Colors mirror the quick-contacts modal so the vocabulary matches.
-     */
-    contactRailDot(contact) {
-      const type = this.getContactAddressType(contact);
-      if (type === 'spark') return { kind: 'spark', color: '#000' };
-      // Arkade: purple in light mode, orange in dark (app.css tokens).
-      if (type === 'arkade') return { kind: 'arkade', color: 'var(--arkade-ink)' };
-      if (type === 'bitcoin') return { kind: 'bitcoin', color: '#F7931A' };
-      return null;
     },
 
     // Payable = has a resolvable address (identity-only Nostr contacts
@@ -1525,9 +1502,7 @@ export default {
   padding-top: 10px;
 }
 
-/* Clipboard suggestion chip — quiet card above the field. The value
-   reads as data (mono, middle-truncated); the accent "Paste" tag names
-   the action. */
+/* The suggestion names what will be pasted. Preserve a whole hostname. */
 .clip-suggest {
   display: flex;
   align-items: center;
@@ -1561,12 +1536,9 @@ export default {
 .clip-suggest-text {
   flex: 1;
   min-width: 0;
-  font-family: var(--font-mono), 'Manrope', sans-serif;
-  font-size: 12.5px;
+  font: 550 13px/1.4 Manrope, sans-serif;
   color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .clip-suggest-cta {
@@ -1736,7 +1708,6 @@ export default {
 
 .detected-pill--spark,
 .detected-pill--arkade,
-.detected-pill--silent_payment,
 .detected-pill--bolt12_offer {
   background: rgba(120, 120, 120, 0.12);
   color: var(--text-primary);
@@ -1744,6 +1715,7 @@ export default {
 }
 
 .detected-pill--bitcoin_address,
+.detected-pill--silent_payment,
 .detected-pill--bip21 {
   background: rgba(247, 147, 26, 0.14);
   color: #C97A0F;
@@ -1751,6 +1723,7 @@ export default {
 }
 
 .body--dark .detected-pill--bitcoin_address,
+.body--dark .detected-pill--silent_payment,
 .body--dark .detected-pill--bip21 {
   color: #F7931A;
   box-shadow: inset 0 0 0 1px rgba(247, 147, 26, 0.36);
@@ -2115,29 +2088,6 @@ export default {
   height: 44px;
   border-radius: 50%;
   flex-shrink: 0;
-}
-
-/* Rail dot — bottom-right of the avatar, ringed so it reads over any
-   avatar color. Icon-only: the nuance without the jargon. */
-.row-rail-dot {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  box-shadow: 0 0 0 2px var(--bg-card);
-}
-
-/* An on-chain contact's dot is the Bitcoin coin itself. */
-.row-rail-coin {
-  width: 100%;
-  height: 100%;
-  display: block;
 }
 
 /* Unpayable on the active wallet (or identity-only Nostr contact):

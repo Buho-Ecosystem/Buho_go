@@ -125,12 +125,16 @@
         <div class="detail-group-row">
           <span class="detail-group-copy">
             <span class="detail-group-label">{{ $t('Arkade address') }}</span>
-            <span class="detail-group-value" :class="{ 'is-placeholder': !arkadeAddress }">{{ arkadeAddress ? truncateAddress(arkadeAddress) : $t('Not available') }}</span>
+            <button v-if="arkadeAddress" type="button" class="detail-reveal" @click="addressOpen = true">
+              {{ $t('View my address') }} <Icon icon="tabler:chevron-right" width="16" height="16" />
+            </button>
+            <span v-else class="detail-group-value is-placeholder">{{ $t('Not available') }}</span>
           </span>
           <button v-if="arkadeAddress" type="button" class="detail-icon-button" :aria-label="$t('Copy address')" @click="$emit('copy-arkade', arkadeAddress)">
             <Icon icon="tabler:copy" width="18" height="18" />
           </button>
         </div>
+        <PaymentAddressSheet v-if="arkadeAddress" v-model="addressOpen" :title="$t('Arkade address')" :address="arkadeAddress" address-type="arkade" />
         <button v-if="arkadeAddress" type="button" class="detail-group-action" @click="$emit('share-arkade', arkadeAddress)">
           {{ $t('Share address') }}
         </button>
@@ -229,9 +233,10 @@ import { walletKind, WALLET_KIND } from '../../utils/walletRemoval.js';
 import balanceUpdating from '../../directives/balanceUpdating.js';
 import { MAX_WALLET_NAME_LENGTH, walletNameCopy } from '../../utils/walletNames.js';
 import { translateErrorCode } from '../../utils/userErrors';
-import { truncateAddress } from '../../utils/addressUtils.js';
+import PaymentAddressSheet from '../PaymentAddressSheet.vue';
 
 const vBalanceUpdating = balanceUpdating;
+const addressOpen = ref(false);
 
 const props = defineProps({
   wallet: { type: Object, required: true },
@@ -377,6 +382,7 @@ button:not(:disabled):active { filter: brightness(.9); }
 .detail-group-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 3px; }
 .detail-group-label { color: var(--detail-secondary); font-size: .8125rem; font-weight: 500; }
 .detail-group-value { font-family: var(--font-mono, monospace); font-size: .875rem; overflow-wrap: anywhere; }
+.detail-reveal { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin: -4px 0 -8px; border: 0; padding: 0; background: none; color: var(--brand-accent-text); font-weight: 650; cursor: pointer; }
 .detail-group-value.is-placeholder { font-family: inherit; color: var(--detail-secondary); }
 .detail-group-action { display: block; width: 100%; min-height: 48px; padding: 12px 16px; border: 0; border-top: 1px solid var(--detail-line); background: transparent; color: inherit; font: 500 .9375rem/1.4 'Manrope', sans-serif; text-align: start; cursor: pointer; }
 .detail-group-note { margin: 0; padding: 0 16px 12px; color: var(--detail-secondary); font-size: .8125rem; line-height: 1.45; }

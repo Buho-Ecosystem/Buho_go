@@ -1,3 +1,4 @@
+import * as paymentDestination from '../../utils/paymentDestination.js';
 /** Exercise production Wallet controller methods with real volatile ownership. */
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -14,7 +15,8 @@ const source = readFileSync(new URL('../Wallet.vue', import.meta.url), 'utf8').m
 const { code } = transformSync(source, { format: 'cjs', supported: { 'dynamic-import': false } })
 const module = { exports: {} }
 const { usePaymentPreferencesStore } = paymentPreferencesModule
-const dependencies = { '../utils/payingWallets.js': payingWallets, '../utils/walletCapabilities.js': walletCapabilities,
+const dependencies = {  '../utils/paymentDestination.js': paymentDestination,
+ '../utils/payingWallets.js': payingWallets, '../utils/walletCapabilities.js': walletCapabilities,
   '../services/brantaVerification.js': brantaReview,
   '../stores/paymentPreferences': paymentPreferencesModule,
   '../utils/haptics.js': { haptics: { success() {} } },

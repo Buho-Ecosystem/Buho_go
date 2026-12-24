@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
+import { loadOpenSends } from './openSendsHarness.js';
 import * as balanceState from '../../utils/balanceState.js';
 import * as breezPayments from '../../utils/breezPayments.js';
 import { createClaimedDepositRegistry } from '../../utils/claimedDeposits.js';
@@ -30,7 +31,9 @@ const deferred = () => { let resolve, reject; const promise = new Promise((a, b)
 function load({ createProvider, extraDeps = {} }) {
   const source = readFileSync(new URL('../wallet.js', import.meta.url), 'utf8');
   const { code } = transformSync(source, { format: 'cjs', supported: { 'dynamic-import': false } });
+  const openSends = loadOpenSends();
   const deps = {
+    './openSends': { useOpenSendsStore: () => openSends },
     pinia: { defineStore: (_, options) => options },
     '../providers/WalletFactory': { WALLET_TYPES: { SPARK: 'spark', NWC: 'nwc', LNBITS: 'lnbits', ARKADE: 'arkade' }, createWalletProvider: createProvider, inferWalletType: () => 'spark' },
     '../utils/deviceCrypto': { decryptString: async () => 'test mnemonic' },
@@ -43,9 +46,9 @@ function load({ createProvider, extraDeps = {} }) {
     '../utils/nwcAtRest.js': nwcAtRest,
     '../stores/autoWithdraw': {},
     './autoWithdraw': { useAutoWithdrawStore: () => ({ checkAndExecute() {}, forgetWallet: async () => {} }) },
-    './openSends': { useOpenSendsStore: () => ({ forgetWallet() {} }) },
     './paymentPreferences.js': { usePaymentPreferencesStore: () => ({ forgetMissing() {} }) },
     './exitKit': { useExitKitStore: () => ({ remove() {} }) },
+    './movedFunds': { useMovedFundsStore: () => ({ forgetWallet() {} }) },
     '../services/exitKit.js': { exitKitService: () => ({ onSparkConnected() {}, onSparkDisconnected() {}, preserveBeforeRemoval: async () => {} }), clearExitData: async () => {} },
     '../services/breezSdk': { deleteWalletStorage: async () => {}, deleteAllStorage: async () => {} },
     '../boot/i18n': { i18n: { global: { t: (k) => k } } },
@@ -63,7 +66,7 @@ function load({ createProvider, extraDeps = {} }) {
   const options = module.exports.useWalletStore;
   // A device whose saved state is loaded (nothing saved): removals may go
   // ahead. Saving itself is stubbed out.
-  const store = { ...options.state(), savedStateLoaded: true, persistState: async () => {} };
+  const store = { ...options.state(), openSends, savedStateLoaded: true, persistState: async () => {} };
   for (const [name, fn] of Object.entries(options.actions)) if (!(name in store)) store[name] = fn;
   store.persistState = async () => {};
   for (const [name, getter] of Object.entries(options.getters)) {
@@ -140,7 +143,11 @@ test('removing a Spark wallet removes exactly that wallet, never a sibling or an
   store.disconnectWallet = async () => {};
   store.switchActiveWallet = async (id) => { store.activeWalletId = id; };
   store.applyBalance('P', 0, { source: 'sync' });
+  for (const walletId of ['P', 'B']) {
+    store.openSends.begin({ walletId, walletType: 'spark', target: { kind: 'address', value: 'mia@example.com' }, amountSats: 5 });
+  }
   await store.removeWallet('P');
+  assert.deepEqual(store.openSends.live.map(record => record.walletId), ['B']);
   assert.deepEqual(store.wallets.map((w) => w.id), ['B', 'N']);
   assert.equal(store.activeWalletId, 'B', 'selection moves to the remaining Spark wallet');
 });

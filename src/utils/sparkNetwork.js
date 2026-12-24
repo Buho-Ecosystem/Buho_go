@@ -1,8 +1,8 @@
 /**
  * Evidence that Spark actually answered (#291).
  *
- * Measured against the pinned Breez SDK 0.25.0 in a browser: with the
- * network cut, `syncWallet()` still resolves (in ~0.2 s instead of ~2.5 s)
+ * Measured against the Breez SDK (0.25.0 in a browser, 0.32.0 in Node): with
+ * the network cut, `syncWallet()` still resolves (in ~0.2 s instead of ~2.5 s)
  * and the SDK still emits `synced` — sync failures are swallowed inside the
  * SDK. A resolved sync is therefore not proof of fresh data or of Spark
  * health. What is: the HTTP exchanges with Spark operators/SSP that the SDK

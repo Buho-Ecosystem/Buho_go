@@ -42,11 +42,12 @@ final class QuickAccessState {
         return prefs(context).getBoolean(KEY_TILE_ADDED + kind, false);
     }
 
-    static void setTiles(Context context, boolean available, String sendLabel, String receiveLabel) {
+    static void setTiles(Context context, boolean available, String sendLabel, String receiveLabel, String scanLabel) {
         prefs(context).edit()
             .putBoolean(KEY_TILES_AVAILABLE, available)
             .putString(KEY_TILE_LABEL + OpenActionIntents.KIND_SEND, sendLabel)
             .putString(KEY_TILE_LABEL + OpenActionIntents.KIND_RECEIVE, receiveLabel)
+            .putString(KEY_TILE_LABEL + OpenActionIntents.KIND_SCAN, scanLabel)
             .apply();
     }
 

@@ -1,7 +1,7 @@
 /** What the support log says about connections, payments and the Spark SDK, for every kind of wallet (utils/supportLogEvents.js). */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { connectionChanges, connectionSnapshot, sdkLine, sendOutcome, sparkEvent } from '../supportLogEvents.js'
+import { consoleSource, connectionChanges, connectionSnapshot, sdkLine, paymentEvent, sparkEvent } from '../supportLogEvents.js'
 
 const store = (states) => ({
   wallets: [{ id: 'spark-1-a41f9c', type: 'spark' }, { id: 'lnbits-0c93d1', type: 'lnbits' }, { id: 'nwc-77b2e0', type: 'nwc' }, { id: 'arkade-e5510b', type: 'arkade' }].filter(w => w.id in states),
@@ -33,18 +33,30 @@ test('every kind of wallet leaves the same lines for the same things', () => {
   assert.deepEqual(connectionSnapshot({}), {})
 })
 
-test('a payment leaves its result and its code, never what was paid or to whom', () => {
-  const send = { walletId: 'lnbits-0c93d1', walletType: 'lnbits', target: 'lnbc2500u1secret', amountSats: 250000, context: 'send' }
-  assert.deepEqual(sendOutcome(send), { source: 'send', level: 'info', text: 'lnbits 0c93d1: paid' })
-  const failed = sendOutcome(send, Object.assign(new Error('Insufficient balance'), { code: 'INSUFFICIENT_BALANCE' }))
-  assert.deepEqual(failed, { source: 'send', level: 'error', text: 'lnbits 0c93d1: not paid (INSUFFICIENT_BALANCE): Insufficient balance' })
-  for (const leaked of ['lnbc2500', '250000']) assert.equal(JSON.stringify([sendOutcome(send), failed]).includes(leaked), false)
-  assert.equal(sendOutcome({ walletId: 'spark-1-a41f9c', walletType: 'spark', context: 'auto-transfer' }).text, 'spark a41f9c: paid (auto-transfer)')
-  assert.equal(sendOutcome({}, new Error('')).text, 'wallet none: not paid: no reason given')
+test('component names are bounded and only public code shapes reach a payment line', () => {
+  assert.equal(consoleSource('[wallet] trouble'), 'wallet')
+  assert.equal(consoleSource('[Auto-Transfer] paused'), 'auto-transfer')
+  assert.equal(consoleSource('[private] text'), 'app')
+  const record = { walletType: 'nwc', id: 'random' }
+  assert.match(paymentEvent(record, 'failed', 'NO_ROUTE').text, /NO_ROUTE/)
+  assert.doesNotMatch(paymentEvent(record, 'failed', 'secret value').text, /secret/)
+})
+
+test('a payment has one local reference through uncertainty, restart and a later answer', () => {
+  const record = { id: 'random-internal-id', walletId: 'lnbits-0c93d1', walletType: 'lnbits', target: 'lnbc2500u1secret', amountSats: 250000, context: 'auto-transfer' }
+  const lines = ['started', 'unknown', 'review', 'cancelled', 'settled', 'failed'].map(state => paymentEvent({ ...record }, state))
+  assert.equal(new Set(lines.map(event => event.text.match(/#[a-f0-9]+/)[0])).size, 1)
+  assert.deepEqual(lines.map(event => event.level), ['info', 'warn', 'warn', 'info', 'info', 'error'])
+  assert.match(lines[1].text, /auto-transfer .*not confirmed/)
+  assert.match(lines[4].text, / · confirmed$/)
+  assert.match(lines[5].text, / · failed$/)
+  for (const leaked of [record.id, record.target, '250000', 'not paid']) assert.ok(!JSON.stringify(lines).includes(leaked))
+  assert.equal(paymentEvent(null, 'unknown'), null)
+  assert.doesNotMatch(paymentEvent({ ...record, context: 'private text' }, 'started').text, /private/)
 })
 
 test('the Spark connection\'s record and the SDK\'s lines keep their weight', () => {
-  assert.deepEqual(sparkEvent({ t: 1, w: 'a41f9c', event: 'healthy' }), { source: 'spark', level: 'info', text: 'wallet a41f9c healthy' })
+  assert.deepEqual(sparkEvent({ t: 1, w: 'a41f9c', event: 'healthy' }), { source: 'spark', level: 'info', text: 'wallet a41f9c healthy', channel: 'spark' })
   assert.deepEqual(sparkEvent({ t: 1, w: 'a41f9c', event: 'sync-failed', code: 'TIMEOUT', attempt: 3, detail: { secret: 'x' } }), { source: 'spark', level: 'warn', text: 'wallet a41f9c sync-failed code=TIMEOUT attempt=3' })
   // The SDK's levels come in either case; step-by-step lines get a channel of their own; trace is not kept.
   assert.deepEqual(sdkLine({ level: 'WARN', line: 'operator timeout' }), { source: 'sdk', level: 'warn', text: 'operator timeout', channel: 'sdk' })

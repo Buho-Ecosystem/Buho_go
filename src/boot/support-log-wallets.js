@@ -11,10 +11,11 @@
 import { boot } from 'quasar/wrappers';
 import { watch } from 'vue';
 import { useWalletStore } from '../stores/wallet';
+import { useOpenSendsStore } from '../stores/openSends';
 import { logSupport } from '../services/supportLog.js';
-import { connectionChanges, connectionSnapshot, sendOutcome } from '../utils/supportLogEvents.js';
+import { connectionChanges, connectionSnapshot, paymentEvent } from '../utils/supportLogEvents.js';
 
-const keep = (entry) => logSupport(entry.source, entry.level, entry.text);
+const keep = (entry) => entry && logSupport(entry.source, entry.level, entry.text);
 
 export default boot(() => {
   if (typeof window === 'undefined' || window.__AUDIT__) return;
@@ -30,10 +31,24 @@ export default boot(() => {
     },
     { immediate: true }
   );
-  // Every payment's end: all of them go through the store's one way of sending.
-  store.$onAction(({ name, args, after, onError }) => {
-    if (name !== 'trackedSend') return;
-    after(() => keep(sendOutcome(args[0])));
-    onError((error) => keep(sendOutcome(args[0], error || new Error('failed'))));
+  watch(() => store.lastReceipt, receipt => {
+    if (receipt?.walletId && receipt.amountSats > 0) logSupport('receive', 'info', 'Payment detected');
+  }, { flush: 'sync' });
+
+  // Follow the ledger instead of treating a resolved promise as paid or
+  // every exception as failed. This also sees answers after a restart.
+  const ledger = useOpenSendsStore();
+  ledger.$onAction(({ name, args, after }) => {
+    if (name === 'begin') after(record => keep(paymentEvent(record, 'started')));
+    if (name === 'review') keep(paymentEvent(args[0], 'review'));
+    if (name === 'dismiss' && ledger.presentation?.draft) {
+      keep(paymentEvent(ledger.receipt(ledger.presentation.id), args[0] === true ? 'approved' : 'cancelled'));
+    }
+    if (!['keep', 'refuse', 'close'].includes(name)) return;
+    const record = ledger.sends.find(item => item.id === args[0]);
+    if (!record || (name === 'keep' && record.state === 'unknown')) return;
+    const state = name === 'keep' ? 'unknown' : name === 'refuse' ? 'refused' : args[1];
+    const details = name === 'close' ? args[2] : args[1];
+    after(() => keep(paymentEvent(record, state, details?.code)));
   });
 });

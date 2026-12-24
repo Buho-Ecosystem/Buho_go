@@ -32,7 +32,7 @@ const RECOVERY_WORD = new Set(RECOVERY_WORDS);
 const PHRASE_RUN = 8;
 
 /** A short tag for a long value: the same value gives the same tag, and the tag gives nothing back. */
-function tagOf(value) {
+export function tagOf(value) {
   let hash = 0x811c9dc5;
   for (let index = 0; index < value.length; index += 1) {
     hash ^= value.charCodeAt(index);
@@ -69,7 +69,7 @@ function removePhrases(text) {
 
 // What a line may label a secret with, and what it may label a person's own words with.
 const SECRET_KEYS = '(?:mnemonic|seed(?:[_ ]?phrase)?|secret|password|passphrase|pin|token|api[_-]?key|admin[_-]?key|in[_-]?key|invoice[_-]?key|read[_-]?key|macaroon|preimage|priv(?:ate)?[_-]?key|nsec|authorization|x-api-key|bearer|cookie|k1)';
-const PERSONAL_KEYS = '(?:description|memo|comment|note|label|payer[_-]?note|nickname|display[_-]?name|contact|lud16|nip05|balance(?:[_-]?(?:sats?|msats?))?)';
+const PERSONAL_KEYS = '(?:amount(?:[_-]?(?:sats?|msats?))?|description|memo|comment|note|label|payer[_-]?note|nickname|display[_-]?name|contact|lud16|nip05|balance(?:[_-]?(?:sats?|msats?))?)';
 const VALUE = '(?:\\[removed\\]|"[^"]*"|\'[^\']*\'|[^\\s,;)}\\]]+)';
 const LABELLED_SECRET = new RegExp(`\\b(${SECRET_KEYS})(["']?\\s*[:=]\\s*)${VALUE}`, 'gi');
 const LABELLED_PERSONAL = new RegExp(`\\b(${PERSONAL_KEYS})(["']?\\s*[:=]\\s*)${VALUE}`, 'gi');
@@ -82,7 +82,7 @@ const WEB_ADDRESS = /\b(https?|wss?):\/\/(?!\[host\])[^\s"'<>)\]]+/gi;
 
 // Payment requests, addresses and Nostr names, by their human-readable part.
 // After the kind comes an amount, a separator and the data: any run of letters and digits long enough is one.
-const BECH32 = /\b(lnbcrt|lnbc|lntbs|lntb|lnurl|lno|bcrt|bc|tb|sparkrt|sprt|spark|sp|tark|ark|npub|nprofile|nevent|naddr|note|cashu)[0-9a-z]{16,}\b/gi;
+const BECH32 = /\b(lnbcrt|lnbc|lntbs|lntb|lnurl|lno|bcrt|bc|tb|sparkrt|sprt|spark|tsp|sp|tark|ark|npub|nprofile|nevent|naddr|note|cashu)[0-9a-z]{16,}\b/gi;
 const NOSTR_SECRET = /\b(?:nsec|ncryptsec)1[02-9ac-hj-np-z]{20,}\b/gi;
 const EXTENDED_KEY = /\b[xyzYZtuvUV](?:pub|prv)[1-9A-HJ-NP-Za-km-z]{40,}\b/g;
 const BASE58_ADDRESS = /\b[123mn][1-9A-HJ-NP-Za-km-z]{25,39}\b/g;
@@ -118,6 +118,7 @@ export function cleanLogText(text) {
   line = line.replace(WEB_ADDRESS, reduceWebAddress);
   line = line.replace(LABELLED_SECRET, `$1$2${REMOVED}`).replace(LABELLED_PERSONAL, `$1$2${REMOVED}`);
   line = line.replace(BECH32, (match, kind) => `${kind.toLowerCase()}…(${match.length} chars)`);
+  line = line.replace(/\b\d[\d.,]*\s*(?:msats?|sats?|satoshis?|btc)\b/gi, '[amount]');
   line = line.replace(EMAIL_SHAPED, '[address]');
   line = line.replace(LONG_HEX, (match) => `[hex ${tagOf(match.toLowerCase().replace(/^0x/, ''))}]`);
   line = line.replace(BASE58_ADDRESS, '[address]');

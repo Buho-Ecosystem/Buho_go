@@ -47,22 +47,20 @@
           <ContactAvatar class="profile-avatar" :entry="entry" />
 
         </span>
-        <strong class="profile-name">{{ entry.name }}</strong>
+        <strong class="profile-name">{{ displayName }}</strong>
         <span v-if="entry.notes" class="profile-notes">{{ entry.notes }}</span>
       </div>
 
-      <!-- The address, copyable in place. Identity-only contacts show the
-           calm no-address state instead; paying still explains + re-checks. -->
       <button
         v-if="entryAddress"
         type="button"
         class="profile-addr"
-        :aria-label="addressCopied ? $t('Address copied') : $t('Copy address')"
-        @click="copyAddress"
+        aria-haspopup="dialog"
+        @click="addressRevealed = true"
       >
         <PaymentMark :address-type="entry.addressType" :address="entryAddress" :size="14" />
-        <code>{{ entryAddressDisplay }}</code>
-        <Icon :icon="addressCopied ? 'tabler:check' : 'tabler:copy'" width="14" height="14" />
+        <span class="profile-addr-label">{{ $t('View payment address') }}</span>
+        <Icon icon="tabler:chevron-right" width="16" height="16" />
       </button>
       <div v-else class="profile-addr profile-addr--empty">
         <Icon icon="tabler:hourglass-empty" width="14" height="14" />
@@ -72,7 +70,7 @@
       <!-- Only someone with an address can be paid. Without one the line
            above says so, and their profile is checked again on opening. -->
       <button v-if="entryAddress" type="button" class="profile-pay" @click="onPay">
-        {{ $t('Pay {name}', { name: entry.name }) }}
+        {{ $t('Pay {name}', { name: displayName }) }}
       </button>
 
       <!-- Payments between you, from the wallets' own histories joined
@@ -110,11 +108,18 @@
             <Icon icon="tabler:chevron-right" width="16" height="16" class="profile-tx-chev" />
           </button>
         </div>
-        <p class="profile-history-note">{{ $t('Payments between you and {name}.', { name: entry.name }) }}</p>
+        <p class="profile-history-note">{{ $t('Payments between you and {name}.', { name: displayName }) }}</p>
       </template>
       <p v-else class="profile-history-note">{{ $t('No payments between you yet.') }}</p>
     </div>
 
+    <PaymentAddressSheet
+      v-if="entryAddress"
+      v-model="addressRevealed"
+      :address="entryAddress"
+      :address-type="entry.addressType"
+      :title="displayName"
+    />
     <!-- Edit reuses the same modal the add flow owns. -->
     <AddressBookModal
       v-model="showEdit"
@@ -129,7 +134,7 @@
           <div class="delete-icon-wrapper">
             <Icon icon="tabler:trash" width="32" height="32" class="delete-icon"/>
           </div>
-          <div class="delete-title">{{ $t('Remove {name}?', { name: entry?.name || '' }) }}</div>
+          <div class="delete-title">{{ $t('Remove {name}?', { name: displayName }) }}</div>
           <div class="delete-message" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'">
             {{ $t('Payments with them stay in your history.') }}
           </div>
@@ -168,7 +173,9 @@ import { loadRecipientPayments } from '../services/recipientPayments.js'
 import ContactAvatar from '../components/AddressBook/ContactAvatar.vue'
 import AddressBookModal from '../components/AddressBook/AddressBookModal.vue'
 import PaymentMark from '../components/PaymentMark.vue'
-import { serviceAddressLine } from '../utils/lnurlMetadata.js'
+import PaymentAddressSheet from '../components/PaymentAddressSheet.vue'
+import { contactDisplayName } from '../utils/contactDisplay.js'
+import { isRawPaymentIdentifier } from '../utils/paymentDestination.js'
 import { formatAmountWithPrefix } from '../utils/amountFormatting.js'
 import { getTxMessage } from '../utils/txMessage.js'
 
@@ -178,7 +185,7 @@ const HISTORY_LIMIT = 8
 export default {
   name: 'ContactProfilePage',
 
-  components: { Icon, ContactAvatar, AddressBookModal, PaymentMark },
+  components: { Icon, ContactAvatar, AddressBookModal, PaymentMark, PaymentAddressSheet },
 
   setup() {
     return {
@@ -192,11 +199,9 @@ export default {
     return {
       showEdit: false,
       showRemoveConfirm: false,
-      addressCopied: false,
       addressRevealed: false,
       history: [],
       historyLoading: false,
-      _copyTimer: null,
       _historyToken: 0,
     }
   },
@@ -236,18 +241,8 @@ export default {
       return this.entry.address || this.entry.lightningAddress || ''
     },
 
-    /**
-     * What the address line shows. A service pay link (LUD-11, stored as
-     * canonical bech32) is unreadable, so the line says where it points and
-     * what it is; a tap reveals the full link (and copies it, as for every
-     * other address).
-     */
-    entryAddressDisplay() {
-      if (!this.entryAddress) return ''
-      if (this.entry?.addressType === 'lnurl' && !this.addressRevealed) {
-        return serviceAddressLine(this.entryAddress, this.$t)
-      }
-      return this.entryAddress
+    displayName() {
+      return contactDisplayName(this.entry, this.$t)
     },
   },
 
@@ -267,10 +262,6 @@ export default {
     this.loadHistory()
   },
 
-  beforeUnmount() {
-    if (this._copyTimer) clearTimeout(this._copyTimer)
-  },
-
   methods: {
     onPay() {
       // Shared composable: handles the identity-only explain + re-sync
@@ -280,21 +271,6 @@ export default {
 
     async onToggleFavorite() {
       await this.addressBook.toggleFavorite(this.entry.id)
-    },
-
-    async copyAddress() {
-      if (!this.entryAddress) return
-      // A service link shows its domain until tapped; the tap reveals the
-      // full link (it stays revealed) and copies it like any address.
-      if (this.entry?.addressType === 'lnurl') this.addressRevealed = true
-      try {
-        await navigator.clipboard.writeText(this.entryAddress)
-        this.addressCopied = true
-        if (this._copyTimer) clearTimeout(this._copyTimer)
-        this._copyTimer = setTimeout(() => { this.addressCopied = false }, 1600)
-      } catch {
-        this.$q.notify({ type: 'warning', message: this.$t("Couldn't copy"), timeout: 1800 })
-      }
     },
 
     async executeRemove() {
@@ -338,7 +314,9 @@ export default {
 
     /** What a payment was for, as its sender wrote it; else which way it went. */
     txTitle(tx) {
-      return getTxMessage(tx) || (tx.type === 'incoming' ? this.$t('Received') : this.$t('Sent'))
+      const message = getTxMessage(tx)
+      if (message && !isRawPaymentIdentifier(message)) return message
+      return tx.type === 'incoming' ? this.$t('Received') : this.$t('Sent')
     },
 
     openPayment(tx) {
@@ -462,12 +440,12 @@ export default {
   -webkit-tap-highlight-color: transparent;
 }
 
-.profile-addr code {
+.profile-addr-label {
   flex: 1;
   min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  color: var(--text-primary);
+  font-weight: 650;
+  font-size: 0.875rem;
+  color: var(--brand-accent-text);
   overflow-wrap: anywhere;
   line-height: 1.5;
 }

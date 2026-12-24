@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { iosShortcutMenu } from '../utils/quickAccessPlan.js';
 
 /**
  * Quick access: the Quick Settings tiles (issue #445) and the launcher
@@ -7,15 +8,35 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
  * decided in utils/quickAccessPlan.js and kept up to date by
  * composables/useQuickAccessSync.js; this module only carries it across.
  *
- * Android only. Elsewhere every call resolves to "nothing there", so shared
- * code can call it without asking first.
+ * iOS shares the long-press menu. Pin requests and tiles are Android-only.
  */
 
 // Must match @CapacitorPlugin(name = "QuickAccess") in Java.
 const QuickAccessPlugin = registerPlugin('QuickAccess');
 
-/** The tiles a person can add: Send and Receive. */
-export const TILE_KINDS = Object.freeze(['send', 'receive']);
+export const TILE_KINDS = Object.freeze(['scan', 'send', 'receive']);
+
+export function iosQuickAccessSupported() {
+  return Capacitor.getPlatform() === 'ios';
+}
+
+export async function showIOSQuickAccess(options) {
+  if (iosQuickAccessSupported()) await QuickAccessPlugin.showGuide(options);
+}
+
+// Register before the initial drain. Activation and listener installation
+// can race one another, but native takeAction consumes a tap only once.
+export async function listenForQuickActions(open) {
+  if (!iosQuickAccessSupported()) return;
+  const drain = async () => {
+    const { url, receivedAt } = await QuickAccessPlugin.takeAction();
+    if (url) open(url, receivedAt);
+  };
+  await QuickAccessPlugin.addListener('actionAvailable', () => {
+    drain().catch(() => console.warn('[quick-access] Could not read the shortcut'));
+  });
+  await drain();
+}
 
 export function quickAccessSupported() {
   return Capacitor.getPlatform() === 'android';
@@ -42,8 +63,11 @@ export async function getPinnedShortcuts() {
  * @param {{ menu: object[], pinned: object[], disabled: Array<{ ids: string[], message: string }> }} shortcuts
  */
 export async function applyShortcuts(shortcuts) {
-  if (!quickAccessSupported()) return;
-  await QuickAccessPlugin.applyShortcuts(shortcuts);
+  if (iosQuickAccessSupported()) {
+    await QuickAccessPlugin.applyShortcuts({ menu: iosShortcutMenu(shortcuts.menu) });
+  } else if (quickAccessSupported()) {
+    await QuickAccessPlugin.applyShortcuts(shortcuts);
+  }
 }
 
 /**
@@ -67,20 +91,20 @@ export function reportShortcutUsed(id) {
 /**
  * Which tiles are in Quick Settings, and whether this Android can ask to add
  * one (13 and newer).
- * @returns {Promise<{ canRequest: boolean, added: { send: boolean, receive: boolean } }>}
+ * @returns {Promise<{ canRequest: boolean, added: { send: boolean, receive: boolean, scan: boolean } }>}
  */
 export async function getTiles() {
-  if (!quickAccessSupported()) return { canRequest: false, added: { send: false, receive: false } };
+  if (!quickAccessSupported()) return { canRequest: false, added: { send: false, receive: false, scan: false } };
   const result = await QuickAccessPlugin.getTiles();
   return {
     canRequest: result?.canRequest === true,
-    added: { send: result?.send === true, receive: result?.receive === true },
+    added: { send: result?.send === true, receive: result?.receive === true, scan: result?.scan === true },
   };
 }
 
 /**
  * Ask Android to add a tile; it shows its own dialog.
- * @param {'send'|'receive'} kind
+ * @param {'send'|'receive'|'scan'} kind
  * @param {string} label  the tile's name, in the app's language
  * @returns {Promise<'added'|'already-added'|'not-added'|'unsupported'|'failed'>}
  */
@@ -92,7 +116,7 @@ export async function requestAddTile(kind, label) {
 
 /**
  * The tiles' state: usable or greyed out, and their names in the app's language.
- * @param {{ available: boolean, labels: { send: string, receive: string } }} tiles
+ * @param {{ available: boolean, labels: { send: string, receive: string, scan: string } }} tiles
  */
 export async function setTiles(tiles) {
   if (!quickAccessSupported()) return;

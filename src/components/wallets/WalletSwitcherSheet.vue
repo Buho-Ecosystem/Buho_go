@@ -15,6 +15,7 @@
     transition-show="slide-up"
     transition-hide="slide-down"
     :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'"
+    data-replaceable
   >
     <q-card class="wallet-switcher-card" :class="$q.dark.isActive ? 'card_dark_style' : 'card_light_style'">
       <div class="sheet-grabber" aria-hidden="true"><div class="grabber-bar"></div></div>

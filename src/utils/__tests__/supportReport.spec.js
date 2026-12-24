@@ -55,8 +55,11 @@ test('the file says what it is, what it covers and when, and lists the lines in 
   assert.equal(lines[5], 'App: 1.11.0 on Android')
   assert.equal(lines[6], 'System: Mozilla/5.0 (Linux; Android 15) Pixel')
   assert.equal(lines[7], 'Wallets: spark a41f9c connected; lnbits 0c93d1 not connected')
-  assert.equal(lines[10], '2026-11-30 13:02:11Z  info   spark     wallet a41f9c connected')
-  assert.equal(lines[11], '2026-11-30 13:02:12Z  error  send      lnbits 0c93d1: not paid (INSUFFICIENT_BALANCE): no funds')
+  assert.equal(lines[10], 'Summary')
+  assert.match(lines[11], /Errors  1/)
+  const timeline = lines.slice(lines.findIndex(line => line.startsWith('Timeline')) + 1)
+  assert.equal(timeline[0], '2026-11-30 13:02:11Z  info   spark     wallet a41f9c connected')
+  assert.equal(timeline[1], '2026-11-30 13:02:12Z  error  send      lnbits 0c93d1: not paid (INSUFFICIENT_BALANCE): no funds')
   assert.equal(text.includes('spark-wallet-1'), false, 'a wallet is named by the end of its id only')
   assert.match(buildSupportReport({ entries: [entry(at, 'x')], period: 'week', now: at }), /Covers: the last 7 days, 1 line\n/)
   assert.match(buildSupportReport({ entries: [], period: 'all', now: at }), /Covers: everything kept, 0 lines\n.*\n.*\nWallets: none/)
@@ -114,4 +117,18 @@ test('each shared file gets a code of its own, and the mail names it', () => {
   assert.equal(platformName('web'), 'Web')
   assert.equal(platformName('toaster'), 'Unknown')
   assert.equal(SUPPORT_ADDRESS, 'contact@mybuho.de')
+})
+
+test('a report leads with the latest payment event, counts and duration before the chronological detail', () => {
+  const first = Date.UTC(2026, 11, 12, 14)
+  const entries = [
+    { at: first, level: 'warn', source: 'send', text: 'payment #f7a2c9 · not confirmed' },
+    { at: first + 7000, first, count: 40, level: 'error', source: 'network', text: 'offline (40 times)' },
+    { at: first + 9000, level: 'info', source: 'send', text: 'payment #f7a2c9 · confirmed' },
+  ]
+  const report = buildSupportReport({ entries, period: 'day', now: first + 10000 })
+  assert.match(report, /Last payment event .*#f7a2c9 · confirmed/)
+  assert.match(report, /Errors  40/)
+  assert.match(report, /first 2026-12-12 14:00:00Z, duration 7s/)
+  assert.ok(report.indexOf('Summary') < report.indexOf('Timeline'))
 })

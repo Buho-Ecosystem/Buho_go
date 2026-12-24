@@ -113,6 +113,12 @@
                so the number is this screen's job and takes the stage.
                Locked, range, or free depending on mode. -->
           <section class="amount-stage" :class="{ 'amount-stage--locked': amountMode === 'fixed' }">
+            <div v-if="anonymousAddressPayment" class="amount-destination">
+              <img src="/icons/bitcoin.svg" :alt="$t('Bitcoin payment')" class="recipient-bitcoin-logo" />
+              <button type="button" class="recipient-info" :aria-label="$t('Payment details')" @click="openPaymentDetails">
+                <Icon icon="tabler:info-circle" width="17" height="17" />
+              </button>
+            </div>
             <input
               :value="amountFieldValue"
               @input="onAmountChange($event)"
@@ -203,6 +209,7 @@
                with "Verified business" under its name; the row then opens
                the check. No verification marks the app cannot honestly make. -->
           <section
+            v-if="!anonymousAddressPayment"
             class="recipient-cell"
             :class="{ 'recipient-cell--checking': recipientChecking }"
             :aria-busy="recipientChecking ? 'true' : null"
@@ -332,8 +339,10 @@
             {{ payment.recipient.viaOverride }}
           </div>
 
-          <!-- Wallet capability hint (e.g. Bitcoin/Spark needs Spark wallet). -->
-          <div v-if="!preparationActive && !walletCanPay && walletHint" class="wallet-hint" role="alert">
+          <!-- Wallet capability hint (e.g. Bitcoin/Spark needs Spark wallet).
+               Only while there is still a choice: once the payment is on its
+               way, the balance it is held against has already paid it. -->
+          <div v-if="!preparationActive && !isSending && !isComplete && !walletCanPay && walletHint" class="wallet-hint" role="alert">
             <Icon icon="tabler:alert-circle" width="14" height="14" />
             <span>
               {{ walletHint }}
@@ -451,7 +460,13 @@
           </button>
           <dl class="payment-details-list">
             <div v-if="paymentDetails.typeLabel"><dt>{{ $t('Payment type') }}</dt><dd>{{ paymentDetails.typeLabel }}</dd></div>
-            <div v-if="paymentDetails.networkLabel"><dt>{{ $t('Network') }}</dt><dd>{{ paymentDetails.networkLabel }}</dd></div>
+            <div v-if="paymentDetails.networkLabel">
+              <dt>{{ $t('Network') }}</dt>
+              <dd class="payment-details-network">
+                <PaymentMark v-if="networkMark" :address-type="networkMark" :size="22" />
+                {{ paymentDetails.networkLabel }}
+              </dd>
+            </div>
             <div v-if="detailsAddress" class="payment-details-destination">
               <dt>{{ paymentDetails.addressLabel || $t(payment?.recipient?.addressType === 'invoice' ? 'Payment request' : 'Address') }}<button type="button" class="payment-details-copy" :aria-label="$t('Copy')" @click="copyAddress"><Icon :icon="addressCopied ? 'tabler:check' : 'tabler:copy'" width="18" height="18" /></button><span class="spoken-only" role="status">{{ addressCopied ? $t('Copied') : '' }}</span></dt>
               <dd class="payment-details-address">{{ detailsAddress }}</dd>
@@ -585,6 +600,7 @@ import { approximately, formatAmount, formatFiatAmount, formatNumber, formatPaym
 import { normalizePaymentAmountInput, formatPaymentAmountDraft, caretAcrossGrouping, typedDecimalMark } from '../utils/paymentAmountInput.js'
 import { keptAmount, switchAmountUnit } from '../utils/amountSwitch.js'
 import SlideToSend from './SlideToSend.vue'
+import PaymentMark from './PaymentMark.vue'
 import BrantaVerificationDetails from './BrantaVerificationDetails.vue'
 import ProgressCta from './ProgressCta.vue'
 import WalletBrandMark from './WalletBrandMark.vue'
@@ -594,11 +610,13 @@ import RefundAddressField from './RefundAddressField.vue'
 import CardFace from './CardFace.vue'
 import { onAndroidBack } from '../utils/androidBack.js'
 import { firstCharacter } from '../utils/firstCharacter.js'
+import { isRawPaymentIdentifier } from '../utils/paymentDestination.js'
 import balanceUpdating from '../directives/balanceUpdating.js'
 
 // Below this, a tap "Send" button; above it, slide-to-confirm. Both morph into
 // the same filling ProgressCta once committed.
 const SLIDE_THRESHOLD_SATS = 10000
+const ADDRESS_NETWORKS = { bitcoin: 'Bitcoin', silent_payment: 'Bitcoin', spark: 'Spark', arkade: 'Arkade' }
 
 // Only the presentation groups and denominates. displayAmount remains a plain
 // decimal draft and amountInSats remains the executor value.
@@ -645,7 +663,7 @@ const amountLocales = vm => [vm.$i18n?.locale, undefined]
 
 export default {
   name: 'PaymentConfirmSheet',
-  components: { SlideToSend, BrantaVerificationDetails, ProgressCta, WalletBrandMark, HiddenAmount, RefundAddressField, CardFace },
+  components: { SlideToSend, PaymentMark, BrantaVerificationDetails, ProgressCta, WalletBrandMark, HiddenAmount, RefundAddressField, CardFace },
   directives: { balanceUpdating },
   props: {
     modelValue: { type: Boolean, default: false },
@@ -837,14 +855,20 @@ export default {
     paymentDetails() {
       if (this.payment?.details) return this.payment.details
       const type = this.payment?.recipient?.addressType
-      const network = { bitcoin: 'Bitcoin', spark: 'Spark', arkade: 'Arkade' }[type]
-      const label = { lightning: 'Payment address', invoice: 'Payment request', lnurl: 'Payment link' }[type]
+      const network = ADDRESS_NETWORKS[type]
+      const label = { lightning: 'Payment address', invoice: 'Payment request', lnurl: 'Payment link', silent_payment: 'Silent payment address' }[type]
       return {
         networkLabel: network ? this.$t(network) : '',
         addressLabel: this.$t(label || 'Address'),
         address: this.recipientAddress,
         description: this.payment?.description || '',
       }
+    },
+    networkMark() {
+      // Only pair the known destination type with its own label. A wallet's
+      // brand or an unknown network label is not evidence of the route.
+      const type = this.payment?.recipient?.addressType
+      return this.recipientIsRawAddress && this.paymentDetails.networkLabel === this.$t(ADDRESS_NETWORKS[type]) ? type : ''
     },
     detailsAddress() { return this.paymentDetails.address || this.recipientAddress },
     detailsMetadata() {
@@ -857,14 +881,18 @@ export default {
     },
     compactRecipientIdentifier() {
       const identifier = this.recipientAddressLabel
-      // A raw address is compared by its ends: the start and the end, short
-      // enough to read at a glance. The whole of it is in Payment details.
-      if (this.recipientIsRawAddress) return identifier.length > 24 ? `${identifier.slice(0, 10)}…${identifier.slice(-8)}` : identifier
+      // Show the whole host. A shortened hostname could hide the actual site.
+      if (this.payment?.recipient?.addressType === 'lnurl') return identifier
       return identifier.length > 36 ? `${identifier.slice(0, 17)}…${identifier.slice(-12)}` : identifier
     },
     /** A send to an address of its own kind: Bitcoin, Spark or Arkade. */
     recipientIsRawAddress() {
-      return this.verb === 'send' && ['bitcoin', 'spark', 'arkade'].includes(this.payment?.recipient?.addressType) && !!this.recipientAddress
+      return this.verb === 'send' && Object.hasOwn(ADDRESS_NETWORKS, this.payment?.recipient?.addressType) && !!this.recipientAddress
+    },
+    anonymousAddressPayment() {
+      if (!this.recipientIsRawAddress || this.recipientUsesIdentity || this.recipientChecking || this.countdownSeconds > 0) return false
+      // A contact handoff may supply a name even before the person is saved.
+      return this.recipientName === this.$t('Bitcoin payment')
     },
     recipientUsesIdentity() {
       const recipient = this.payment?.recipient
@@ -874,7 +902,11 @@ export default {
 
     // ───── Recipient ─────
     recipientName() {
-      return this.payment?.recipient?.name || this.$t('Recipient')
+      const name = this.payment?.recipient?.name
+      if (this.verb === 'send' && ((!name && this.recipientIsRawAddress) || isRawPaymentIdentifier(name))) {
+        return this.$t('Bitcoin payment')
+      }
+      return name || this.$t('Recipient')
     },
     recipientColor() {
       return this.payment?.recipient?.color || '#3B82F6'
@@ -922,13 +954,8 @@ export default {
         if (this.payment?.recipient?.addressType === 'lightning') {
           return this.payment?.recipient?.addressLabel || this.recipientAddress
         }
-        // Where the money goes is part of the review: a pasted address
-        // shows its start and end under the name, and a payment link the
-        // site it belongs to, because the name above it is whatever that
-        // site chose to call itself. An encoded request names nothing a
-        // person can compare, so it and every protocol name stay in
-        // Payment details.
-        if (this.recipientIsRawAddress) return this.recipientAddress
+        // A service can choose its own name. Keep the actual domain visible
+        // independently, and leave encoded requests and addresses in details.
         const { addressType, addressLabel, name } = this.payment?.recipient || {}
         if (addressType === 'lnurl' && addressLabel && addressLabel !== name) return addressLabel
         return ''
@@ -1965,6 +1992,7 @@ export default {
         const amount = Number(parseFloat(this.displayAmount).toFixed(decimals))
         payload.payout = { code: this.payoutCurrency.code, amount }
       }
+      if (this.payment?.feeEstimate) payload.fee = this.payment.feeEstimate
       this.$emit('confirm', payload)
     },
 
@@ -2124,15 +2152,19 @@ export default {
 /* Keyboard up (keyboardCompact): the same rows with less air between them. */
 .sheet-card--compact .stage { gap: 8px; padding-top: 2px; padding-bottom: 4px; }
 .sheet-card--compact .confirm-cta { padding-top: 6px; }
-.sheet-card--compact .amount-stage { padding: 8px 12px 6px; }
-.sheet-card--compact .amount-input { font-size: 32px; }
-.sheet-card--compact .unit-pill { min-height: 36px; }
+.sheet-card--compact .amount-stage { padding: 6px 12px; gap: 4px; }
+.sheet-card--compact .amount-input { font-size: 32px; line-height: 40px; }
+.sheet-card--compact .amount-denomination .unit-pill { min-height: 36px; }
+.sheet-card--compact .use-all-row { margin-top: 0; }
 .sheet-card--compact .recipient-cell { padding: 6px 12px; }
 .sheet-card--compact .recipient-avatar { width: 36px; height: 36px; min-width: 36px; font-size: 15px; }
 .sheet-card--compact .payment-summary .fee-row { min-height: 40px; padding: 8px 16px; }
 .sheet-card--compact .payment-summary .note-row { min-height: 44px; padding: 6px 16px; }
-.sheet-card--compact .payment-summary .payment-total-row { padding: 10px 0; }
+.sheet-card--compact .payment-summary .payment-total-row { padding: 7px 0; }
 .recipient-bitcoin-logo { width: 44px; height: 44px; display: block; }
+.amount-destination { position: relative; display: flex; justify-content: center; align-items: center; width: 100%; min-height: 44px; }
+.amount-destination .recipient-info { position: absolute; inset-inline-end: 0; }
+.payment-details-network { display: flex; align-items: center; gap: 9px; }
 .payment-details-view { padding-top: 12px; }
 .payment-details-list { margin: 0; }
 .payment-details-list > div { padding: 15px 0; border-bottom: 1px solid var(--border-card); }
@@ -2370,8 +2402,7 @@ export default {
   white-space: nowrap;
 }
 
-/* The one identifier line: the raw destination, quiet and single-line.
-   The full string lives in the detail panel behind the info glyph. */
+/* Send keeps readable handles and service domains below the name. */
 .recipient-addr {
   margin-top: 2px;
   font-family: var(--font-mono);

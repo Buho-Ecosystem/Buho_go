@@ -26,7 +26,7 @@ import { lndProblem } from './lndAttention.js';
 import { isCounterpartyError } from './errorOrigin.js';
 import { formatAmount, formatNumber } from './amountFormatting.js';
 import { nwcErrorText } from './nwcErrors.js';
-import { PAYMENT_NOT_STARTED, PAYMENT_UNCONFIRMED, isUnconfirmedPayment } from './paymentOutcome.js';
+import { PAYMENT_BALANCE_NOT_READY, PAYMENT_NOT_STARTED, PAYMENT_UNCONFIRMED, isUnconfirmedPayment } from './paymentOutcome.js';
 
 const REASON_MAX_LENGTH = 280;
 
@@ -53,15 +53,14 @@ export function getUnsupportedBolt12OfferCopy($t = null) {
 }
 
 /**
- * Copy for a scanned/pasted BIP-352 Silent Payment address. Recognized so
- * the error can name the format, but not payable: deriving the one-time
- * output address needs sender-side BIP-352 support none of our rails have.
+ * Copy for a silent payment address of a later version than any wallet here
+ * can pay (utils/silentPayment). Recognized, so the error can name it.
  */
 export function getUnsupportedSilentPaymentCopy($t = null) {
   const t = typeof $t === 'function' ? $t : ((value) => value);
   return {
     title: t("This payment request isn't supported yet"),
-    reason: t('This is a Silent Payment address. BuhoGO cannot pay these yet, so no money was sent. Ask the recipient for a Lightning address, an invoice, or a regular Bitcoin address instead.'),
+    reason: t('This is a newer kind of silent payment address. BuhoGO cannot pay it yet, so no money was sent. Ask the recipient for another address.'),
   };
 }
 
@@ -456,6 +455,8 @@ export function translateErrorCode(error, t, { walletName = '', useBip177Format 
     // handed over: nothing left, so trying again is safe.
     case PAYMENT_NOT_STARTED:
       return t("The wallet didn't answer in time. Nothing was sent.");
+    case PAYMENT_BALANCE_NOT_READY:
+      return t("Some of your Bitcoin isn't ready to send yet. Nothing was sent. Try again in a few minutes.");
     // The same payment was handed over a moment ago and is still out
     // (services/trackedSend): nothing was sent a second time.
     case 'PAYMENT_ALREADY_SENDING':
@@ -560,6 +561,16 @@ function translateTechJargon(msg, t) {
     return t('The app is out of date. Please update and try again.');
   }
 
+  // The Spark SDK judges the expiry by the phone's clock. The app often made
+  // the request seconds ago, so a clock that runs fast is as likely as age.
+  if (lower.includes('invoice has expired')) {
+    return t('This payment request has expired. If a new one does too, check the date and time on your phone.');
+  }
+
+  if (lower.includes('too small to claim')) {
+    return t('The claim fee exceeds the deposit amount.');
+  }
+
   // Transport failures: browser fetch strings, the native HTTP plugin's
   // platform messages, and the LNURL helper's timeout. Curated copy keeps
   // them out of the upstream-attribution path ("Reported by ..."), which
@@ -628,9 +639,11 @@ export function classifyTransportFailure(msg) {
     return 'timeout';
   }
   if (FETCH_FAILURES.includes(lower)
-      // The Spark SDK's WebAssembly HTTP client wraps the browser's words:
-      // "network error: Request error: error sending request : JsValue(TypeError: Failed to fetch ...".
-      || FETCH_FAILURES.some((words) => lower.includes(`jsvalue(typeerror: ${words}`))
+      // The Spark SDK wraps the browser's words, one way for its service provider
+      // ("... error sending request : JsValue(TypeError: Failed to fetch ...") and
+      // one for the operators ("... js api error: TypeError: Failed to fetch ...").
+      || FETCH_FAILURES.some((words) => lower.includes(`jsvalue(typeerror: ${words}`)
+        || lower.includes(`js api error: typeerror: ${words}`))
       || lower.includes('unable to resolve host')
       || lower.includes('no address associated')
       // Android connect failure embeds host and port; require the port
@@ -643,6 +656,12 @@ export function classifyTransportFailure(msg) {
   }
   return null;
 }
+
+/**
+ * How the Spark SDK opens a report about Spark itself: by its own name, or,
+ * when Spark was out of reach, as a network error naming the part it asked.
+ */
+const SPARK_SDK_REPORT = /\bsparksdkerror\b|^network error: (operator rpc|tree service|token output service|service|ssp) error:/i;
 
 /**
  * Why a server could not be reached, in words a person can act on.
@@ -662,7 +681,7 @@ export function unreachableReason(kind, raw, $t = null) {
   if (kind === 'no-internet') {
     return t('No internet connection. Check your Wi-Fi, mobile data or VPN, then try again.');
   }
-  return /\bsparksdkerror\b/i.test(raw || '')
+  return SPARK_SDK_REPORT.test(raw || '')
     ? t("Spark can't be reached right now. Your internet works, so try again in a moment.")
     : t("The service can't be reached right now. Your internet works, so try again in a moment.");
 }

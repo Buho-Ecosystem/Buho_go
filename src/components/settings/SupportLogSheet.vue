@@ -1,6 +1,6 @@
 <!--
   SupportLogSheet: the log a person can hand to support, opened from
-  Settings > Advanced and from the till's settings (behind the owner PIN).
+  Settings, payment problems and the till's settings (behind the owner PIN).
 
   Three views in one sheet:
   - main: what is in the log and what never is, as two short lists; how far
@@ -22,7 +22,7 @@
     transition-hide="slide-down"
     :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'"
     @before-show="load"
-    @hide="view = 'main'"
+    @hide="resetPreview"
   >
     <q-card class="log-card" :class="[$q.dark.isActive ? 'card_dark_style' : 'card_light_style', { 'log-card--tall': view === 'log' }]">
       <div class="form-sheet-grabber" aria-hidden="true"></div>
@@ -31,7 +31,7 @@
           <Icon icon="tabler:chevron-left" width="22" height="22" />
         </button>
         <span v-else aria-hidden="true"></span>
-        <h2 class="form-sheet-title">{{ view === 'log' ? periodTitle : $t('Log for support') }}</h2>
+        <h2 class="form-sheet-title">{{ view === 'log' ? periodTitle : $t('Support report') }}</h2>
         <button type="button" class="form-sheet-cancel log-done" @click="open = false">{{ $t('Done') }}</button>
       </header>
 
@@ -39,20 +39,23 @@
       <div v-if="view === 'main'" class="log-body">
         <p class="log-lead">{{ $t('When something goes wrong, send us what happened. The log stays on this phone until you share it.') }}</p>
 
-        <div class="log-contents">
-          <section>
-            <h3>{{ $t('In the log') }}</h3>
-            <ul>
-              <li v-for="item in HOLDS" :key="item"><Icon icon="tabler:check" width="16" height="16" /><span>{{ $t(item) }}</span></li>
-            </ul>
-          </section>
-          <section class="log-never">
-            <h3>{{ $t('Never in the log') }}</h3>
-            <ul>
-              <li v-for="item in NEVER" :key="item"><Icon icon="tabler:x" width="16" height="16" /><span>{{ $t(item) }}</span></li>
-            </ul>
-          </section>
-        </div>
+        <details class="log-disclosure">
+          <summary>{{ $t('What’s included?') }}</summary>
+          <div class="log-contents">
+            <section>
+              <h3>{{ $t('In the log') }}</h3>
+              <ul>
+                <li v-for="item in HOLDS" :key="item"><Icon icon="tabler:check" width="16" height="16" /><span>{{ $t(item) }}</span></li>
+              </ul>
+            </section>
+            <section class="log-never">
+              <h3>{{ $t('Never in the log') }}</h3>
+              <ul>
+                <li v-for="item in NEVER" :key="item"><Icon icon="tabler:x" width="16" height="16" /><span>{{ $t(item) }}</span></li>
+              </ul>
+            </section>
+          </div>
+        </details>
 
         <div class="log-choice" role="group" :aria-label="$t('How far back')">
           <button v-for="choice in PERIODS" :key="choice.id" type="button" :aria-pressed="period === choice.id" @click="period = choice.id">
@@ -62,18 +65,20 @@
 
         <button type="button" class="log-row" :disabled="!count" @click="view = 'log'">
           <Icon icon="tabler:list-details" width="22" height="22" />
-          <span class="log-row__label">{{ $t('View log') }}</span>
+          <span class="log-row__label">{{ $t('Review report') }}</span>
           <span class="log-row__value">{{ countLabel }}</span>
           <Icon class="log-row__chevron" icon="tabler:chevron-right" width="18" height="18" />
         </button>
 
+        <p v-if="count" class="log-note">{{ $t('Report code {code}', { code: reportCode }) }}</p>
         <p v-if="!count" class="log-note" role="status">{{ emptyNote }}</p>
+        <p v-if="temporary" class="log-note" role="status">{{ $t('Some events may be lost when you close the app. Save a copy now if you need it.') }}</p>
         <p v-if="problem" class="log-note log-note--problem" role="alert">{{ problem }}</p>
 
         <!-- Two ways out, both in the person's hands: to another app, or into a file on the phone. -->
         <button v-if="canShare" type="button" class="log-primary" :disabled="!count || !!handing" @click="handOver('share')">
           <q-spinner v-if="handing === 'share'" size="20px" />
-          <template v-else><Icon icon="tabler:share-2" width="20" height="20" />{{ $t('Share log') }}</template>
+          <template v-else><Icon icon="tabler:share-2" width="20" height="20" />{{ $t('Share report') }}</template>
         </button>
         <button type="button" :class="canShare ? 'log-secondary' : 'log-primary'" :disabled="!count || !!handing" @click="handOver('save')">
           <q-spinner v-if="handing === 'save'" size="20px" />
@@ -107,6 +112,7 @@
               <p class="log-text"><b>{{ line.source }}</b>{{ line.text }}</p>
             </div>
           </section>
+          <button v-if="visibleLimit < filtered.length" type="button" class="log-secondary" @click="visibleLimit += 150">{{ $t('Show earlier events') }}</button>
         </div>
       </div>
 
@@ -122,7 +128,7 @@
 </template>
 
 <script setup>
-import { computed, getCurrentInstance, ref } from 'vue';
+import { computed, getCurrentInstance, inject, ref, shallowRef, watch } from 'vue';
 import { formatNumber } from '../../utils/amountFormatting.js';
 import { copyToClipboard, useQuasar } from 'quasar';
 import { Capacitor } from '@capacitor/core';
@@ -137,9 +143,9 @@ const PERIODS = [
   { id: 'week', label: 'Last 7 days' },
   { id: 'all', label: 'Everything' },
 ];
-const HOLDS = ['Wallet connections', 'Payment results, as codes', 'Errors and warnings', 'App and phone version'];
+const HOLDS = ['Screens opened and actions taken', 'Wallet connections', 'Payment results, as codes', 'Errors and warnings', 'App and phone version'];
 const NEVER = ['Recovery phrases and keys', 'Addresses and payment requests', 'Names and notes', 'Balances'];
-const PROBLEMS = new Set(['warn', 'error']);
+const PROBLEMS = new Set(['warn', 'error', 'critical']);
 
 const props = defineProps({ modelValue: { type: Boolean, default: false } });
 const emit = defineEmits(['update:modelValue']);
@@ -158,14 +164,32 @@ const handing = ref('');
 const canShare = canShareFile({ filename: 'log.txt', data: 'log', mimeType: MIME.txt });
 const problem = ref('');
 /** The log as it stood when the sheet opened, and that moment: every figure on the sheet goes by these two. */
-const entries = ref([]);
+const entries = shallowRef([]);
+const reportCode = ref('');
+const temporary = ref(false);
+let wallets = {};
+const visibleLimit = ref(150);
+const locked = inject('appLocked', ref(false));
+watch(locked, value => { if (value) open.value = false; });
+watch(period, () => { reportCode.value = newReportCode(); });
+watch([problemsOnly, period], () => { visibleLimit.value = 150; });
 const now = ref(Date.now());
+
+function resetPreview() {
+  view.value = 'main';
+  entries.value = [];
+  wallets = {};
+}
 
 function load() {
   const log = supportLog();
   log.flush();
   now.value = Date.now();
+  temporary.value = log.transient || log.failed;
   entries.value = log.read();
+  wallets = connectionSnapshot(useWalletStore());
+  visibleLimit.value = 150;
+  reportCode.value = newReportCode();
   view.value = 'main';
   period.value = DEFAULT_LOG_PERIOD;
   problemsOnly.value = false;
@@ -178,8 +202,9 @@ const chosen = computed(() => entriesIn(entries.value, period.value, now.value))
 const countLabel = computed(() => (!count.value ? t('No entries') : count.value === 1 ? t('1 entry') : t('{n} entries', { n: formatNumber(count.value) })));
 const periodTitle = computed(() => t(PERIODS.find((choice) => choice.id === period.value).label));
 const emptyNote = computed(() => (counts.value.all ? t('Nothing was recorded in this time. Choose a longer one.') : t('Nothing has been recorded yet.')));
+const filtered = computed(() => problemsOnly.value ? chosen.value.filter(entry => PROBLEMS.has(entry.level)) : chosen.value);
 const days = computed(() => logByDay(
-  problemsOnly.value ? chosen.value.filter((entry) => PROBLEMS.has(entry.level)) : chosen.value,
+  filtered.value.slice(-visibleLimit.value),
   { now: now.value, locale: proxy.$i18n.locale, today: t('Today'), yesterday: t('Yesterday') }
 ));
 
@@ -198,7 +223,7 @@ async function handOver(way) {
     try { version = process.env.APP_VERSION || ''; } catch { /* not defined outside the bundler */ }
     const platform = Capacitor.getPlatform();
     // One code for this file: in its name, its header and the mail's subject.
-    const code = newReportCode();
+    const code = reportCode.value;
     const file = {
       filename: supportReportName(now.value, code),
       mimeType: MIME.txt,
@@ -207,7 +232,7 @@ async function handOver(way) {
         period: period.value,
         now: now.value,
         app: { version, platform, system: typeof navigator === 'undefined' ? '' : navigator.userAgent },
-        wallets: connectionSnapshot(useWalletStore()),
+        wallets,
         code,
       }),
     };
@@ -236,9 +261,16 @@ async function copyAddress() {
   } catch { /* nothing to say: the address is there to read */ }
 }
 
-function clear() {
-  supportLog().clear();
+async function clear() {
+  const log = supportLog();
+  await log.clear();
+  if (log.failed) {
+    problem.value = t('Could not clear the saved report. Try again.');
+    view.value = 'main';
+    return;
+  }
   entries.value = [];
+  problem.value = '';
   view.value = 'main';
   $q.notify({ message: t('Log cleared'), timeout: 2500, position: 'top' });
 }
@@ -255,6 +287,8 @@ function clear() {
 .log-body--fill { flex: 1; min-height: 0; }
 .log-lead { margin: 0 4px 4px; color: var(--text-secondary); font: 500 14px/1.55 'Manrope', sans-serif; }
 
+.log-disclosure summary { cursor: pointer; min-height: 44px; padding: 11px 4px; font-size: 14px; font-weight: 650; color: var(--text-primary); }
+.log-line--critical .log-text { color: var(--color-negative); }
 /* What is in it, and what never is: two short lists, read at a glance. */
 .log-contents { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px; border: 1px solid var(--border-card); border-radius: 16px; background: var(--bg-card); }
 .log-contents h3 { margin: 0 0 10px; color: var(--text-primary); font: 700 13px/1.3 'Manrope', sans-serif; }
@@ -268,7 +302,7 @@ function clear() {
 
 /* How far back, and the log's own filter: the same control. */
 .log-choice { display: flex; padding: 3px; border-radius: 12px; background: var(--bg-input); }
-.log-choice button { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 4px; white-space: nowrap; border: 0; border-radius: 9px; background: transparent; color: var(--text-secondary); font: 600 13px/1.2 'Manrope', sans-serif; cursor: pointer; }
+.log-choice button { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 4px; overflow-wrap: anywhere; border: 0; border-radius: 9px; background: transparent; color: var(--text-secondary); font: 600 13px/1.2 'Manrope', sans-serif; cursor: pointer; }
 .log-choice button[aria-pressed='true'] { background: var(--bg-card); color: var(--text-primary); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
 
 .log-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 0 12px 0 16px; border: 1px solid var(--border-card); border-radius: 16px; background: var(--bg-card); color: var(--text-primary); font: 600 15px/1.3 'Manrope', sans-serif; text-align: left; cursor: pointer; }

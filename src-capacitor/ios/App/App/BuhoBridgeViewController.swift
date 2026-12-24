@@ -13,6 +13,7 @@ class BuhoBridgeViewController: CAPBridgeViewController {
             bridge.registerPluginInstance(NodeHttp())
             bridge.registerPluginInstance(NodeSecrets())
         }
+        bridge?.registerPluginInstance(QuickAccessPlugin())
 
         // Until the page draws its first frame, the web view shows its own
         // background (Capacitor's default is systemBackground: white, or

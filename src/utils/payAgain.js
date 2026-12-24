@@ -10,7 +10,9 @@
  * LUD-11 reusable pay link is the one older fallback, without an amount.
  */
 
-import { isArkadeAddress, isBitcoinAddress, isLightningAddress, isLnurl, isSparkAddress } from './addressUtils.js';
+import {
+  isArkadeAddress, isBitcoinAddress, isLightningAddress, isLnurl, isSparkAddress, payableSilentPaymentAddress,
+} from './addressUtils.js';
 
 /** Destination kinds Pay again may repeat, with the check each address must pass. */
 const KINDS = {
@@ -19,14 +21,15 @@ const KINDS = {
   spark: isSparkAddress,
   arkade: isArkadeAddress,
   bitcoin: isBitcoinAddress,
+  silent_payment: payableSilentPaymentAddress,
 };
 
 /**
  * True for a payment code (BIP21) that names one order: it carries an amount,
  * another way to pay it (a Lightning invoice or offer, a Spark or Arkade
  * address), a merchant's checkout (a verified business, a payjoin endpoint)
- * or a parameter the wallet must understand (`req-`). A plain Bitcoin
- * address code names only the address.
+ * or a parameter the wallet must understand (`req-`). A code with only a
+ * Bitcoin address or a silent payment address names only the address.
  * @param {object|null} bip21  from utils/bip21 `parseBip21`
  */
 export function namesOneOrder(bip21) {

@@ -1,3 +1,4 @@
+import { FIXED_SPARK_INVOICE, SPARK_RECEIVER } from '../../../scripts/fixtures/sparkRequests.mjs';
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { createBrantaVerification, createBrantaReview, brantaTargetFor, brantaVerificationOf, PAYMENT_REVIEW_REQUIRED } from '../brantaVerification.js'
@@ -243,4 +244,36 @@ test('the check writes only its result to the payment: the page re-estimates fee
   await subject.run(state.payment)
   await subject.accept(state.payment)
   assert.deepEqual(Object.keys(state.payment).sort(), [...before, 'branta'].sort())
+})
+
+test('Spark verification follows the prepared invoice, never its receiver, a second request or a different wallet', async () => {
+  const invoice = FIXED_SPARK_INVOICE
+  const receiver = SPARK_RECEIVER
+  const dest = { type: 'spark_invoice', value: invoice, isEncrypted: false }
+  const seen = []
+  const { subject, state } = review({ walletType: 'spark', verify: async args => {
+    seen.push(args.qrText)
+    return { status: 'match', matchedDestinations: [dest], payments: [{ platform: 'Cafe', destinations: [dest] }] }
+  } })
+  state.payment = { sparkInvoice: invoice, sparkAddress: receiver }
+  state.amount = 500
+  const payment = state.payment
+  const prepared = target => subject.prepared(payment, { walletId: 'payer', amount: 500, request: invoice, target })
+  assert.equal((await subject.run(payment)).status, BRANTA_STATUS.NONE)
+  prepared({ kind: 'sparkAddress', value: receiver })
+  assert.equal(subject.target(payment), null)
+  prepared({ kind: 'sparkInvoice', value: 'another' })
+  assert.equal(subject.target(payment), null)
+  const exact = { kind: 'sparkInvoice', value: invoice }
+  prepared(exact)
+  assert.equal((await subject.run(payment)).verification.name, 'Cafe')
+  state.walletId = 'other'
+  assert.equal(subject.target(payment), null)
+  state.walletId = 'payer'
+  assert.deepEqual(await subject.accept(payment), { ok: true })
+  subject.assertPrepared(payment, exact)
+  assert.equal(subject.receipt(payment).name, 'Cafe')
+  assert.throws(() => subject.assertPrepared(payment, { kind: 'sparkAddress', value: receiver }), { code: PAYMENT_REVIEW_REQUIRED })
+  assert.equal(subject.receipt(payment), null)
+  assert.deepEqual(seen, [invoice])
 })

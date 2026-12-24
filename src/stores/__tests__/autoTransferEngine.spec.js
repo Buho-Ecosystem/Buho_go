@@ -19,6 +19,7 @@ import { PAY_REQUEST, invoiceFor, lnurlPayWith } from '../../utils/__tests__/lnu
 import * as openSendRules from '../../utils/openSends.js';
 import * as nwcWalletUtils from '../../utils/nwcWallet.js';
 import { loadOpenSends, trackedSendsFor } from './openSendsHarness.js';
+import { SILENT_ADDRESS } from '../../../scripts/fixtures/silentPayments.mjs';
 
 const LN = 'shop@getalby.com';
 const BTC = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
@@ -57,6 +58,7 @@ function load({ rates = { USD: 50_000 }, rateAge = 2, deps: extra = {}, openSend
         getRateAge: () => rateAge,
       },
     },
+    '../utils/connectivity.js': { diagnoseConnection: async () => 'service' },
     '../utils/autoTransfer.js': rules,
     '../utils/payingWallets.js': payingWallets,
     // The address answers with a typical pay request: the engine reads its limits before a transfer.
@@ -99,7 +101,7 @@ function setup({ rule = {}, rates, rateAge, shopType = 'spark', deps } = {}) {
     transferBetweenWallets: async (from, to, amount, memo, stamp) => { sent.push(['wallet', from, to, amount, stamp]); return { transactionId: 'int-tx' }; },
     // The store's tracked send, over the engine's own ledger.
     // `seen` answers how an earlier run ended, when a spec sets it.
-    ...trackedSendsFor(aw.openSends, async (record) => (walletStore.seen ? walletStore.seen(record) : { state: 'unknown' })),
+    ...trackedSendsFor(aw.openSends, async (record) => (walletStore.seen ? walletStore.seen(record) : { state: 'unknown' }), (record, state) => aw.settleRun(record, state)),
   };
   aw.configs = { [id]: rules.normalizeRule({ enabled: true, threshold: { sats: 1_000 }, destination: { kind: 'lightning', address: LN }, ...rule }) };
   return { aw, id, read, sent, provider, walletStore };
@@ -230,6 +232,61 @@ test('on-chain: the fee is quoted, then the withdrawal includes it', async () =>
   assert.deepEqual(events(aw, id), [['sent', 98_600]], 'what arrives');
 });
 
+test('a silent payment address is paid on-chain like a Bitcoin address, at the rule\'s own speed', async () => {
+  const { aw, id, read, sent, provider, walletStore } = setup({ rule: { destination: { kind: 'silent_payment', address: SILENT_ADDRESS }, feeSpeed: 'high' } });
+  provider.getWithdrawalFeeQuote = async () => ({ medium: { feeQuoteId: 'q1', totalFee: 1_400 }, fast: { feeQuoteId: 'q1', totalFee: 2_000 } });
+  const run = aw.checkAndExecute(id, 100_000, walletStore);
+  read.resolve({ balance: 100_000 });
+  await run;
+  const { idempotencyKey, ...request } = sent[0][1];
+  assert.ok(idempotencyKey);
+  assert.deepEqual(request, {
+    amountSats: 100_000, destinationAddress: SILENT_ADDRESS, speed: 'fast', feeQuoteId: 'q1', feeAmountSats: 2_000, deductFeeFromWithdrawalAmount: true,
+  });
+  assert.deepEqual(events(aw, id), [['sent', 98_000]]);
+});
+
+test('a withdrawal the wallet marks as failed is a failed run, not a transfer', async () => {
+  const { aw, id, read, provider, walletStore } = setup({ rule: { destination: { kind: 'bitcoin', address: BTC } } });
+  provider.withdrawToL1 = async () => ({ requestId: 'l1-tx', status: 'failed' });
+  const run = aw.checkAndExecute(id, 100_000, walletStore);
+  read.resolve({ balance: 100_000 });
+  await run;
+  assert.equal(events(aw, id)[0][0], 'failed');
+  assert.equal(aw.configs[id].failureStreak, 1);
+});
+
+test('less than an on-chain address takes is a wait, not a failed try, and a quote never asks for less', async () => {
+  // [balance, fee, quoted, what happened]. A silent payment address takes 330 at the least.
+  for (const [balance, fee, quoted, event] of [
+    [1_100, 1_400, [550], ['skipped', 'below_minimum']],
+    [1_100, 800, [550], ['skipped', 'below_minimum']],
+    [1_100, 770, [550], ['sent', 330]],
+  ]) {
+    const { aw, id, read, sent, provider, walletStore } = setup({ rule: { destination: { kind: 'silent_payment', address: SILENT_ADDRESS } } });
+    const asked = [];
+    provider.getWithdrawalFeeQuote = async (amount) => { asked.push(amount); return { medium: { feeQuoteId: 'q1', totalFee: fee } }; };
+    const run = aw.checkAndExecute(id, balance, walletStore);
+    read.resolve({ balance });
+    await run;
+    assert.deepEqual(asked, quoted);
+    assert.deepEqual(events(aw, id), [event]);
+    assert.equal(sent.length, event[0] === 'sent' ? 1 : 0);
+    assert.equal(aw.configs[id].failureStreak, 0, 'never counts towards the pause');
+  }
+  // What the rule keeps leaves less than half the minimum, then less than the minimum itself.
+  for (const [keep, quoted] of [[600, [330]], [900, []]]) {
+    const { aw, id, read, provider, walletStore } = setup({ rule: { keep: { sats: keep }, destination: { kind: 'silent_payment', address: SILENT_ADDRESS } } });
+    const asked = [];
+    provider.getWithdrawalFeeQuote = async (amount) => { asked.push(amount); return { medium: { feeQuoteId: 'q1', totalFee: 700 } }; };
+    const run = aw.checkAndExecute(id, 1_100, walletStore);
+    read.resolve({ balance: 1_100 });
+    await run;
+    assert.deepEqual(asked, quoted, `keeping ${keep}`);
+    assert.deepEqual(events(aw, id), [['skipped', 'below_minimum']]);
+  }
+});
+
 test('a destination the wallet can no longer pay is reported, not attempted', async () => {
   const { aw, id, sent, walletStore } = setup({ shopType: 'arkade' });
   walletStore.ensureArkadeConnected = async () => { throw new Error('must not connect'); };
@@ -260,7 +317,11 @@ test('a run without an answer holds the rule until the wallet says how it ended;
       // The wallet says the earlier run was not made: the rule runs again.
       walletStore.seen = async () => ({ state: 'failed' });
       await aw.checkAndExecute(id, 50_000, walletStore);
-      assert.equal(attempts, 2, 'tried again once the wallet said it failed');
+      assert.equal(attempts, 1, 'settlement never spends against an old balance');
+      assert.equal(aw.configs[id].failureStreak, 1);
+      t.mock.timers.tick(16_000);
+      await aw.checkAndExecute(id, 50_000, walletStore);
+      assert.equal(attempts, 2, 'another run needs a fresh balance after the confirmed failure');
       continue;
     }
     for (let i = 0; i < 5; i++) { t.mock.timers.tick(16_000); await aw.checkAndExecute(id, 50_000, walletStore); }
@@ -274,6 +335,26 @@ test('a run without an answer holds the rule until the wallet says how it ended;
     assert.equal(aw.configs[id].enabled, true, 'Try Again switches it back on');
     assert.equal(aw.configs[id].failureStreak, 0);
     assert.equal(rules.ruleStatus(aw.configs[id]).kind, 'sent');
+  }
+});
+
+test('without a connection a rule waits and is never paused for it; a destination that is down still counts', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  for (const [step, words, connection, outcome, reason] of [
+    ['getWithdrawalFeeQuote', 'Request timed out', 'service', 'skipped', 'offline'],
+    ['payLightningAddress', 'Request timed out', 'no-internet', 'skipped', 'offline'],
+    ['payLightningAddress', 'Failed to fetch', 'no-internet', 'skipped', 'offline'],
+    ['payLightningAddress', 'Failed to fetch', 'service', 'failed', 'unreachable'],
+    // The wallet's refusal speaks of a timeout: refused every time, the rule has to pause.
+    ['payLightningAddress', 'Payment failed: timeout', 'service', 'failed', 'other'],
+  ]) {
+    const destination = step === 'getWithdrawalFeeQuote' ? { kind: 'bitcoin', address: BTC } : { kind: 'lightning', address: LN };
+    const { aw, id, provider, walletStore } = setup({ rule: { destination }, deps: { '../utils/connectivity.js': { diagnoseConnection: async () => connection } } });
+    provider.getBalance = async () => ({ balance: 50_000 });
+    provider[step] = async () => { throw new Error(words); };
+    for (let i = 0; i < 6; i++) { await aw.checkAndExecute(id, 50_000, walletStore); t.mock.timers.tick(16_000); }
+    const [last] = aw.configs[id].events;
+    assert.deepEqual([last.outcome, last.reason, aw.configs[id].enabled], [outcome, reason, outcome === 'skipped'], `${step}: ${words}, ${connection}`);
   }
 });
 
@@ -485,4 +566,65 @@ test('an automatic node payment forwards the rule amount to the invoice check', 
   const receipt = await aw._payLightningAddress(walletStore, 'node', 'lnd', invoice, 310);
   assert.deepEqual(payments, [{invoice, amountSats: 310, feeLimitSats: 4}]);
   assert.equal(receipt.id, 'out-' + 'ab'.repeat(32), 'stamped under the id its history row has');
+});
+
+test('a missing answer at four failures does not pause a rule and a late answer updates that run once', async () => {
+  for (const state of ['settled', 'failed']) {
+    const { aw, id, provider, walletStore } = setup({ rule: { failureStreak: 4 } });
+    provider.getBalance = async () => ({ balance: 50_000 });
+    let calls = 0;
+    provider.payLightningAddress = async () => { calls++; throw paymentOutcome.unconfirmedPayment('no reply'); };
+    await aw.checkAndExecute(id, 50_000, walletStore);
+    const [record] = aw.openSends.live;
+    assert.equal(aw.configs[id].events[0].sendId, record.id);
+    assert.equal(aw.configs[id].events[0].outcome, 'unknown');
+    assert.equal(aw.configs[id].failureStreak, 4);
+    assert.equal(aw.configs[id].enabled, true);
+    walletStore.getDisplayBalance = () => ({ balance: 50_000 });
+    await aw.tryNow(id, walletStore);
+    assert.equal(calls, 1);
+    walletStore.seen = async () => ({ state });
+    await walletStore.settleOpenSends();
+    aw.settleRun(record, state);
+    const rule = aw.configs[id];
+    assert.equal(rule.events.length, 1);
+    assert.equal(rule.events[0].outcome, state === 'settled' ? 'sent' : 'failed');
+    assert.equal(rule.failureStreak, state === 'settled' ? 0 : 5);
+    assert.equal(rule.enabled, state === 'settled');
+    assert.equal(calls, 1);
+  }
+});
+
+test('a balance that is not ready yet is a wait: the rule stays on, and the next try pays', async () => {
+  const { aw, id, sent, provider, walletStore } = setup();
+  provider.getBalance = async () => ({ balance: 20_000 });
+  const pay = provider.payLightningAddress;
+  provider.payLightningAddress = async () => { throw Object.assign(new Error('Failed to select leaves after all retries'), { code: 'PAYMENT_BALANCE_NOT_READY' }); };
+  for (let i = 0; i < rules.PAUSE_AFTER_FAILURES + 1; i++) await aw.tryNow(id, { ...walletStore, balances: { [id]: 20_000 } });
+  assert.deepEqual([aw.configs[id].enabled, aw.configs[id].failureStreak], [true, 0]);
+  assert.deepEqual(events(aw, id), [['skipped', 'balance_not_ready']]);
+  assert.equal(aw.openSends.hasOpen(id, 'auto-transfer'), false, 'nothing is left to be confirmed');
+
+  provider.payLightningAddress = pay;
+  await aw.tryNow(id, { ...walletStore, balances: { [id]: 20_000 } });
+  assert.equal(sent.length, 1);
+  assert.equal(events(aw, id)[0][0], 'sent');
+});
+
+test('restart links a legacy unconfirmed event to the saved run without replaying it', async () => {
+  const { aw, id } = setup({ rule: { failureStreak: 1 } });
+  const record = aw.openSends.begin(openSendRules.describeSend({
+    payment: { lightningAddress: LN }, walletId: id, walletType: 'lnbits', amountSats: 1000, context: 'auto-transfer',
+  }));
+  aw.openSends.keep(record.id);
+  aw.configs[id].events = [{ at: record.createdAt, amount: 1000, outcome: 'failed', reason: 'unconfirmed' }];
+  await aw.persistConfigs();
+  const restored = load({ openSends: aw.openSends });
+  await restored.initialize();
+  assert.equal(restored.configs[id].failureStreak, 0);
+  assert.equal(restored.configs[id].events[0].sendId, record.id);
+  restored.settleRun({ ...record, id: 'another' }, 'failed');
+  assert.equal(restored.configs[id].events[0].outcome, 'unknown');
+  restored.settleRun(record, 'settled');
+  assert.deepEqual(events(restored, id), [['sent', 1000]]);
 });

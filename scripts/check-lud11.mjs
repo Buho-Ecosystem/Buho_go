@@ -1,4 +1,4 @@
-/** Controlled UI regression check for LUD-11 service payees and Pay again. Start `pnpm dev --port 9003` first.
+/** Controlled UI regression check for LUD-11 service payees and Pay again. Start `npx quasar dev --port 9003` first.
  * External requests are blocked; no wallet keys, invoices, or payments are used. */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
@@ -77,41 +77,53 @@ async function expectSendReview(fromRequests) {
   assert.equal(await page.locator('.recipient-avatar--silhouette').count(), 1);
   await page.screenshot({ path: `${output}/payment-review-${++reviewNumber}.png` });
   await page.locator('.recipient-info').click();
-  assert.equal((await page.locator('.recipient-details-value').textContent()).trim(), canonical);
+  assert.equal((await page.locator('.payment-details-address').textContent()).trim(), canonical);
+  await page.locator('.sheet-card .top-btn').first().click();
   await page.locator('.sheet-card .top-btn').first().click();
   await page.locator('.sheet-card').waitFor({ state: 'detached' });
 }
 
 try {
-  // 1. Payees list: a service row says where it points and what it is, with the storefront glyph.
+  // 1. Payees list: the saved name, storefront and payment method identify the service.
   await page.goto(`${base}/#/address-book`);
   await ready();
   const row = page.locator('.payee-row', { hasText: 'Corner Coffee' });
   await row.waitFor();
-  assert.equal((await row.locator('.payee-addr').textContent()).trim(), 'coffee.example · payment link');
+  assert.equal((await row.locator('.payee-copy').textContent()).trim(), 'Corner Coffee');
+  assert.equal(await row.getByRole('img', { name: 'Lightning' }).count(), 1);
+  assert.ok(!(await row.textContent()).includes(canonical));
   assert.equal(await row.locator('.contact-avatar__glyph--service').count(), 1);
   assert.ok((await heights('.payee-row'))[0] >= 44);
   await page.screenshot({ path: `${output}/payees-light.png` });
-  console.log('✓ payee row: domain line, storefront glyph, no bech32 blob');
+  console.log('✓ payee row: method icon, storefront glyph, no bech32 blob');
 
-  // 2. Profile: domain shown, full link revealed and copied on tap, Pay through the dispatcher.
+  // 2. Profile: an explicit reveal action with a separate copy control.
   await page.goto(`${base}/#/address-book/addr-svc-1`);
   await ready();
   await page.getByText('Corner Coffee', { exact: true }).first().waitFor();
-  assert.equal((await page.locator('.profile-addr code').textContent()).trim(), 'coffee.example · payment link');
+  assert.equal((await page.locator('.profile-addr').textContent()).trim(), 'View payment address');
   assert.equal(await page.locator('.contact-avatar__glyph--service').count(), 1);
   await page.screenshot({ path: `${output}/profile-light.png` });
+  await page.evaluate(() => {
+    window.__copies = [];
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async value => { window.__copies.push(value); },
+    } });
+  });
   await page.locator('.profile-addr').click();
-  await page.waitForTimeout(3200); // Let clipboard feedback clear before capturing the next screen.
-  await page.waitForTimeout(200);
-  assert.equal((await page.locator('.profile-addr code').textContent()).trim(), canonical);
+  assert.equal((await page.locator('.payment-address-sheet__value').textContent()).trim(), canonical);
+  assert.deepEqual(await page.evaluate(() => window.__copies), [], 'reveal does not overwrite the clipboard');
+  await page.locator('.payment-address-sheet').getByRole('button', { name: 'Copy address' }).click();
+  assert.deepEqual(await page.evaluate(() => window.__copies), [canonical]);
+  await page.locator('.payment-address-sheet__done').click();
+  await page.locator('.payment-address-sheet__value').waitFor({ state: 'detached' });
   const payButton = page.getByRole('button', { name: 'Pay Corner Coffee', exact: true });
   assert.equal(await payButton.count(), 1);
   const beforePay = requests.length;
   await payButton.click();
   await page.waitForFunction(() => location.hash.startsWith('#/wallet'));
   await expectSendReview(beforePay);
-  console.log('✓ profile: domain line, reveal on tap, Pay opens the send review with one fetch and no invoice');
+  console.log('✓ profile: reveal on tap, Pay opens the send review with one fetch and no invoice');
 
   // 3. A registered LUD-06 logo replaces the glyph everywhere the entry is drawn.
   await page.goto(`${base}/#/address-book/addr-svc-1`);
@@ -136,6 +148,17 @@ try {
   assert.equal(await page.locator('.tag-selector, .tags-content, .note-content textarea').count(), 0);
   assert.ok((await heights('.pay-again-row'))[0] >= 44);
   await page.screenshot({ path: `${output}/tx-details-light.png` });
+  await page.locator('.tx-address-check .address-check').click();
+  assert.equal((await page.locator('.payment-address-sheet__value').textContent()).trim(), canonical);
+  await page.locator('.payment-address-sheet__done').click();
+  await page.locator('.tx-row--link').filter({ hasText: 'coffee.example' }).click();
+  await page.locator('.payments-sheet').waitFor();
+  assert.ok(!(await page.locator('.payments-sheet__head').textContent()).includes(canonical));
+  await page.locator('.payments-sheet__head .address-check').click();
+  assert.equal((await page.locator('.payment-address-sheet__value').textContent()).trim(), canonical);
+  await page.locator('.payment-address-sheet__done').click();
+  await page.locator('.payments-sheet__done').click();
+  await page.locator('.payments-sheet').waitFor({ state: 'detached' });
   await page.locator('.receipt-more').click();
   await page.getByText('Edit note', { exact: true }).click();
   await page.locator('.receipt-note-dialog textarea').fill('Morning coffee');
@@ -162,12 +185,12 @@ try {
   console.log('✓ Pay again row opens the send review with one fetch and no invoice');
 
   // 5. Locales, themes, text scale on the list and the profile.
-  for (const [locale, subtitle, theme, width, height, scale] of [
-    ['en-US', 'coffee.example · payment link', 'dark', 390, 844, 1],
-    ['en-US', 'coffee.example · payment link', 'light', 320, 568, 2],
-    ['es', 'coffee.example · enlace de pago', 'dark', 320, 568, 2],
-    ['de', 'coffee.example · Zahlungslink', 'light', 320, 568, 2],
-    ['es', 'coffee.example · enlace de pago', 'dark', 768, 1024, 1],
+  for (const [locale, reveal, theme, width, height, scale] of [
+    ['en-US', 'View payment address', 'dark', 390, 844, 1],
+    ['en-US', 'View payment address', 'light', 320, 568, 2],
+    ['es', 'Ver dirección de pago', 'dark', 320, 568, 2],
+    ['de', 'Zahlungsadresse anzeigen', 'light', 320, 568, 2],
+    ['es', 'Ver dirección de pago', 'dark', 768, 1024, 1],
   ]) {
     await page.setViewportSize({ width, height });
     await page.goto(`${base}/#/address-book`);
@@ -178,12 +201,12 @@ try {
       document.documentElement.style.fontSize = `${16 * scale}px`;
     }, { locale, theme, scale });
     await page.locator('.payee-row', { hasText: 'Corner Coffee' }).waitFor();
-    await page.getByText(subtitle, { exact: true }).waitFor();
+    await page.locator('.payee-avatar-wrap .contact-payment-badge').first().waitFor();
     const bounds = await page.evaluate(() => ({ width: document.documentElement.clientWidth, scrollWidth: document.documentElement.scrollWidth }));
     assert.ok(bounds.scrollWidth <= bounds.width + 1, JSON.stringify(bounds));
     assert.ok((await heights('.payee-row')).every(h => h >= 44));
     assert.ok((await heights('.payee-pay')).every(h => h >= 44));
-    assert.equal(await page.locator('.payee-name').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize)), 15 * scale);
+    assert.equal(await page.locator('.payee-name').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize)), 16 * scale);
     const nameLines = await page.locator('.payee-name').first().evaluate(el => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
     assert.ok(nameLines <= 2.1, 'the pay action must leave room for a readable name');
     const quickAvatar = page.locator('.quickpay-avatar').first();
@@ -199,7 +222,7 @@ try {
     await page.screenshot({ path: `${output}/payees-${locale}-${theme}-${scale}x.png` });
     await page.goto(`${base}/#/address-book/addr-svc-1`);
     await ready();
-    await page.getByText(subtitle, { exact: true }).waitFor();
+    await page.getByText(reveal, { exact: true }).waitFor();
     await page.screenshot({ path: `${output}/profile-${locale}-${theme}-${scale}x.png` });
     await page.goto(`${base}/#/transaction/tx-svc-1`);
     await ready();
@@ -211,7 +234,8 @@ try {
     assert.ok(menuFits, 'large-text receipt menu must wrap instead of clipping');
     await page.waitForTimeout(400);
     await page.screenshot({ path: `${output}/receipt-menu-${locale}-${theme}-${scale}x.png` });
-    await page.locator('.receipt-menu .q-item').first().click();
+    const edit = await page.evaluate(() => window.__audit.app._instance.proxy.$t('Edit note'));
+    await page.locator('.receipt-menu').getByText(edit, { exact: true }).click();
     await page.locator('.receipt-note-dialog').waitFor();
     await page.waitForTimeout(400);
     assert.equal(await page.locator('.receipt-note-dialog textarea').evaluate(el => parseFloat(getComputedStyle(el).fontSize)), 16 * scale);

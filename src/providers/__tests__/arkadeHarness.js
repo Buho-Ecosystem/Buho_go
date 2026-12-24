@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
 import * as sdk from '@arkade-os/sdk';
 import * as keys from '../../utils/arkadeKeys.js';
+import * as addresses from '../../utils/addressUtils.js';
 import { WalletProvider } from '../WalletProvider.js';
 import * as paymentOutcome from '../../utils/paymentOutcome.js';
 
@@ -13,6 +14,7 @@ export function arkadeProviderClass(overrides = {}) {
     './WalletProvider': { WalletProvider },
     '@arkade-os/sdk': sdk,
     '../utils/arkadeKeys': keys,
+    '../utils/addressUtils.js': addresses,
     '../utils/deviceCrypto': { decryptString: async () => 'test-only phrase' },
     '../utils/paymentOutcome.js': paymentOutcome,
     ...overrides,

@@ -1,5 +1,6 @@
 import { inferWalletType, WALLET_TYPES, WALLET_TYPE_LABELS } from '../utils/walletKinds.js';
 export { inferWalletType, WALLET_TYPES, WALLET_TYPE_LABELS };
+import { isSparkPaymentRequest } from '../utils/sparkPayment.js';
 import { isAddressRequest } from '../utils/lud23.js';
 import { lightningAddressCase } from '../utils/merchantQR.js';
 /**
@@ -16,6 +17,7 @@ import { ArkadeWalletProvider } from './ArkadeWalletProvider';
 import { WalletProvider } from './WalletProvider';
 import { parseBip21, selectBip21Destination, extractLnFallbackParam } from '../utils/bip21';
 import { isSilentPaymentAddress,
+  payableSilentPaymentAddress,
   isSparkAddress,
   isArkadeAddress,
   isBolt12Offer,
@@ -148,20 +150,20 @@ export function parsePaymentDestination(input) {
   // downstream UI can prefill where useful.
   const withBip21 = (result) => (bip21 ? { ...result, bip21 } : result);
 
-  // BIP-352 Silent Payments share Spark's legacy sp1 prefix, so
-  // this more specific check must run first. Recognized, not payable:
-  // deriving the one-time output needs sender-side BIP-352 support none
-  // of our rails (Spark SDK, Arkade, Lightning backends) offer.
+  // Silent payment addresses share Spark's legacy sp1 prefix, so this more
+  // specific check must run first. A later version than wallets can pay
+  // today is recognized, so the UI can say so by name.
   if (isSilentPaymentAddress(cleaned)) {
-    return withBip21({
-      type: 'silent_payment',
-      address: cleaned,
-      valid: false,
-      unsupported: true,
-    });
+    const payable = payableSilentPaymentAddress(cleaned);
+    return withBip21(payable
+      ? { type: 'silent_payment', address: payable, valid: true }
+      : { type: 'unsupported_silent_payment', address: cleaned, valid: false, unsupported: true });
   }
 
   if (isSparkAddress(cleaned)) {
+    if (isSparkPaymentRequest(cleaned)) {
+      return withBip21({ type: 'spark_invoice', invoice: cleaned, isZeroFee: true, valid: true });
+    }
     return withBip21({
       type: 'spark_address',
       address: cleaned,
@@ -220,7 +222,7 @@ export function parsePaymentDestination(input) {
     });
   }
 
-  // Bitcoin on-chain (only Spark wallets can pay these; UI layer decides).
+  // Bitcoin on-chain (not every wallet can pay these; UI layer decides).
   if (isBitcoinAddress(cleaned)) {
     return withBip21({
       type: 'bitcoin_address',
@@ -237,12 +239,14 @@ export function parsePaymentDestination(input) {
  */
 export const PAYMENT_TYPES = {
   SPARK_ADDRESS: 'spark_address',
+  SPARK_INVOICE: 'spark_invoice',
   ARKADE_ADDRESS: 'arkade_address',
   LIGHTNING_INVOICE: 'lightning_invoice',
   LIGHTNING_ADDRESS: 'lightning_address',
   LNURL: 'lnurl',
   LNURL_WITHDRAW: 'lnurl_withdraw',
   BITCOIN_ADDRESS: 'bitcoin_address',
+  SILENT_PAYMENT: 'silent_payment',
   UNKNOWN: 'unknown'
 };
 

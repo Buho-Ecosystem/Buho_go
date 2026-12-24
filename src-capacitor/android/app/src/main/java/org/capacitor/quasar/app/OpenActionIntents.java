@@ -24,6 +24,7 @@ final class OpenActionIntents {
     static final String KIND_SEND = "send";
     static final String KIND_RECEIVE = "receive";
     static final String KIND_SCAN = "scan";
+    static final String KIND_CONTACTS = "contacts";
     static final String KIND_PAY = "pay";
     static final String KIND_QUICK_ACCESS = "quick-access";
 

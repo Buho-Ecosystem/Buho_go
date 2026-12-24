@@ -21,8 +21,9 @@ import { payWithNwc } from '../services/nwcPayment.js'
 import { useOpenSendsStore } from './openSends'
 import { describeSend } from '../utils/openSends.js'
 import { openSendFactsOf } from '../utils/nwcWallet.js'
-import { isUnconfirmedPayment } from '../utils/paymentOutcome.js'
+import { isUnconfirmedPayment, PAYMENT_BALANCE_NOT_READY, PAYMENT_FAILED } from '../utils/paymentOutcome.js'
 import { fiatRatesService } from '../utils/fiatRates.js'
+import { diagnoseConnection } from '../utils/connectivity.js'
 import {
   DESTINATION_KIND,
   MAX_RATE_AGE_MINUTES,
@@ -38,6 +39,7 @@ import {
   failureReason,
   invoiceWithinReserve,
   normalizeRule,
+  onchainLimits,
   routeFor,
   ruleStatus,
   serverHoldsFee,
@@ -151,6 +153,20 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         }
       }
       this.configs = configs
+      // Recover a run interrupted between the handover and the event write.
+      for (const record of useOpenSendsStore().live) {
+        if (record.context !== 'auto-transfer' || record.state !== 'unknown') continue
+        const rule = configs[record.walletId]
+        if (!rule || rule.events.some(event => event.sendId === record.id)) continue
+        const previous = rule.events[0]
+        if (previous?.outcome === OUTCOME.FAILED && previous.reason === 'unconfirmed'
+          && previous.amount === record.amountSats && previous.at >= record.createdAt) {
+          rule.events.shift()
+          rule.failureStreak = Math.max(0, rule.failureStreak - 1)
+        }
+        rule.events = addEvent(rule.events, { at: record.createdAt, amount: record.amountSats, outcome: OUTCOME.UNKNOWN, sendId: record.id })
+        changed = true
+      }
       if (changed) this.persistConfigs()
     },
 
@@ -265,6 +281,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       let amount = 0
       // What could leave the wallet when the server's reserve was asked for.
       let heldAgainstReserve = null
+      let paying = false
       try {
         const wallet = walletStore.wallets.find((w) => w.id === walletId)
         if (!wallet) return
@@ -322,8 +339,15 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
           : null
         const route = routeFor(walletType, rule.destination, target)
 
+        // An address paid on-chain has a smallest amount. With less than that
+        // to move, no fee is asked for: the rule waits, and nothing failed.
+        const onchain = onchainLimits(rule.destination)
+        if (onchain && verified - keepSats < onchain.minSats) {
+          this._skip(walletId, 'below_minimum')
+          return
+        }
         let quote = null
-        if (route === ROUTE.BITCOIN) quote = await this._bitcoinQuote(walletStore, walletId, rule, verified - keepSats)
+        if (route === ROUTE.BITCOIN) quote = await this.bitcoinQuote(walletStore, walletId, rule, verified - keepSats, onchain.minSats)
         amount = transferAmount({ balanceSats: verified, thresholdSats, keepSats, route, feeSats: quote?.totalFee ?? null })
         if (walletType === 'lnd' && route === ROUTE.LIGHTNING && verified > thresholdSats) {
           const provider = await walletStore.ensureLndConnected(walletId)
@@ -338,10 +362,12 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         }
         // A Lightning address takes amounts within its own limits. They are
         // read before any invoice is asked for, and held against what the
-        // rule would move, after its fee reserve.
-        const limit = rule.destination.kind === DESTINATION_KIND.LIGHTNING
-          ? amountLimit(amount, await this._limitsOf(walletId, rule.destination.address))
-          : null
+        // rule would move, after its fee reserve. On-chain the fee is known
+        // only now, so what it leaves is held against the smallest amount.
+        const limits = rule.destination.kind === DESTINATION_KIND.LIGHTNING
+          ? await this._limitsOf(walletId, rule.destination.address)
+          : onchain
+        const limit = amountLimit(amount, limits)
         if (this.configs[walletId] !== rule || !rule.enabled) return
         if (limit) {
           this._stopAtLimit(walletId, amount, limit)
@@ -371,6 +397,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         // check, so a rule just below its threshold still runs on the next
         // balance that passes it.
         _lastTriggerTime.set(walletId, Date.now())
+        paying = true
         const result = target
           ? await walletStore.transferBetweenWallets(walletId, target.id, amount, '', { source: 'auto-transfer', label: name, ...(invoice ? { invoice } : {}) })
           : await this._sendToAddress(walletStore, wallet, walletType, rule, amount, quote, invoice)
@@ -398,10 +425,28 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
           this._stopAtLimit(walletId, error.amountSats, refused)
           return
         }
+        if (error?.code === 'PAYMENT_REVIEW_CLOSED' || error?.code === 'PAYMENT_ALREADY_SENDING') return
+        // Passes by itself: a wait, which must not count towards the pause
+        // after failures. The cooldown spaces the tries.
+        if (error?.code === PAYMENT_BALANCE_NOT_READY) {
+          this._skip(walletId, 'balance_not_ready')
+          return
+        }
+        if (isUnconfirmedPayment(error)) {
+          _lastTriggerTime.set(walletId, Date.now() - COOLDOWN_MS + UNCONFIRMED_HOLD_MS)
+          this._record(walletId, { at: Date.now(), outcome: OUTCOME.UNKNOWN, amount, sendId: error.sendId })
+          return
+        }
+        const reason = await this._reasonOf(error, paying)
+        _lastTriggerTime.set(walletId, Date.now() - COOLDOWN_MS + FAILURE_RETRY_MS)
+        // Nothing is wrong with the rule: it waits for a connection, and
+        // says so when that takes too long (utils/autoTransfer.js isStuckWait).
+        if (reason === 'offline') {
+          this._skip(walletId, reason)
+          return
+        }
         console.error('[Auto-Transfer] Failed:', error?.message || error)
-        const holdMs = isUnconfirmedPayment(error) ? UNCONFIRMED_HOLD_MS : FAILURE_RETRY_MS
-        _lastTriggerTime.set(walletId, Date.now() - COOLDOWN_MS + holdMs)
-        this._record(walletId, { at: Date.now(), outcome: OUTCOME.FAILED, amount, reason: failureReason(error) })
+        this._record(walletId, { at: Date.now(), outcome: OUTCOME.FAILED, amount, reason })
       } finally {
         _running.delete(walletId)
       }
@@ -435,6 +480,22 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       }
       _lastTriggerTime.set(walletId, Date.now() - COOLDOWN_MS + FAILURE_RETRY_MS)
       this._record(walletId, { at: Date.now(), outcome: OUTCOME.FAILED, amount, reason: limit.reason, detail: limit.limitSats })
+    },
+
+    /**
+     * Why a run ended (utils/autoTransfer.js failureReason), where 'offline'
+     * is a wait and everything else a failure. Before the payment, an error
+     * that speaks of a lost connection is one. While `paying`, or when the
+     * destination did not answer, it is one only if this phone has no
+     * internet: a wallet's refusal can speak of a timeout too, and a rule
+     * that is refused every time has to pause.
+     */
+    async _reasonOf(error, paying) {
+      const reason = failureReason(error)
+      if (reason !== 'offline' && reason !== 'unreachable') return reason
+      if (reason === 'offline' && !paying) return reason
+      if (await diagnoseConnection() !== 'service') return 'offline'
+      return reason === 'offline' ? 'other' : reason
     },
 
     /**
@@ -472,13 +533,15 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
     /**
      * The on-chain fee at the rule's speed. Quoting is a real prepare, which
      * refuses an amount that leaves nothing for the fee, so half of what is
-     * available is quoted; the fee depends on the transaction, not the
-     * amount. The withdrawal then includes its fee (see _sendToAddress).
+     * available is quoted, but never less than the address takes (`minSats`);
+     * the fee depends on the transaction, not the amount. The withdrawal then
+     * includes its fee (see _payAddress). The rule's sheet asks here too, so
+     * what it says would move is what the rule moves.
      */
-    async _bitcoinQuote(walletStore, walletId, rule, availableSats) {
+    async bitcoinQuote(walletStore, walletId, rule, availableSats, minSats) {
       const provider = walletStore.getProvider(walletId)
       if (!provider?.getWithdrawalFeeQuote) throw new Error('Wallet provider not available')
-      const tiers = await provider.getWithdrawalFeeQuote(Math.max(1, Math.floor(availableSats / 2)), rule.destination.address)
+      const tiers = await provider.getWithdrawalFeeQuote(Math.max(minSats, Math.floor(availableSats / 2)), rule.destination.address)
       const key = FEE_SPEED_TO_QUOTE_KEY[rule.feeSpeed] || 'medium'
       const quote = tiers[key] || tiers.medium
       return { ...quote, speed: key }
@@ -511,7 +574,9 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       const open = useOpenSendsStore()
       if (!open.hasOpen(walletId, 'auto-transfer')) return false
       await Promise.resolve(walletStore.settleOpenSends?.()).catch(() => {})
-      return open.hasOpen(walletId, 'auto-transfer')
+      // Even if it settled, this balance predates that answer. Wait for a
+      // new verified balance instead of running the rule with stale money.
+      return true
     },
 
     /**
@@ -522,10 +587,11 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
     async _sendToAddress(walletStore, wallet, walletType, rule, amount, quote, invoice = null) {
       const { kind, address } = rule.destination
       const field = kind === DESTINATION_KIND.SPARK ? 'sparkAddress'
-        : kind === DESTINATION_KIND.BITCOIN ? 'bitcoinAddress'
+        : routeFor(walletType, rule.destination) === ROUTE.BITCOIN ? 'bitcoinAddress'
           : walletType === WALLET_TYPES.ARKADE ? 'arkadeAddress' : 'lightningAddress'
       const openSend = describeSend({ payment: { [field]: address }, walletId: wallet.id, walletType, amountSats: amount, context: 'auto-transfer' })
       const result = await walletStore.trackedSend(openSend, (hand) => this._payAddress(walletStore, wallet, walletType, rule, amount, quote, invoice, hand))
+      if (result?.status === 'failed') throw Object.assign(new Error('Transfer failed'), { code: PAYMENT_FAILED })
       // A run that ended with an earlier payment carries that payment's hash.
       return result && result.id === undefined ? { id: result.paymentHash || null } : result
     },
@@ -536,7 +602,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         const provider = walletStore.getProvider(wallet.id)
         if (!provider) throw new Error('Wallet provider not available')
         if (kind === DESTINATION_KIND.SPARK) return provider.transferToSparkAddress(address, amount, { idempotencyKey: hand.key })
-        if (kind === DESTINATION_KIND.BITCOIN) {
+        if (routeFor(walletType, rule.destination) === ROUTE.BITCOIN) {
           // `amount` is what arrives; the fee comes out of the withdrawal,
           // and is refused if it rose above the quote.
           const result = await provider.withdrawToL1({
@@ -548,7 +614,9 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
             deductFeeFromWithdrawalAmount: true,
             idempotencyKey: hand.key,
           })
-          return { id: result.requestId }
+          // Accepted is sent: it confirms on the network's own time. Only the
+          // wallet's own "failed" is passed on.
+          return { id: result.requestId, ...(result.status === 'failed' ? { status: 'failed' } : {}) }
         }
         return provider.payLightningAddress(address, amount, '', null, { idempotencyKey: hand.key })
       }
@@ -586,13 +654,29 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         // ensureLNBitsConnected heals a connection a 401 marked as lost.
         const provider = await walletStore.ensureLNBitsConnected(walletId)
         const result = await provider.payInvoice({ invoice })
-        return { id: result.payment_hash || result.id || null }
+        return { id: result.paymentHash || result.payment_hash || result.id || null, status: result.status }
       }
       if (walletType !== WALLET_TYPES.NWC) throw new Error('Unsupported wallet type')
       // The wallet's one connection, rebuilt if it was dropped (#395).
       const nwc = await walletStore.nwcConnection(walletId)
       const result = await payWithNwc(nwc, invoice, walletStore.nwcPayOptions(walletId))
       return { id: result.payment_hash || result.paymentHash || result.preimage || null }
+    },
+
+    /** Update this run exactly once, including after relaunch or an edit. */
+    settleRun(record, state) {
+      const { walletId, id, walletType, paymentHash } = record
+      const rule = this.configs[walletId]
+      const event = rule?.events.find(item => item.sendId === id && item.outcome === OUTCOME.UNKNOWN)
+      if (!event || !['settled', 'failed'].includes(state)) return
+      const success = state === 'settled'
+      const txId = walletType === 'spark' ? id : paymentHash
+      const final = success
+        ? { ...event, outcome: OUTCOME.SENT, txId }
+        : { ...event, outcome: OUTCOME.FAILED, reason: 'other' }
+      const events = rule.events.map(item => item === event ? final : item)
+      this._record(walletId, final, { success, events })
+      _lastTriggerTime.set(walletId, success ? Date.now() : Date.now() - COOLDOWN_MS + FAILURE_RETRY_MS)
     },
 
     /** History names the row after the destination ("To Savings") by this source. */
@@ -616,10 +700,10 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
      * Add an event to the wallet's rule as it is now (it may have been
      * edited while the transfer ran). Failures in a row pause the rule.
      */
-    _record(walletId, event, { success = false } = {}) {
+    _record(walletId, event, { success = false, events = null } = {}) {
       const rule = this.configs[walletId]
       if (!rule) return
-      const next = { ...rule, events: addEvent(rule.events, event) }
+      const next = { ...rule, events: events || addEvent(rule.events, event) }
       if (success) {
         next.failureStreak = 0
         next.lastTriggeredAt = event.at
