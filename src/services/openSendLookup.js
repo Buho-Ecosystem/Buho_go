@@ -4,6 +4,8 @@
  *
  *   Spark    by the payment key (the payment's id is the key)
  *   LNbits   by the payment hash of the invoice paid
+ *   LND      by the payment hash; "not started" counts only once the node had
+ *            every chance to start it (utils/openSends)
  *   NWC      by the payment hash of the invoice paid
  *   Arkade   nothing: it has no id before a send
  *
@@ -28,7 +30,7 @@ function within(work, ms) {
 
 /**
  * @param {object} walletStore the wallet store: connects the wallet a record names
- * @param {{ waitMs?: number }} [options]
+ * @param {{ waitMs?: number, now?: () => number }} [options]
  * @returns {(record: object) => Promise<{ state: string, result?: object }>}
  *   `result` comes with a settled LNbits, LND or NWC payment, in the shape their
  *   own pay call returns, so a try that ends with the earlier payment reads
