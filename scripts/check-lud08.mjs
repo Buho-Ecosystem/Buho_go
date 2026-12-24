@@ -1,4 +1,4 @@
-/** Controlled UI regression check. Start `pnpm dev --port 9003` first.
+/** Controlled UI regression check. Start `npx quasar dev --port 9003` first.
  * External requests are blocked; no wallet keys, invoices, or payments are used. */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';

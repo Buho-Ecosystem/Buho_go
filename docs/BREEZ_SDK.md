@@ -1,6 +1,6 @@
 # Breez SDK: the pin, upgrades and the partner fee
 
-Every Spark wallet runs on `@breeztech/breez-sdk-spark`, pinned to one exact version in `package.json` and both lock files. Now: **0.32.0**.
+Every Spark wallet runs on `@breeztech/breez-sdk-spark`, pinned to one exact version in `package.json` and `package-lock.json`. Now: **0.32.0**.
 
 ## Where the SDK is touched
 
@@ -22,7 +22,7 @@ The rest of the app speaks this app's own names, so an SDK rename ends in these 
 ## Upgrading
 
 1. Read the release notes and compare the type definitions of both versions, then the source where a meaning could have moved. Types do not show changed defaults.
-2. Change the pin and both lock files. Only the SDK's own lines should change.
+2. Change the pin and `package-lock.json`. Only the SDK's own lines should change.
 3. Run `npm test`. A changed shape shows up in the contract spec.
 4. Compare the texts the app reads: `src/utils/userErrors.js` (out of reach, expired) and `claimErrorKind`.
 5. Pay with real money on a phone: Lightning and Spark both ways, a deposit, a withdrawal, a restore. Start once offline.

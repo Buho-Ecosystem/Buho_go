@@ -1,7 +1,7 @@
 /** Controlled browser check for moving money into wallets (#392): the Social
  * Bucket's destination list and the internal-transfer pickers, with an NWC
  * connection that may only pay and one that may only receive. Start
- * `pnpm dev --port 9031` first (or set NWC_BASE_URL). Every external request
+ * `npx quasar dev --port 9031` first (or set NWC_BASE_URL). Every external request
  * is blocked; wallets and the bucket are seeded into the stores, and each
  * sheet is rendered by the running app with its own Vue and context. */
 import { chromium } from '@playwright/test';

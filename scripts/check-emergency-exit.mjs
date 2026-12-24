@@ -1,4 +1,4 @@
-/** Controlled browser check for the Spark emergency exit. Start `pnpm dev --port 9011` first.
+/** Controlled browser check for the Spark emergency exit. Start `npx quasar dev --port 9011` first.
  * Public test words only; the SDK provider and every chain endpoint are stubbed, nothing is broadcast. */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';

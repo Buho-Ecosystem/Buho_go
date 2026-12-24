@@ -4,7 +4,7 @@
  * each wallet's own page, the Danger Zone in Advanced, every alert, and what
  * is left afterwards. BuhoGO never deletes a wallet:
  * Spark and Arkade are "removed from this phone", NWC and LNbits are
- * "disconnected". Start `pnpm dev --port 9031` first (or set REMOVE_BASE_URL).
+ * "disconnected". Start `npx quasar dev --port 9031` first (or set REMOVE_BASE_URL).
  * Screenshots go to output/remove-disconnect-check/. */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';

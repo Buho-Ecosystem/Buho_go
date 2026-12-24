@@ -5,7 +5,7 @@
  * relay, so the first connection attempt to Hub's relay is when the rule got
  * its first chance. Spark wallets are checked from the start by the Spark
  * lifecycle and are not part of this check.
- * Start `pnpm dev --port 9031` first (or set AT_BASE_URL). */
+ * Start `npx quasar dev --port 9031` first (or set AT_BASE_URL). */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 

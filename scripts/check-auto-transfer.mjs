@@ -4,7 +4,7 @@
  * address), the rule page (meter, switch, activity), a rule that needs
  * attention on its page and on Home, history and transaction details, and the
  * wallet's details row. Light and dark.
- * Start `pnpm dev --port 9031` first (or set AT_BASE_URL). Screenshots go to
+ * Start `npx quasar dev --port 9031` first (or set AT_BASE_URL). Screenshots go to
  * output/auto-transfer-check/. */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';

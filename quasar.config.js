@@ -27,7 +27,6 @@ export default defineConfig((ctx) => {
       // 'support-log' starts the log a person can hand to support, early, so
       // what goes wrong in the boots below is already in it.
       'support-log',
-      'axios',
       'i18n',
       'toasts',
       'iconify',

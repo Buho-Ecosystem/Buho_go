@@ -1,5 +1,5 @@
 // Shared scanned/pasted confirmation in the real Vue app. All network and SDKs
-// are fixtures; no funds move. Start pnpm dev --port 9013, then run this file.
+// are fixtures; no funds move. Start npx quasar dev --port 9013, then run this file.
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';

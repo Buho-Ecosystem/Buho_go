@@ -1,5 +1,5 @@
 /** Deposit status regression with controlled provider promises; no keys or payments.
- * Start pnpm dev --port 9012, then run this script. */
+ * Start npx quasar dev --port 9012, then run this script. */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';

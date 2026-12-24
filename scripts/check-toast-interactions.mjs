@@ -1,4 +1,4 @@
-// Run against `pnpm dev --port 9012`. Uses isolated synthetic notices;
+// Run against `npx quasar dev --port 9012`. Uses isolated synthetic notices;
 // no wallet credentials, real payments, or outbound service requests.
 import { chromium, webkit } from '@playwright/test';
 import assert from 'node:assert/strict';

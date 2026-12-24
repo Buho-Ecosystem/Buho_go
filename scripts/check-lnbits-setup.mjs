@@ -1,5 +1,5 @@
 /** Controlled browser check for the LNbits setup steps and the Lightning
- * address on the LNbits wallet's own page in Settings. Start `pnpm dev --port 9031` first (or set
+ * address on the LNbits wallet's own page in Settings. Start `npx quasar dev --port 9031` first (or set
  * LNBITS_BASE_URL). Every external request is blocked; the LNbits server is
  * a stub on the page's own provider, so each step renders as a user sees it. */
 import { chromium } from '@playwright/test';

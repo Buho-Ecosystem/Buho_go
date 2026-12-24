@@ -39,5 +39,5 @@ A person with a saved wallet is sent to `/wallet` by the router before the welco
 ## Checks
 
 - `node --test src/utils/__tests__/launch.spec.js`
-- `node scripts/check-launch.mjs` against a running dev server (`pnpm dev --port 9031`): the hand-over and travel in light and dark, no replay, no welcome screen for a returning person, a first run, breathing while slow, Reduce Motion. Screenshots go to `output/launch-check/`.
+- `node scripts/check-launch.mjs` against a running dev server (`npx quasar dev --port 9031`): the hand-over and travel in light and dark, no replay, no welcome screen for a returning person, a first run, breathing while slow, Reduce Motion. Screenshots go to `output/launch-check/`.
 - On a device: a cold start in light and dark (Settings theme), with a wallet and on a first run. The build-up only shows on a cold start of Android 12 or later.

@@ -5,8 +5,11 @@ import {
   createTokenDeleteEvent,
   createTokenEvent,
   createWalletEvent,
+  finalizeEvent,
   getPublicKey,
+  nip44,
   parseTokenEvent,
+  TOKEN_KIND,
 } from 'nostr-core';
 import {
   fetchNip60WalletState,
@@ -26,6 +29,15 @@ function proof(amount, suffix) {
     secret: `secret-${suffix}`,
     C: `point-${suffix}`,
   };
+}
+
+/**
+ * A backup as the Social Bucket once wrote it: its proofs were cashu-ts
+ * Amounts, and JSON turns an Amount into "8". createTokenEvent no longer can.
+ */
+function oldTextBackup(token, secret = SECRET) {
+  const key = nip44.getConversationKey(secret, getPublicKey(secret));
+  return finalizeEvent({ kind: TOKEN_KIND, created_at: 1_760_000_000, tags: [], content: nip44.encrypt(JSON.stringify(token), key) }, secret);
 }
 
 function queryPool(events) {
@@ -153,10 +165,7 @@ test('a rejected replacement never deletes the last recoverable token event', as
 });
 
 test('a backup written with text amounts is read back as numbers', async () => {
-  // How the Social Bucket wrote proofs while they were cashu-ts Amounts:
-  // JSON turns an Amount into "8". nostr-core's reader rejects that shape.
-  const textEvent = createTokenEvent({ mint: MINT, proofs: [proof('8', 'text')] }, SECRET);
-  assert.throws(() => parseTokenEvent(textEvent, SECRET), /Invalid Cashu proof/);
+  const textEvent = oldTextBackup({ mint: MINT, proofs: [proof('8', 'text')] });
 
   const state = await fetchNip60WalletState({
     secretKey: SECRET,
@@ -173,9 +182,9 @@ test('a backup written with text amounts is read back as numbers', async () => {
 });
 
 test('a token event that is not ours to read stays unread', async () => {
-  const foreign = createTokenEvent({ mint: MINT, proofs: [proof('8', 'foreign')] }, OTHER_SECRET);
-  const broken = createTokenEvent({ mint: MINT, proofs: [{ id: 'k', amount: '8', secret: 's' }] }, SECRET);
-  const noMint = createTokenEvent({ mint: '', proofs: [proof('8', 'no-mint')] }, SECRET);
+  const foreign = oldTextBackup({ mint: MINT, proofs: [proof('8', 'foreign')] }, OTHER_SECRET);
+  const broken = oldTextBackup({ mint: MINT, proofs: [{ id: 'k', amount: '8', secret: 's' }] });
+  const noMint = oldTextBackup({ mint: '', proofs: [proof('8', 'no-mint')] });
 
   const state = await fetchNip60WalletState({
     secretKey: SECRET,

@@ -2,7 +2,7 @@
  * without a secret: Alby Hub (approve, then return), Coinos (approve, then
  * BuhoGO asks), a code a wallet app scans, the BuhoHub note, a return no one
  * waits for, and the entries in Welcome and Settings. Start
- * `pnpm dev --port 9033` first (or set PAIRING_BASE_URL). Every external
+ * `npx quasar dev --port 9033` first (or set PAIRING_BASE_URL). Every external
  * request is blocked; the wallet, its answer and its connection test are
  * stand-ins on the page, so each step renders as a person sees it. */
 import { chromium } from '@playwright/test';

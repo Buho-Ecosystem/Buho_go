@@ -70,7 +70,7 @@ A default wallet that is disconnected or short on funds stays selected: the shee
 Run the browser check with a local development server:
 
 ```sh
-pnpm dev --port 9012
+npx quasar dev --port 9012
 # In another terminal (adjust the URL if the port is already in use):
 PAYMENT_PREPARATION_BASE_URL=http://localhost:9012 npm run check:payment-preparation
 ```
