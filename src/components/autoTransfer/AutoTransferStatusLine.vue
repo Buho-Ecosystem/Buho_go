@@ -6,11 +6,9 @@
   doing; this line is the only place it speaks up.
 -->
 <template>
-  <button v-if="entry" type="button" class="at-line" data-audit="auto-transfer-line" @click="showStatus">
-    <Icon icon="tabler:arrow-autofit-right" width="16" height="16" class="at-line__icon" />
-    <span class="at-line__text">{{ copy.sendId && walletStore.balanceHidden ? copy.title : copy.line }}</span>
-    <Icon icon="tabler:chevron-right" width="14" height="14" class="at-line__chevron" />
-  </button>
+  <HomeStatusLine v-if="entry" icon="tabler:arrow-autofit-right" warn data-audit="auto-transfer-line" @click="showStatus">
+    {{ copy.sendId && walletStore.balanceHidden ? copy.title : copy.line }}
+  </HomeStatusLine>
 
   <q-dialog v-model="open" position="bottom">
     <section v-if="entry" class="at-alert" :aria-labelledby="titleId">
@@ -41,6 +39,7 @@ import { Icon } from '@iconify/vue'
 import { useWalletStore } from '../../stores/wallet'
 import { useOpenSendsStore } from '../../stores/openSends'
 import { useAutoWithdrawStore } from '../../stores/autoWithdraw'
+import HomeStatusLine from '../HomeStatusLine.vue'
 import PaymentAddressCheck from '../PaymentAddressCheck.vue'
 import { destinationLabel, attentionCopy } from '../../utils/autoTransferCopy.js'
 
@@ -100,27 +99,6 @@ function pause() {
 </script>
 
 <style scoped>
-.at-line {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  max-width: 100%;
-  min-height: 44px;
-  margin: 2px auto 0;
-  padding: 0 12px;
-  border: 0;
-  background: none;
-  color: var(--text-secondary);
-  font: 500 14px 'Manrope', sans-serif;
-  cursor: pointer;
-}
-.at-line__icon { flex-shrink: 0; color: #8A5A00; }
-.body--dark .at-line__icon { color: #F5C451; }
-.at-line__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.at-line__chevron { flex-shrink: 0; color: var(--text-muted, var(--text-secondary)); }
-.at-line:focus-visible { outline: 2px solid var(--brand-accent-text); outline-offset: 2px; border-radius: 10px; }
-
 /* Quasar only makes a dialog's direct child <div> tappable; this root is a <section>. */
 .at-alert {
   pointer-events: all;
