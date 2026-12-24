@@ -93,6 +93,19 @@ test('a transaction is followed until it is in a block, also after a restart and
   assert.deepEqual([world.sent.length, onItsWay(store), saved()], [1, [], []]);
 });
 
+test('a transaction in no block after a day is let go, so the piece is offered again at today\'s fee', async () => {
+  const { driver, store, world } = harness({ leaves: { big: 16_384 } });
+  await driver.bringBack('w', await driver.look('w'));
+  world.at += DAY;
+  await driver.follow('w');
+  assert.deepEqual([onItsWay(store), await driver.look('w')], [['big'], null], 'still has time');
+  world.at += DAY;
+  await driver.follow('w');
+  assert.deepEqual([onItsWay(store), (await driver.look('w')).quotes.length], [[], 1]);
+  await driver.bringBack('w', store.offerFor('w'));
+  assert.deepEqual([onItsWay(store), store.offerFor('w')], [['big'], null]);
+});
+
 test('a transaction the network refuses is dropped, and one sent from elsewhere is left to confirm', async () => {
   const { driver, store, world } = harness({ leaves: { big: 16_384 } });
   world.network = 'REJECTED';

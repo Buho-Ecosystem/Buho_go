@@ -18,8 +18,13 @@ import { lazyEsplora } from './emergencyExit.js';
 
 /** A quote asks the operators and the chain, so the background repeats it this rarely while nothing changed. */
 const QUOTE_FRESH_MS = 60 * 60 * 1000;
-/** How long a piece rests when a transaction for it is on its way that this phone does not know. */
-const SENT_ELSEWHERE_MS = 24 * 60 * 60 * 1000;
+/**
+ * How long a transaction has to get into a block before its piece is quoted
+ * again. Fees may have risen past it, or what it spends never confirmed; a new
+ * one at today's fee takes its place. Both spend the same output, so only one
+ * can ever pay out.
+ */
+const CONFIRM_WITHIN_MS = 24 * 60 * 60 * 1000;
 
 export function createMovedFundsDriver({ getProvider, isExiting, ledger, esplora, now = () => Date.now() }) {
   const exclusive = createExclusive();
@@ -118,15 +123,19 @@ export function createMovedFundsDriver({ getProvider, isExiting, ledger, esplora
     return arrivesSat;
   }
 
-  /** Follow what is on its way, and send again what is in no block yet: that is harmless, and a dropped transaction needs it. */
+  /**
+   * Follow what is on its way, and send again what is in no block yet: that is
+   * harmless, and a dropped transaction needs it. What takes too long is let
+   * go, so `look` offers it again.
+   */
   function follow(walletId) {
     return exclusive(walletId, async () => {
       const provider = connected(walletId);
       if (!provider) return;
       for (const { leafId, recovery, txHex, createdAt } of ledger.returnsOf(walletId)) {
         try {
-          const over = recovery ? await provider.isMovedFundsReturnDone(recovery) : now() - createdAt > SENT_ELSEWHERE_MS;
-          if (over) ledger.dropReturn(walletId, leafId);
+          const done = !!recovery && await provider.isMovedFundsReturnDone(recovery);
+          if (done || now() - createdAt > CONFIRM_WITHIN_MS) ledger.dropReturn(walletId, leafId);
           else if (txHex) await esplora.broadcastTx(txHex);
         } catch (error) {
           console.warn('moved funds: not followed this time:', error?.message || error);
