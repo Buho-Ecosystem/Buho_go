@@ -3,6 +3,7 @@ package org.capacitor.quasar.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
@@ -16,7 +17,6 @@ import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.InvalidKeyException;
 import java.security.KeyStore;
 import java.security.UnrecoverableKeyException;
 import java.util.Arrays;
@@ -66,6 +66,7 @@ public class NodeSecretsPlugin extends Plugin {
     }
 
     // The key exists but can never be used again (invalidated or damaged keystore entry).
+    // Any other keystore failure can pass, and must not cost the saved connections.
     // Nothing sealed with it can be opened either, so start over: new connections work,
     // existing ones ask for their connection code again.
     private synchronized void resetKey() throws Exception {
@@ -79,7 +80,7 @@ public class NodeSecretsPlugin extends Plugin {
         Cipher cipher = Cipher.getInstance(CIPHER);
         try {
             cipher.init(Cipher.ENCRYPT_MODE, key(true));
-        } catch (InvalidKeyException | UnrecoverableKeyException unusable) {
+        } catch (KeyPermanentlyInvalidatedException | UnrecoverableKeyException unusable) {
             resetKey();
             cipher.init(Cipher.ENCRYPT_MODE, key(true));
         }

@@ -58,17 +58,14 @@ private enum NodeTrust {
         SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
     }
 
-    enum Decision { case accept, pinMismatch, reject }
-
-    func check(_ trust: SecTrust) -> Decision {
+    func accepts(_ trust: SecTrust) -> Bool {
         switch self {
         case .system:
             // The session supplied its SSL policy for the requested host.
-            return SecTrustEvaluateWithError(trust, nil) ? .accept : .reject
+            return SecTrustEvaluateWithError(trust, nil)
         case .pin(let expected):
             SecTrustSetNetworkFetchAllowed(trust, false)
-            guard let leaf = Self.leaf(trust) else { return .reject }
-            return Self.fingerprint(leaf) == expected ? .accept : .pinMismatch
+            return Self.leaf(trust).map(Self.fingerprint) == expected
         }
     }
 }
@@ -207,7 +204,7 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
     private let queue = DispatchQueue(label: "mybuho.buhogo.node-request")
     private var deadline: DispatchWorkItem?
     private var verified = false
-    private var initialPinMismatch = false
+    private var certificateRefused = false
     private var noHTTPRequestSent = false
     private var response: HTTPURLResponse?
     private var body: NodeResponseBody!
@@ -260,9 +257,8 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
-        let decision = input.trust.check(trust)
-        guard decision == .accept else {
-            initialPinMismatch = decision == .pinMismatch && !verified && challenge.previousFailureCount == 0
+        guard input.trust.accepts(trust) else {
+            certificateRefused = !verified && challenge.previousFailureCount == 0
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
@@ -315,7 +311,7 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard call != nil else { return }
-        if initialPinMismatch {
+        if certificateRefused {
             fail(session, noHTTPRequestSent ? "NODE_TLS_ERROR" : "NODE_NETWORK_ERROR")
             return
         }
@@ -341,17 +337,10 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
             fail(session, "NODE_INVALID_RESPONSE")
             return
         }
-        var headers = [String: String]()
-        for (key, value) in response.allHeaderFields {
-            guard let name = (key as? String)?.lowercased(), let value = value as? String,
-                  !["set-cookie", "set-cookie2", "grpc-metadata-macaroon", "authorization", "proxy-authorization"].contains(name)
-            else { continue }
-            headers[name] = value
-        }
         self.call = nil
         deadline?.cancel()
         session.invalidateAndCancel()
-        call.resolve(["status": response.statusCode, "headers": headers, "body": text])
+        call.resolve(["status": response.statusCode, "body": text])
     }
 }
 
@@ -385,7 +374,7 @@ private final class CertificatePeek {
             let leaf = NodeTrust.leaf(trust)
             complete(false)
             guard let leaf else { self.finish(); return }
-            self.finish(["sha256": NodeTrust.fingerprint(leaf), "der": leaf.base64EncodedString(), "trustedBySystem": trusted])
+            self.finish(["sha256": NodeTrust.fingerprint(leaf), "trustedBySystem": trusted])
         }, queue)
         let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
         parameters.preferNoProxies = true
@@ -408,6 +397,6 @@ private final class CertificatePeek {
         connection?.cancel()
         connection = nil
         if let result { call.resolve(result) }
-        else { call.reject("Could not read node certificate.", timeout ? "NODE_TIMEOUT" : "NODE_TLS_ERROR") }
+        else { call.reject("Could not read node certificate.", timeout ? "NODE_TIMEOUT" : "NODE_NETWORK_ERROR") }
     }
 }

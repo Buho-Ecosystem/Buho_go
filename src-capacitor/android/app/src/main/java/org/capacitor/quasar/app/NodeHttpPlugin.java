@@ -1,6 +1,5 @@
 package org.capacitor.quasar.app;
 
-import android.util.Base64;
 import android.util.JsonReader;
 import android.util.JsonToken;
 
@@ -19,8 +18,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.Socket;
-import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
@@ -30,9 +29,11 @@ import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.CertPathValidatorException;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -81,7 +82,10 @@ public class NodeHttpPlugin extends Plugin {
     private final OkHttpClient system = new OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY).cookieJar(CookieJar.NO_COOKIES).cache(null)
             .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
-            .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+            .followRedirects(false).followSslRedirects(false)
+            // Only moves on to the host's next address while connecting. A POST body is
+            // one-shot (see exchange), so OkHttp never sends a payment a second time.
+            .retryOnConnectionFailure(true).dns(NodeHttpPlugin::resolve)
             .protocols(Collections.singletonList(Protocol.HTTP_1_1))
             .connectionPool(new ConnectionPool(0, 1, TimeUnit.SECONDS))
             .connectTimeout(CONNECT_MS, TimeUnit.MILLISECONDS).build();
@@ -266,14 +270,6 @@ public class NodeHttpPlugin extends Plugin {
         Call exchange = client.build().newCall(request.build());
         try (Response response = exchange.execute()) {
             if (response.code() >= 300 && response.code() < 400) throw new Refusal("NODE_REDIRECT");
-            JSObject resultHeaders = new JSObject();
-            for (String key : response.headers().names()) {
-                String name = key.toLowerCase(Locale.ROOT);
-                if (!name.equals("set-cookie") && !name.equals("set-cookie2") && !name.equals("authorization")
-                        && !name.equals("proxy-authorization") && !name.equals("grpc-metadata-macaroon")) {
-                    resultHeaders.put(name, response.header(key));
-                }
-            }
             boolean track = response.code() == 200 && "GET".equals(method)
                     && TRACK_PATH.matcher(url.uri().getPath()).matches();
             String text;
@@ -286,7 +282,7 @@ public class NodeHttpPlugin extends Plugin {
             } else {
                 text = read(response.body());
             }
-            return new JSObject().put("status", response.code()).put("headers", resultHeaders).put("body", text);
+            return new JSObject().put("status", response.code()).put("body", text);
         } catch (SSLException e) {
             if (dispatch.rejectedCertificate(e)) throw new Refusal("NODE_TLS_ERROR");
             throw e;
@@ -387,36 +383,38 @@ public class NodeHttpPlugin extends Plugin {
 
     // The system resolver has no deadline of its own. A name that never answers would
     // otherwise hold a worker and the setup screen for as long as the resolver waits.
-    private static InetSocketAddress resolve(String host, int port) throws IOException {
-        FutureTask<InetAddress> lookup = new FutureTask<>(() -> InetAddress.getByName(host));
+    private static List<InetAddress> resolve(String host) throws UnknownHostException {
+        FutureTask<List<InetAddress>> lookup = new FutureTask<>(() -> Arrays.asList(InetAddress.getAllByName(host)));
         Thread thread = new Thread(lookup, "node-name-lookup");
         thread.setDaemon(true);
         thread.start();
         try {
-            return new InetSocketAddress(lookup.get(CONNECT_MS, TimeUnit.MILLISECONDS), port);
-        } catch (TimeoutException e) {
+            return lookup.get(CONNECT_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException | ExecutionException e) {
             lookup.cancel(true);
-            throw new SocketTimeoutException("Name lookup timed out");
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof IOException) throw (IOException) e.getCause();
-            throw new IOException("Name lookup failed");
+            throw new UnknownHostException(host);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new InterruptedIOException("Name lookup interrupted");
+            throw new UnknownHostException(host);
         }
     }
 
     private static SSLSocket connect(SSLSocketFactory factory, String host, int port) throws IOException {
-        InetSocketAddress address = resolve(host, port);
-        Socket tcp = new Socket(Proxy.NO_PROXY);
-        try {
-            tcp.connect(address, CONNECT_MS);
-            tcp.setSoTimeout(CONNECT_MS);
-            return (SSLSocket) factory.createSocket(tcp, host, port, true);
-        } catch (IOException | RuntimeException e) {
-            tcp.close();
-            throw e;
+        List<InetAddress> addresses = resolve(host);
+        IOException failure = null;
+        for (InetAddress address : addresses) {
+            Socket tcp = new Socket(Proxy.NO_PROXY);
+            try {
+                // One wait for the whole host, however many addresses it has.
+                tcp.connect(new InetSocketAddress(address, port), CONNECT_MS / addresses.size());
+                tcp.setSoTimeout(CONNECT_MS);
+                return (SSLSocket) factory.createSocket(tcp, host, port, true);
+            } catch (IOException e) {
+                tcp.close();
+                failure = e;
+            }
         }
+        throw failure != null ? failure : new UnknownHostException(host);
     }
 
     private JSObject peek(String host, int port) throws Exception {
@@ -443,7 +441,6 @@ public class NodeHttpPlugin extends Plugin {
             der = capture.leaf;
             trusted = false;
         }
-        return new JSObject().put("der", Base64.encodeToString(der, Base64.NO_WRAP))
-                .put("sha256", fingerprint(der)).put("trustedBySystem", trusted);
+        return new JSObject().put("sha256", fingerprint(der)).put("trustedBySystem", trusted);
     }
 }
