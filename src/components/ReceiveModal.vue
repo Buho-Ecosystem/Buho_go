@@ -1573,12 +1573,10 @@ export default {
       this.nodeReceiveLimit = null;
       if (!open || this.walletStore.activeWalletType !== 'lnd') return;
       const id = this.walletStore.activeWalletId;
-      try {
-        const provider = await this.walletStore.ensureLndConnected(id);
-        const limits = await provider.channelLimits();
-        if (read === this.nodeLimitRead && this.walletStore.activeWalletId === id)
-          this.nodeReceiveLimit = limits?.receive ?? null;
-      } catch { /* Invoice creation checks again and reports a connection error. */ }
+      // No answer is no limit: making the invoice checks again and names the problem.
+      const limits = await this.walletStore.nodePaymentLimits(id);
+      if (read === this.nodeLimitRead && this.walletStore.activeWalletId === id)
+        this.nodeReceiveLimit = limits?.receive ?? null;
     },
     async createInvoice() {
       if (!this.isValidAmount) return;

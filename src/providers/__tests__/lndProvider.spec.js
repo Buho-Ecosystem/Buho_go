@@ -170,10 +170,10 @@ test('pay and recover only on verified hash, amount and proof; an ambiguous resp
   await assert.rejects(provider.payInvoice({
     invoice: invoiceFor(21, { paymentHash }), amountSats: 20, feeLimitSats: 3,
   }), {code: 'NODE_INVALID_AMOUNT', neverSent: true});
-  await assert.rejects(pay(), {code: 'NODE_FEE_LIMIT_CHANGED', neverSent: true});
+  await assert.rejects(pay(), {code: 'NODE_INVALID_AMOUNT', neverSent: true}, 'never without a fee limit');
   assert.equal(posts.length, 0);
   config.expiresAt = Date.now() - 1;
-  await assert.rejects(pay(3), /NODE_ACCESS_DENIED/);
+  await assert.rejects(pay(3), {code: 'NODE_KEY_EXPIRED', rejectedBeforeDispatch: true});
   assert.equal(posts.length, 0);
   delete config.expiresAt;
   replies = [duplicate, stream(settled)];

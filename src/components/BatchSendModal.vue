@@ -1551,21 +1551,11 @@ async function startBatch() {
         let payment
         // Handle Spark address type (only works with Spark wallet)
         if (addressType === 'spark') {
-          if (walletType !== WALLET_TYPES.SPARK) {
-            result.status = 'skipped'
-            result.error = t('Requires Spark')
-          } else {
-            payment = await provider.transferToSparkAddress(address, result.amount, { idempotencyKey: hand.key })
-          }
+          payment = await provider.transferToSparkAddress(address, result.amount, { idempotencyKey: hand.key })
         }
         // Handle Arkade address type (only works with Arkade wallet)
         else if (addressType === 'arkade') {
-          if (walletType !== WALLET_TYPES.ARKADE) {
-            result.status = 'skipped'
-            result.error = t('Requires Arkade')
-          } else {
-            payment = await provider.transferToArkadeAddress({ arkadeAddress: address, amount: result.amount })
-          }
+          payment = await provider.transferToArkadeAddress({ arkadeAddress: address, amount: result.amount })
         }
         // Handle Lightning address type
         else if (addressType === 'lightning') {
@@ -1594,29 +1584,24 @@ async function startBatch() {
         }
         // Handle addresses paid on-chain (only works with Spark wallet)
         else if (isPaidOnchain(addressType)) {
-          if (walletType !== WALLET_TYPES.SPARK) {
-            result.status = 'skipped'
-            result.error = t('Requires Spark')
-          } else {
-            // An on-chain send from Spark is a withdrawal request, submitted
-            // at medium speed (batch rows have no fee picker) with the quote
-            // the review showed: the wallet refuses a fee above it, so what
-            // was confirmed is the most that is paid. The fee rides on top so
-            // the recipient gets the row's amount.
-            const quote = result.feeQuote
-            if (!quote?.feeQuoteId) {
-              throw new Error('No withdrawal fee quote available right now. Please try again.')
-            }
-            payment = await provider.withdrawToL1({
-              amountSats: result.amount,
-              destinationAddress: address,
-              speed: 'medium',
-              feeQuoteId: quote.feeQuoteId,
-              feeAmountSats: quote.totalFee,
-              deductFeeFromWithdrawalAmount: false,
-              idempotencyKey: hand.key
-            })
+          // An on-chain send from Spark is a withdrawal request, submitted
+          // at medium speed (batch rows have no fee picker) with the quote
+          // the review showed: the wallet refuses a fee above it, so what
+          // was confirmed is the most that is paid. The fee rides on top so
+          // the recipient gets the row's amount.
+          const quote = result.feeQuote
+          if (!quote?.feeQuoteId) {
+            throw new Error('No withdrawal fee quote available right now. Please try again.')
           }
+          payment = await provider.withdrawToL1({
+            amountSats: result.amount,
+            destinationAddress: address,
+            speed: 'medium',
+            feeQuoteId: quote.feeQuoteId,
+            feeAmountSats: quote.totalFee,
+            deductFeeFromWithdrawalAmount: false,
+            idempotencyKey: hand.key
+          })
         }
         // Handle LNURL static pay link. Resolve it to a BOLT11 invoice first —
         // this honors fixed-amount links (overriding the batch amount) and the
@@ -1640,8 +1625,7 @@ async function startBatch() {
             payment = await provider.payInvoice(walletType === WALLET_TYPES.SPARK ? { invoice, idempotencyKey: hand.key } : { invoice })
           }
         } else {
-          result.status = 'skipped'
-          result.error = t('Unknown type')
+          throw new Error('Unsupported address type')
         }
         // A pending result was accepted by the wallet: the row counts as sent,
         // as in a single send, and trackedSend keeps its record until settlement.

@@ -9,11 +9,12 @@ export function bytesHex(bytes) {
   return Array.from(bytes, (octet) => octet.toString(16).padStart(2, '0')).join('');
 }
 
+/** Base64 with its padding; `url` for the URL-safe alphabet. */
 export function toBase64(bytes, url = false) {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
   const encoded = btoa(binary);
-  return url ? encoded.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : encoded;
+  return url ? encoded.replace(/\+/g, '-').replace(/\//g, '_') : encoded;
 }
 
 export function fromBase64(value) {

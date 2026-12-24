@@ -14,6 +14,8 @@ export function invoiceRow(row) {
   return {
     id: nodeRowId('receive', hash),
     paymentHash: hash,
+    // The Receive sheet knows its invoice by the hash alone (services/paymentReceipts).
+    aliases: [hash],
     type: 'receive',
     amount: safeAmount(row.state === 'SETTLED' ? row.amt_paid_sat : row.value),
     fee: 0,

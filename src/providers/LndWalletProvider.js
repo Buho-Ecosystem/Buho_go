@@ -6,7 +6,6 @@ import { nodeAuthority } from '../utils/lndConnect.js';
 import { verifiedPreimage, hashHex, hexBytes, safeAmount, toBase64 } from '../utils/lndCodec.js';
 import { invoiceMsat, invoiceSats } from '../utils/lightningInvoice.js';
 import { nodeHistory, invoiceRow, nodeRowId, outgoingRow, paymentAmounts } from '../utils/lndHistory.js';
-import { lndFeeLimit } from '../utils/payingWallets.js';
 import { canReadNodeChannels, nodeChannelList, channelSummary, maxNodePayment } from '../utils/nodeChannels.js';
 import { lndAccess } from '../utils/lndMacaroon.js';
 import { PAYMENT_FAILED, unconfirmedPayment } from '../utils/paymentOutcome.js';
@@ -27,7 +26,7 @@ function transportFailure(error, trust) {
 
 // Failures that change what the wallet can do until the owner acts or the node is back.
 const KEY_OR_CERTIFICATE = new Set(['NODE_TLS_ERROR', 'NODE_CERT_CHANGED', 'NODE_ACCESS_DENIED']);
-const CONNECTION_SIGNALS = new Set([...KEY_OR_CERTIFICATE, 'NODE_TIMEOUT', 'NODE_NETWORK_ERROR', 'NODE_UNREACHABLE']);
+const CONNECTION_SIGNALS = new Set([...KEY_OR_CERTIFICATE, 'NODE_TIMEOUT', 'NODE_NETWORK_ERROR']);
 
 // Convert a node error to a fixed code. Node-supplied text can echo the original request.
 function rpcFailure(status, detail) {
@@ -94,10 +93,11 @@ export class LndWalletProvider extends WalletProvider {
     return 'lnd';
   }
   async rpc(path, { body, streamed = false, unauthenticated = false, timeoutMs = 10000, longRunning = false } = {}) {
-    if (!unauthenticated && !this.#key) throw failure('NODE_RECONNECT');
+    const refused = (code) => Object.assign(failure(code), { rejectedBeforeDispatch: true });
+    if (!unauthenticated && !this.#key) throw refused('NODE_RECONNECT');
     if (!unauthenticated && this.walletData.expiresAt != null && Date.now() >= this.walletData.expiresAt) {
       this.onConnectionError?.('NODE_KEY_EXPIRED');
-      throw failure('NODE_KEY_EXPIRED');
+      throw refused('NODE_KEY_EXPIRED');
     }
     const headers = { accept: 'application/json' };
     if (!unauthenticated) headers['grpc-metadata-macaroon'] = this.#key;
@@ -224,22 +224,19 @@ export class LndWalletProvider extends WalletProvider {
     const amount = fixed || safeAmount(amountSats);
     if (!amount || (fixed && amountSats != null && fixed !== safeAmount(amountSats)))
       throw Object.assign(failure('NODE_INVALID_AMOUNT'), { neverSent: true });
-    const fee = lndFeeLimit(amount);
-    if (feeLimitSats == null || safeAmount(feeLimitSats) < fee) {
-      throw Object.assign(failure('NODE_FEE_LIMIT_CHANGED'), { neverSent: true });
-    }
+    // The limit the person was shown is the limit the node is held to. Without
+    // one the node would apply its own.
+    if (!Number.isSafeInteger(feeLimitSats) || feeLimitSats < 0)
+      throw Object.assign(failure('NODE_INVALID_AMOUNT'), { neverSent: true });
     const body = {
       payment_request: invoice,
-      fee_limit_sat: String(fee),
+      fee_limit_sat: String(feeLimitSats),
       timeout_seconds: 60,
       max_parts: 16,
       no_inflight_updates: true,
     };
     if (!fixed) body.amt = String(amount);
     const expectedMsat = fixed ? BigInt(safeAmount(invoiceMsat(decoded))) : BigInt(amount) * 1000n;
-    if (!this.#key) throw failure('NODE_RECONNECT');
-    if (this.walletData.expiresAt != null && Date.now() >= this.walletData.expiresAt)
-      throw failure('NODE_ACCESS_DENIED');
     try { await this.checkLimit('send', amount); }
     catch (error) { throw Object.assign(error, {neverSent:true}); }
     let result;
@@ -247,7 +244,7 @@ export class LndWalletProvider extends WalletProvider {
       const record = await this.rpc('/v2/router/send', { body, streamed: true, timeoutMs: NODE_SEND_DEADLINE_MS, longRunning: true });
       result = await paymentResult(record, hash, expectedMsat);
     } catch (error) {
-      if (error.rejectedBeforeDispatch || error.code === 'NODE_RECONNECT') throw error;
+      if (error.rejectedBeforeDispatch) throw error;
       if (error.code !== 'NODE_ALREADY_SENT')
         throw unconfirmedPayment('Payment not confirmed', { paymentHash: hash });
       try {
@@ -286,6 +283,7 @@ export class LndWalletProvider extends WalletProvider {
       return {
         paid: row.state === 'SETTLED',
         paymentHash: hash,
+        transactionId: nodeRowId('receive', hash),
         amount: safeAmount(row.amt_paid_sat),
         preimage,
         settledAt: safeAmount(row.settle_date),
@@ -351,8 +349,7 @@ export class LndWalletProvider extends WalletProvider {
     }
   }
   trackPath(hash) {
-    // The REST gateway accepts the URL-safe alphabet and requires the padding.
-    const encoded = toBase64(hexBytes(hash)).replace(/\+/g, '-').replace(/\//g, '_');
-    return '/v2/router/track/' + encodeURIComponent(encoded);
+    // The REST gateway takes the URL-safe alphabet, with its padding.
+    return '/v2/router/track/' + encodeURIComponent(toBase64(hexBytes(hash), true));
   }
 }

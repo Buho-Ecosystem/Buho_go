@@ -4680,6 +4680,18 @@ export const useWalletStore = defineStore('wallet', {
       };
     },
 
+    /** Pay a purchase's invoice from a node, through the one tracked send. */
+    async payLndPurchase(walletId, invoice, amountSats) {
+      const payment = { invoice };
+      const facts = readInvoice(invoice);
+      if (!facts?.paymentHash) throw Object.assign(new Error('NODE_INVALID_INVOICE'), { code: 'NODE_INVALID_INVOICE', neverSent: true });
+      const send = describeSend({ walletId, walletType:'lnd', payment, invoice:facts, amountSats, context:'purchase' });
+      return this.trackedSend(send, async () => {
+        const provider = await this.ensureLndConnected(walletId);
+        return provider.payInvoice({ invoice, amountSats, feeLimitSats:unquotedFeeLimitSats(amountSats, 'lnd') });
+      });
+    },
+
     /**
      * Create a bolt11 invoice on one specific wallet (createInvoiceDetailsOnWallet,
      * the invoice text only).
@@ -4689,17 +4701,6 @@ export const useWalletStore = defineStore('wallet', {
      * @param {string} [description]
      * @returns {Promise<string>} bolt11
      */
-    async payLndPurchase(walletId, invoice, amountSats) {
-      const payment = { invoice };
-      const facts = readInvoice(invoice);
-      if (!facts?.paymentHash) throw new Error('NODE_INVALID_INVOICE');
-      const send = describeSend({ walletId, walletType:'lnd', payment, invoice:facts, amountSats, context:'purchase' });
-      return this.trackedSend(send, async () => {
-        const provider = await this.ensureLndConnected(walletId);
-        return provider.payInvoice({ invoice, amountSats, feeLimitSats:unquotedFeeLimitSats(amountSats, 'lnd') });
-      });
-    },
-
     async createInvoiceOnWallet(walletId, amountSats, description = '') {
       return (await this.createInvoiceDetailsOnWallet(walletId, amountSats, description)).paymentRequest;
     },
