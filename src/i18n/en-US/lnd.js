@@ -29,7 +29,6 @@ export default {
   "Receive payments": "Receive payments",
   "Send payments": "Send payments",
   "Manage the node": "Manage the node",
-  "This key can also manage the node. It stays in secure storage on this phone.": "This key can also manage the node. It stays in secure storage on this phone.",
   "This key does not share the balance.": "This key does not share the balance.",
   "This wallet is view only.": "This wallet is view only.",
   "This wallet receives only.": "This wallet receives only.",
@@ -98,9 +97,14 @@ export default {
   "The address and the port field name different ports": "The address and the port field name different ports",
   "Your node sent an answer BuhoGO cannot read": "Your node sent an answer BuhoGO cannot read",
   "If you made a key just for BuhoGO, delete it on your node.": "If you made a key just for BuhoGO, delete it on your node.",
-  "The fee limit changed. Review the payment again.": "The fee limit changed. Review the payment again.",
   "The amount does not match the invoice.": "The amount does not match the invoice.",
   "Check the payment request.": "Check the payment request.",
   "Peer ID copied": "Peer ID copied",
-  "Transaction ID copied": "Transaction ID copied"
+  "Transaction ID copied": "Transaction ID copied",
+  "This phone could not open its secure storage. Try again.": "This phone could not open its secure storage. Try again.",
+  "This phone couldn't save the payment, so nothing was sent. Free up some storage, then try again.": "This phone couldn't save the payment, so nothing was sent. Free up some storage, then try again.",
+  "This command shows it on your node.": "This command shows it on your node.",
+  "Run it on your node. Then choose Enter details by hand and paste the key it prints.": "Run it on your node. Then choose Enter details by hand and paste the key it prints.",
+  "Anyone with this key can spend the Bitcoin on your node. It stays in secure storage on this phone.": "Anyone with this key can spend the Bitcoin on your node. It stays in secure storage on this phone.",
+  "Anyone with this key can spend the Bitcoin on your node and manage it. It stays in secure storage on this phone.": "Anyone with this key can spend the Bitcoin on your node and manage it. It stays in secure storage on this phone."
 };

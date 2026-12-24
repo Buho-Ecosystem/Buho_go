@@ -40,15 +40,20 @@
         </template>
         <template v-else-if="step === 'help'">
           <p class="iform-hint">{{ $t('A full-access key can also manage your node. An invoice key can receive payments. You can make a pay-and-receive key with this command.') }}</p>
-          <div class="iform-group"><code class="node-command">{{ command }}</code>
-            <button class="iform-secondary" type="button" @click="copyCommand">{{ $t(copied ? 'Copied' : 'Copy command') }}</button>
+          <div class="iform-group"><code class="node-command">{{ keyCommand }}</code>
+            <button class="iform-secondary" type="button" @click="copyCommand(keyCommand)">{{ $t(copied ? 'Copied' : 'Copy command') }}</button>
           </div>
+          <p class="iform-hint">{{ $t('Run it on your node. Then choose Enter details by hand and paste the key it prints.') }}</p>
         </template>
         <template v-else-if="step === 'fingerprint'">
           <template v-if="previousFingerprint && previousFingerprint !== fingerprint"><p class="iform-seclabel">{{ $t('Previous certificate fingerprint') }}</p>
             <code class="node-command">{{ previousFingerprint.match(/../g)?.join(':').toUpperCase() }}</code></template>
           <p class="iform-seclabel">{{ $t('Certificate fingerprint') }}</p>
           <code class="node-command">{{ fingerprint?.match(/../g)?.join(':').toUpperCase() }}</code>
+          <p class="iform-hint">{{ $t('This command shows it on your node.') }}</p>
+          <div class="iform-group"><code class="node-command">{{ fingerprintCommand }}</code>
+            <button class="iform-secondary" type="button" @click="copyCommand(fingerprintCommand)">{{ $t(copied ? 'Copied' : 'Copy command') }}</button>
+          </div>
         </template>
         <template v-else-if="step === 'found' || step === 'insufficient'">
           <div v-if="step === 'found'" class="iform-group">
@@ -94,6 +99,7 @@ import { lndAttention } from '../utils/lndAttention.js';
 import { importSensitive } from '../utils/sensitiveClipboard.js';
 import { writeClipboardCrossPlatform } from '../utils/shopClipboard.js';
 import { peekCertificate } from '../services/nodeHttp.js';
+import { takeNodeConnection } from '../services/nodeConnectionIntake.js';
 import { LndWalletProvider } from '../providers/LndWalletProvider.js';
 
 const { proxy } = getCurrentInstance();
@@ -102,11 +108,17 @@ const entry = connectWallet('lnd'), replaceId = typeof route.query.wallet === 's
 const step = ref(Capacitor.isNativePlatform() ? 'code' : 'web');
 const previousFingerprint = ref('');
 const oldWallet = computed(() => wallet.wallets.find(w => w.id === replaceId && w.type === 'lnd'));
-onMounted(() => { if (replaceId && !oldWallet.value) router.replace('/settings'); });
+onMounted(() => {
+  // Taken on the web too, where it cannot be used: the key does not stay behind.
+  const code = takeNodeConnection();
+  if (replaceId && !oldWallet.value) router.replace('/settings');
+  else if (code && step.value === 'code') scan(code);
+});
 const form = reactive({ host: '', port: '8080', macaroon: '', certificate: '' });
 const parsed = shallowRef(null), fingerprint = ref(''), approvedPin = ref(null), name = ref(''), network = ref(''), balance = ref(null);
 const scanning = ref(false), busy = ref(false), error = ref(''), copied = ref(false);
-const command = 'lncli bakemacaroon info:read offchain:read offchain:write invoices:read invoices:write';
+const keyCommand = 'lncli bakemacaroon info:read offchain:read offchain:write invoices:read invoices:write';
+const fingerprintCommand = 'openssl x509 -noout -fingerprint -sha256 -in ~/.lnd/tls.cert';
 let generation = 0, probe;
 const isConnect = computed(() => ['code', 'manual'].includes(step.value));
 // Beta belongs to connecting a node, not to changing the key of one already in use.
@@ -135,7 +147,8 @@ const disabled = computed(() => (step.value === 'code' && !parsed.value) ||
   (step.value === 'manual' && !(form.host && form.port && form.macaroon)) || (step.value === 'found' && !name.value));
 const accessHint = computed(() => {
   const access = lndAccess(parsed.value?.permissions);
-  if (access.manage) return 'This key can also manage the node. It stays in secure storage on this phone.';
+  if (access.manage) return 'Anyone with this key can spend the Bitcoin on your node and manage it. It stays in secure storage on this phone.';
+  if (parsed.value?.permissions.includes('offchain:write')) return 'Anyone with this key can spend the Bitcoin on your node. It stays in secure storage on this phone.';
   if (!access.balance) return 'This key does not share the balance.';
   if (!access.send && !access.receive) return 'This wallet is view only.';
   if (!access.send) return 'This wallet receives only.';
@@ -143,7 +156,7 @@ const accessHint = computed(() => {
 });
 function clear() {
   generation++; probe?.disconnect(); probe = null; parsed.value = null; fingerprint.value = ''; previousFingerprint.value = ''; approvedPin.value = null;
-  balance.value = null; network.value = ''; form.macaroon = ''; form.certificate = ''; error.value = '';
+  balance.value = null; network.value = ''; form.macaroon = ''; form.certificate = ''; error.value = ''; copied.value = false;
 }
 function manual() { clear(); step.value = 'manual'; }
 function back() {
@@ -181,7 +194,7 @@ async function keyFile(event) {
     if (current()) form.macaroon = key;
   });
 }
-async function copyCommand() {
+async function copyCommand(command) {
   try { await writeClipboardCrossPlatform(command); copied.value = true; } catch { copied.value = false; }
 }
 async function next() {

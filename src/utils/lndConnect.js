@@ -5,6 +5,9 @@ function invalid() {
   throw new Error('NODE_INVALID_CONNECTION');
 }
 
+/** Whether a text is a node's connection code, valid or not. */
+export const looksLikeNodeConnection = (raw) => typeof raw === 'string' && /^\s*lndconnect:\/\//i.test(raw);
+
 export function nodeAuthority(host, port) {
   if (
     typeof host !== 'string' ||

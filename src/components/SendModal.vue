@@ -372,7 +372,9 @@
 import { isAddressRequest, parseAddressRequest } from '../utils/lud23.js';
 import { offerAddressRequest } from '../services/addressRequestIntake.js';
 import { offerNwcConnection } from '../services/nwcConnectionIntake.js';
+import { offerNodeConnection } from '../services/nodeConnectionIntake.js';
 import { looksLikeNwcConnection } from '../utils/nwcConnection.js';
+import { looksLikeNodeConnection } from '../utils/lndConnect.js';
 import { Capacitor } from '@capacitor/core';
 import QrScanSheet from './QrScanSheet.vue';
 import { useAddressBookStore } from '../stores/addressBook';
@@ -512,7 +514,7 @@ export default {
       if (!raw) return null;
       if (isAddressRequest(raw)) return 'address_request';
       // A wallet's connection, not a payment: it adds that wallet.
-      if (looksLikeNwcConnection(raw)) return 'wallet_connection';
+      if (looksLikeNwcConnection(raw) || looksLikeNodeConnection(raw)) return 'wallet_connection';
       const lower = raw.toLowerCase();
 
       // BIP21 first — bitcoin:<addr>?... is structurally distinct and
@@ -984,7 +986,7 @@ export default {
         }
         // A wallet's connection goes to the connect sheet; its secret does
         // not stay in this field.
-        if (offerNwcConnection(inputData, this.$router)) {
+        if (offerNwcConnection(inputData, this.$router) || offerNodeConnection(inputData, this.$router)) {
           this.manualInput = ''; this.show = false; this.isProcessing = false; return;
         }
         let trimmedData = inputData.trim();

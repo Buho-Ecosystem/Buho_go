@@ -29,7 +29,6 @@ export default {
   "Receive payments": "Recibir pagos",
   "Send payments": "Enviar pagos",
   "Manage the node": "Administrar el nodo",
-  "This key can also manage the node. It stays in secure storage on this phone.": "Esta clave también permite administrar el nodo. Se guarda en el almacenamiento seguro de este teléfono.",
   "This key does not share the balance.": "Esta clave no permite consultar el saldo.",
   "This wallet is view only.": "Esta cartera es de solo lectura.",
   "This wallet receives only.": "Esta cartera solo permite recibir pagos.",
@@ -98,9 +97,14 @@ export default {
   "The address and the port field name different ports": "La dirección y el campo de puerto indican puertos distintos",
   "Your node sent an answer BuhoGO cannot read": "Tu nodo envió una respuesta que BuhoGO no puede leer",
   "If you made a key just for BuhoGO, delete it on your node.": "Si creaste una clave solo para BuhoGO, bórrala en tu nodo.",
-  "The fee limit changed. Review the payment again.": "El límite de comisión cambió. Revisa el pago de nuevo.",
   "The amount does not match the invoice.": "El importe no coincide con la factura.",
   "Check the payment request.": "Revisa la solicitud de pago.",
   "Peer ID copied": "ID del par copiado",
-  "Transaction ID copied": "ID de transacción copiado"
+  "Transaction ID copied": "ID de transacción copiado",
+  "This phone could not open its secure storage. Try again.": "Este teléfono no pudo abrir su almacenamiento seguro. Inténtalo de nuevo.",
+  "This phone couldn't save the payment, so nothing was sent. Free up some storage, then try again.": "Este teléfono no pudo guardar el pago, así que no se envió nada. Libera algo de espacio e inténtalo de nuevo.",
+  "This command shows it on your node.": "Este comando la muestra en tu nodo.",
+  "Run it on your node. Then choose Enter details by hand and paste the key it prints.": "Ejecútalo en tu nodo. Luego elige «Introducir los datos a mano» y pega la clave que muestra.",
+  "Anyone with this key can spend the Bitcoin on your node. It stays in secure storage on this phone.": "Quien tenga esta clave puede gastar los Bitcoin de tu nodo. Se guarda en el almacenamiento seguro de este teléfono.",
+  "Anyone with this key can spend the Bitcoin on your node and manage it. It stays in secure storage on this phone.": "Quien tenga esta clave puede gastar los Bitcoin de tu nodo y administrarlo. Se guarda en el almacenamiento seguro de este teléfono."
 };

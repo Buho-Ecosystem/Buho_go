@@ -29,7 +29,6 @@ export default {
   "Receive payments": "Zahlungen empfangen",
   "Send payments": "Zahlungen senden",
   "Manage the node": "Node verwalten",
-  "This key can also manage the node. It stays in secure storage on this phone.": "Dieser Schlüssel kann auch den Node verwalten. Er bleibt im sicheren Speicher dieses Telefons.",
   "This key does not share the balance.": "Dieser Schlüssel gibt das Guthaben nicht frei.",
   "This wallet is view only.": "Diese Wallet erlaubt nur das Ansehen.",
   "This wallet receives only.": "Diese Wallet kann nur Zahlungen empfangen.",
@@ -98,9 +97,14 @@ export default {
   "The address and the port field name different ports": "Adresse und Port-Feld nennen verschiedene Ports",
   "Your node sent an answer BuhoGO cannot read": "Dein Node hat eine Antwort gesendet, die BuhoGO nicht lesen kann",
   "If you made a key just for BuhoGO, delete it on your node.": "Wenn du einen Schlüssel nur für BuhoGO erstellt hast, lösche ihn auf deinem Node.",
-  "The fee limit changed. Review the payment again.": "Das Gebührenlimit hat sich geändert. Prüfe die Zahlung noch einmal.",
   "The amount does not match the invoice.": "Der Betrag passt nicht zur Rechnung.",
   "Check the payment request.": "Prüfe die Zahlungsanforderung.",
   "Peer ID copied": "Peer-ID kopiert",
-  "Transaction ID copied": "Transaktions-ID kopiert"
+  "Transaction ID copied": "Transaktions-ID kopiert",
+  "This phone could not open its secure storage. Try again.": "Dieses Telefon konnte seinen sicheren Speicher nicht öffnen. Versuche es erneut.",
+  "This phone couldn't save the payment, so nothing was sent. Free up some storage, then try again.": "Dieses Telefon konnte die Zahlung nicht speichern, deshalb wurde nichts gesendet. Schaffe etwas Speicherplatz und versuche es erneut.",
+  "This command shows it on your node.": "Dieser Befehl zeigt ihn auf deinem Node an.",
+  "Run it on your node. Then choose Enter details by hand and paste the key it prints.": "Führe ihn auf deinem Node aus. Wähle dann „Daten von Hand eingeben“ und füge den ausgegebenen Schlüssel ein.",
+  "Anyone with this key can spend the Bitcoin on your node. It stays in secure storage on this phone.": "Wer diesen Schlüssel hat, kann die Bitcoin auf deinem Node ausgeben. Er bleibt im sicheren Speicher dieses Telefons.",
+  "Anyone with this key can spend the Bitcoin on your node and manage it. It stays in secure storage on this phone.": "Wer diesen Schlüssel hat, kann die Bitcoin auf deinem Node ausgeben und ihn verwalten. Er bleibt im sicheren Speicher dieses Telefons."
 };
