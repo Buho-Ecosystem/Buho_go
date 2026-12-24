@@ -1045,18 +1045,28 @@ export default {
       return [this.payAgainTarget?.address, meta?.recipientAddress, meta?.payLink].filter(Boolean);
     },
 
+    // An on-chain payment keeps no address of its own here: it may have been
+    // one order's. The wallet's record still says where the money went.
+    paidAddress() {
+      return this.getCounterpartyAddress()
+        || (this.transaction?.type === 'outgoing' && this.transaction.destinationAddress) || null;
+    },
+
     // The receipt describes the historical payment. The summary checks
     // the actual repeat target, which can be a separate reusable pay link.
     counterpartyCheck() {
-      const address = this.getCounterpartyAddress();
+      const address = this.paidAddress;
       return isRawPaymentIdentifier(address) ? address : '';
     },
 
     counterpartyAddressDisplay() {
-      const address = this.getCounterpartyAddress();
+      const address = this.paidAddress;
       if (!address) return '';
       if (isLnurl(address)) return serviceAddressLine(address, this.$t);
-      return this.counterpartyCheck ? this.$t('Bitcoin payment') : address;
+      if (!this.counterpartyCheck) return address;
+      // Nothing to read in the address itself: the person it belongs to, when known.
+      const name = this.assignedContact?.name;
+      return name && !isRawPaymentIdentifier(name) ? name : this.$t('Bitcoin payment');
     },
 
     recipientPaymentsName() {
@@ -1325,7 +1335,8 @@ export default {
       const wallet = this.$route.query.wallet || this.metadataWalletId;
       const query = { action: 'create-contact', transaction: this.transaction.id, wallet };
       // On a receive, lnaddress is our own receiving address, not the sender.
-      const address = this.transaction.type === 'outgoing' ? this.getCounterpartyAddress() : null;
+      // What Pay again may pay is a lasting address, so it can be saved too.
+      const address = this.transaction.type === 'outgoing' ? this.getCounterpartyAddress() || this.payAgainTarget?.address : null;
       if (address) query.address = address;
       this.showContactPicker = false;
       this.$router.push({ path: '/address-book', query });

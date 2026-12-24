@@ -657,7 +657,7 @@ import { ref, computed, watch, nextTick, getCurrentInstance } from 'vue'
 import { normalizePaymentAmountInput, formatPaymentAmountDraft } from '../utils/paymentAmountInput.js'
 import { approximately, formatNumber, formatPaymentAmount, fiatDecimals } from '../utils/amountFormatting.js'
 import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, feeReserveSats, paymentFeeText, paymentTotalText } from '../utils/payingWallets.js'
-import { canWalletPay } from '../utils/walletCapabilities'
+import { canWalletPay, isPaidOnchain } from '../utils/walletCapabilities'
 import { useQuasar } from 'quasar'
 import { useWalletStore } from '../stores/wallet'
 import { fiatRatesService } from '../utils/fiatRates.js'
@@ -793,11 +793,11 @@ const filteredContacts = computed(() => {
 })
 
 const hasBitcoinSelected = computed(() => {
-  return selectedContacts.value.some(c => c.addressType === 'bitcoin')
+  return selectedContacts.value.some(c => isPaidOnchain(c.addressType))
 })
 
 const hasSparkOnlySelected = computed(() => {
-  return selectedContacts.value.some(c => c.addressType === 'spark' || c.addressType === 'bitcoin')
+  return selectedContacts.value.some(c => c.addressType === 'spark' || isPaidOnchain(c.addressType))
 })
 
 // ─────────────────────────────────────────────────────────────
@@ -911,7 +911,7 @@ function rowCost(contact) {
   const type = contact.addressType || 'lightning'
   if (isSparkPayer()) {
     if (type === 'spark') return { kind: 'free', sats: 0 }
-    if (type === 'bitcoin') {
+    if (isPaidOnchain(type)) {
       const entry = onchainQuotes.value[quoteKey(contact)]
       if (entry?.status === 'ready') return { kind: 'exact', sats: entry.quote.totalFee }
       return { kind: entry?.status === 'failed' ? 'failed' : 'loading', sats: null }
@@ -1130,7 +1130,7 @@ function canSelectContact(contact) {
     return false
   }
   // Bitcoin and Spark contacts only available with Spark wallet
-  if ((contact.addressType === 'bitcoin' || contact.addressType === 'spark') && !isSparkWallet.value) {
+  if ((isPaidOnchain(contact.addressType) || contact.addressType === 'spark') && !isSparkWallet.value) {
     return false
   }
   // ark1 contacts only payable with an Arkade wallet
@@ -1260,7 +1260,7 @@ function nextStep() {
  */
 async function loadOnchainQuotes() {
   const run = ++quoteRun
-  const rows = isSparkPayer() ? selectedContacts.value.filter(contact => contact.addressType === 'bitcoin') : []
+  const rows = isSparkPayer() ? selectedContacts.value.filter(contact => isPaidOnchain(contact.addressType)) : []
   onchainQuotes.value = Object.fromEntries(rows.map(contact => [quoteKey(contact), { status: 'loading', quote: null }]))
   for (const contact of rows) {
     const key = quoteKey(contact)
@@ -1394,7 +1394,7 @@ function getActiveWalletType() {
 }
 
 /** The field of a payment that names a batch row's recipient, by its address type (utils/openSends.sendTargetOf). */
-const BATCH_TARGET_FIELD = Object.freeze({ spark: 'sparkAddress', arkade: 'arkadeAddress', lightning: 'lightningAddress', bitcoin: 'bitcoinAddress', lnurl: 'lnurl' })
+const BATCH_TARGET_FIELD = Object.freeze({ spark: 'sparkAddress', arkade: 'arkadeAddress', lightning: 'lightningAddress', bitcoin: 'bitcoinAddress', silent_payment: 'bitcoinAddress', lnurl: 'lnurl' })
 
 /**
  * Payments from the active NWC wallet, over its one relay connection: every
@@ -1576,8 +1576,8 @@ async function startBatch() {
             throw new Error('Unsupported wallet type')
           }
         }
-        // Handle Bitcoin address type (only works with Spark wallet)
-        else if (addressType === 'bitcoin') {
+        // Handle addresses paid on-chain (only works with Spark wallet)
+        else if (isPaidOnchain(addressType)) {
           if (walletType !== WALLET_TYPES.SPARK) {
             result.status = 'skipped'
             result.error = t('Requires Spark')
