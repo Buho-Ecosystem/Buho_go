@@ -74,7 +74,7 @@
                 </template>
                 <Icon icon="tabler:chevron-right" width="18" height="18" class="iform-line-chevron" />
               </button>
-              <button v-if="draft.destination?.kind === 'bitcoin'" type="button" class="iform-line" @click="push('speed')">
+              <button v-if="paysOnchain" type="button" class="iform-line" @click="push('speed')">
                 <span class="iform-line-label">{{ $t('Arrives') }}</span>
                 <span class="iform-line-value">{{ speedLabel(draft.feeSpeed) }}</span>
                 <Icon icon="tabler:chevron-right" width="18" height="18" class="iform-line-chevron" />
@@ -263,6 +263,7 @@ import { keypadSats } from '../../utils/amountKeypad.js';
 import { fetchAddressPayRequest, lightningAddressUrl, payRequestLimits } from '../../utils/lnurlPay.js';
 import { readPayerRequest } from '../../utils/lud18.js';
 import { readClipboardCrossPlatform } from '../../utils/shopClipboard.js';
+import { isPaidOnchain } from '../../utils/walletCapabilities.js';
 import {
   DESTINATION_KIND,
   DESTINATION_PROBLEM,
@@ -270,6 +271,7 @@ import {
   amountLimit,
   amountSats,
   destinationProblem,
+  onchainLimits,
   readDestination,
   routeFor,
   thresholdSuggestions,
@@ -348,9 +350,13 @@ export default {
       if (this.problem) return this.reason(this.problem, this.draft.destination);
       return this.limitProblem ? this.reason(this.limitProblem.reason, this.draft.destination, this.limitProblem.limitSats) : '';
     },
-    /** What the chosen address takes, when it was read in this sheet (pasted or scanned). */
+    /**
+     * What the chosen address takes: on-chain it follows from the address, a
+     * Lightning address says it when it was read in this sheet (pasted or scanned).
+     */
     destinationLimits() {
       const d = this.draft.destination;
+      if (this.paysOnchain) return onchainLimits(d);
       return d?.kind === DESTINATION_KIND.LIGHTNING && this.addressLimits?.address === d.address ? this.addressLimits : null;
     },
     /**
@@ -370,6 +376,10 @@ export default {
     destinationWallet() {
       const d = this.draft.destination;
       return d?.kind === DESTINATION_KIND.WALLET ? this.walletStore.wallets.find((w) => w.id === d.walletId) || null : null;
+    },
+    /** The person picks how fast it arrives, and the fee is quoted. */
+    paysOnchain() {
+      return isPaidOnchain(this.draft.destination?.kind);
     },
     route() {
       return this.wallet ? routeFor(this.wallet.type || 'nwc', this.draft.destination, this.destinationWallet) : null;
@@ -544,7 +554,7 @@ export default {
       return '';
     },
     destinationIcon(destination) {
-      if (destination.kind === DESTINATION_KIND.BITCOIN) return 'tabler:currency-bitcoin';
+      if (isPaidOnchain(destination.kind)) return 'tabler:currency-bitcoin';
       if (destination.kind === DESTINATION_KIND.LIGHTNING) return 'tabler:at';
       return 'tabler:qrcode';
     },

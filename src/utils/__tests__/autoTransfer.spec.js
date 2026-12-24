@@ -1,4 +1,5 @@
 import { FIXED_SPARK_INVOICE } from '../../../scripts/fixtures/sparkRequests.mjs';
+import { SILENT_ADDRESS } from '../../../scripts/fixtures/silentPayments.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { counterpartyError } from '../errorOrigin.js';
@@ -15,6 +16,7 @@ import {
   failureReason,
   normalizeAmount,
   normalizeRule,
+  onchainLimits,
   readDestination,
   routeFor,
   routeReserve,
@@ -291,4 +293,18 @@ test('Home and Recent describe an unknown run without promising a balance or inv
   assert.doesNotMatch(JSON.stringify(copy), /failed|stays|15,962|couldn.t/i);
   assert.equal(statusText(rule, ctx).text, 'Transfer not confirmed');
   assert.equal(eventRow(event, ctx).value, 'Not confirmed');
+});
+
+test('a silent payment address is a destination for a Spark wallet\'s rule, and for no other', () => {
+  const destination = { kind: 'silent_payment', address: SILENT_ADDRESS };
+  assert.deepEqual(readDestination(SILENT_ADDRESS.toUpperCase(), 'spark'), destination);
+  assert.deepEqual(readDestination(`bitcoin:${BTC}?sp=${SILENT_ADDRESS}`, 'spark'), destination, 'over the plain address next to it');
+  assert.deepEqual(readDestination(`bitcoin:${BTC}?sp=${SILENT_ADDRESS}`, 'arkade'), { kind: 'bitcoin', address: BTC });
+  assert.equal(routeFor('spark', destination), ROUTE.BITCOIN);
+  assert.equal(destinationProblem({ source: shop, destination }), null);
+  for (const type of ['nwc', 'lnbits', 'arkade']) {
+    assert.equal(destinationProblem({ source: { id: 'x', type, name: 'X' }, destination }), DESTINATION_PROBLEM.CANNOT_PAY, type);
+  }
+  assert.deepEqual(onchainLimits(destination), { minSats: 330, maxSats: Infinity });
+  assert.equal(onchainLimits({ kind: 'lightning', address: LN }), null);
 });

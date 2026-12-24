@@ -16,11 +16,12 @@
  *
  * The destination is another wallet on this phone or an address. The
  * payment route follows from the two ends, never from a choice the person
- * makes: Spark to Spark is free, a Bitcoin address goes on-chain, anything
- * else pays over Lightning.
+ * makes: Spark to Spark is free, a Bitcoin address or a silent payment
+ * address goes on-chain, anything else pays over Lightning.
  */
 
-import { canWalletPay, canWalletReceiveLightning } from './walletCapabilities.js';
+import { canWalletPay, canWalletReceiveLightning, isPaidOnchain } from './walletCapabilities.js';
+import { bitcoinDustLimit } from './bitcoinDust.js';
 import { FEE_LIMIT_HOLDER, feeLimitHolder } from './payingWallets.js';
 import { classifyDestination, normalizeDestination } from './clipboardSuggestion.js';
 import { isCounterpartyError } from './errorOrigin.js';
@@ -31,6 +32,7 @@ export const DESTINATION_KIND = Object.freeze({
   SPARK: 'spark',
   ARKADE: 'arkade',
   BITCOIN: 'bitcoin',
+  SILENT_PAYMENT: 'silent_payment',
 });
 
 export const ROUTE = Object.freeze({
@@ -88,6 +90,7 @@ const KIND_BY_PAYMENT_TYPE = {
   spark_address: DESTINATION_KIND.SPARK,
   arkade_address: DESTINATION_KIND.ARKADE,
   bitcoin_address: DESTINATION_KIND.BITCOIN,
+  silent_payment: DESTINATION_KIND.SILENT_PAYMENT,
 };
 
 // The payment types canWalletPay understands, per destination kind.
@@ -96,6 +99,7 @@ const PAYMENT_TYPE_BY_KIND = {
   [DESTINATION_KIND.SPARK]: 'spark_address',
   [DESTINATION_KIND.ARKADE]: 'arkade_address',
   [DESTINATION_KIND.BITCOIN]: 'bitcoin_address',
+  [DESTINATION_KIND.SILENT_PAYMENT]: 'silent_payment',
 };
 
 const OLD_PAYOUT_KINDS = {
@@ -175,10 +179,10 @@ export function readDestination(text, walletType) {
 
 /** How a transfer from a wallet of `sourceType` to `destination` travels. */
 export function routeFor(sourceType, destination, destinationWallet = null) {
+  if (isPaidOnchain(destination?.kind)) return ROUTE.BITCOIN;
   switch (destination?.kind) {
     case DESTINATION_KIND.SPARK: return ROUTE.SPARK;
     case DESTINATION_KIND.ARKADE: return ROUTE.ARKADE;
-    case DESTINATION_KIND.BITCOIN: return ROUTE.BITCOIN;
     case DESTINATION_KIND.WALLET:
       return sourceType === 'spark' && destinationWallet?.type === 'spark' ? ROUTE.SPARK : ROUTE.LIGHTNING;
     default: return ROUTE.LIGHTNING;
@@ -249,8 +253,20 @@ export function transferAmount({ balanceSats, thresholdSats, keepSats = 0, route
 }
 
 /**
+ * What an address paid on-chain takes, in the shape amountLimit reads, or
+ * null for any other destination. The network does not carry less than the
+ * address's dust limit; there is no upper end.
+ */
+export function onchainLimits(destination) {
+  return isPaidOnchain(destination?.kind)
+    ? { minSats: bitcoinDustLimit(destination.address), maxSats: Infinity }
+    : null;
+}
+
+/**
  * Where an amount stands against what a destination takes (`{ minSats,
- * maxSats }`, as utils/lnurlPay.js payRequestLimits reads them), or null
+ * maxSats }`, as utils/lnurlPay.js payRequestLimits or onchainLimits read
+ * them), or null
  * when it is within them or they are not known. `amountSats` is what the
  * rule would move, after its fee reserve.
  *   below_minimum  the rule waits for more: nothing is tried, nothing fails

@@ -18,6 +18,7 @@ import { PAY_REQUEST, invoiceFor, lnurlPayWith } from '../../utils/__tests__/lnu
 import * as openSendRules from '../../utils/openSends.js';
 import * as nwcWalletUtils from '../../utils/nwcWallet.js';
 import { loadOpenSends, trackedSendsFor } from './openSendsHarness.js';
+import { SILENT_ADDRESS } from '../../../scripts/fixtures/silentPayments.mjs';
 
 const LN = 'shop@getalby.com';
 const BTC = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
@@ -226,6 +227,51 @@ test('on-chain: the fee is quoted, then the withdrawal includes it', async () =>
   }]);
   assert.match(idempotencyKey, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, 'handed over under the written-down payment\'s key');
   assert.deepEqual(events(aw, id), [['sent', 98_600]], 'what arrives');
+});
+
+test('a silent payment address is paid on-chain like a Bitcoin address, at the rule\'s own speed', async () => {
+  const { aw, id, read, sent, provider, walletStore } = setup({ rule: { destination: { kind: 'silent_payment', address: SILENT_ADDRESS }, feeSpeed: 'high' } });
+  provider.getWithdrawalFeeQuote = async () => ({ medium: { feeQuoteId: 'q1', totalFee: 1_400 }, fast: { feeQuoteId: 'q1', totalFee: 2_000 } });
+  const run = aw.checkAndExecute(id, 100_000, walletStore);
+  read.resolve({ balance: 100_000 });
+  await run;
+  const { idempotencyKey, ...request } = sent[0][1];
+  assert.ok(idempotencyKey);
+  assert.deepEqual(request, {
+    amountSats: 100_000, destinationAddress: SILENT_ADDRESS, speed: 'fast', feeQuoteId: 'q1', feeAmountSats: 2_000, deductFeeFromWithdrawalAmount: true,
+  });
+  assert.deepEqual(events(aw, id), [['sent', 98_000]]);
+});
+
+test('less than an on-chain address takes is a wait, not a failed try, and a quote never asks for less', async () => {
+  // [balance, fee, quoted, what happened]. A silent payment address takes 330 at the least.
+  for (const [balance, fee, quoted, event] of [
+    [1_100, 1_400, [550], ['skipped', 'below_minimum']],
+    [1_100, 800, [550], ['skipped', 'below_minimum']],
+    [1_100, 770, [550], ['sent', 330]],
+  ]) {
+    const { aw, id, read, sent, provider, walletStore } = setup({ rule: { destination: { kind: 'silent_payment', address: SILENT_ADDRESS } } });
+    const asked = [];
+    provider.getWithdrawalFeeQuote = async (amount) => { asked.push(amount); return { medium: { feeQuoteId: 'q1', totalFee: fee } }; };
+    const run = aw.checkAndExecute(id, balance, walletStore);
+    read.resolve({ balance });
+    await run;
+    assert.deepEqual(asked, quoted);
+    assert.deepEqual(events(aw, id), [event]);
+    assert.equal(sent.length, event[0] === 'sent' ? 1 : 0);
+    assert.equal(aw.configs[id].failureStreak, 0, 'never counts towards the pause');
+  }
+  // What the rule keeps leaves less than half the minimum, then less than the minimum itself.
+  for (const [keep, quoted] of [[600, [330]], [900, []]]) {
+    const { aw, id, read, provider, walletStore } = setup({ rule: { keep: { sats: keep }, destination: { kind: 'silent_payment', address: SILENT_ADDRESS } } });
+    const asked = [];
+    provider.getWithdrawalFeeQuote = async (amount) => { asked.push(amount); return { medium: { feeQuoteId: 'q1', totalFee: 700 } }; };
+    const run = aw.checkAndExecute(id, 1_100, walletStore);
+    read.resolve({ balance: 1_100 });
+    await run;
+    assert.deepEqual(asked, quoted, `keeping ${keep}`);
+    assert.deepEqual(events(aw, id), [['skipped', 'below_minimum']]);
+  }
 });
 
 test('a destination the wallet can no longer pay is reported, not attempted', async () => {

@@ -35,6 +35,7 @@ import {
   failureReason,
   invoiceWithinReserve,
   normalizeRule,
+  onchainLimits,
   routeFor,
   ruleStatus,
   serverHoldsFee,
@@ -333,8 +334,15 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
           : null
         const route = routeFor(walletType, rule.destination, target)
 
+        // An address paid on-chain has a smallest amount. With less than that
+        // to move, no fee is asked for: the rule waits, and nothing failed.
+        const onchain = onchainLimits(rule.destination)
+        if (onchain && verified - keepSats < onchain.minSats) {
+          this._skip(walletId, 'below_minimum')
+          return
+        }
         let quote = null
-        if (route === ROUTE.BITCOIN) quote = await this._bitcoinQuote(walletStore, walletId, rule, verified - keepSats)
+        if (route === ROUTE.BITCOIN) quote = await this._bitcoinQuote(walletStore, walletId, rule, verified - keepSats, onchain.minSats)
         amount = transferAmount({ balanceSats: verified, thresholdSats, keepSats, route, feeSats: quote?.totalFee ?? null })
         if (!amount) {
           this._skip(walletId, 'below_minimum')
@@ -342,10 +350,12 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         }
         // A Lightning address takes amounts within its own limits. They are
         // read before any invoice is asked for, and held against what the
-        // rule would move, after its fee reserve.
-        const limit = rule.destination.kind === DESTINATION_KIND.LIGHTNING
-          ? amountLimit(amount, await this._limitsOf(walletId, rule.destination.address))
-          : null
+        // rule would move, after its fee reserve. On-chain the fee is known
+        // only now, so what it leaves is held against the smallest amount.
+        const limits = rule.destination.kind === DESTINATION_KIND.LIGHTNING
+          ? await this._limitsOf(walletId, rule.destination.address)
+          : onchain
+        const limit = amountLimit(amount, limits)
         if (this.configs[walletId] !== rule || !rule.enabled) return
         if (limit) {
           this._stopAtLimit(walletId, amount, limit)
@@ -487,13 +497,14 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
     /**
      * The on-chain fee at the rule's speed. Quoting is a real prepare, which
      * refuses an amount that leaves nothing for the fee, so half of what is
-     * available is quoted; the fee depends on the transaction, not the
-     * amount. The withdrawal then includes its fee (see _sendToAddress).
+     * available is quoted, but never less than the address takes (`minSats`);
+     * the fee depends on the transaction, not the amount. The withdrawal then
+     * includes its fee (see _sendToAddress).
      */
-    async _bitcoinQuote(walletStore, walletId, rule, availableSats) {
+    async _bitcoinQuote(walletStore, walletId, rule, availableSats, minSats) {
       const provider = walletStore.getProvider(walletId)
       if (!provider?.getWithdrawalFeeQuote) throw new Error('Wallet provider not available')
-      const tiers = await provider.getWithdrawalFeeQuote(Math.max(1, Math.floor(availableSats / 2)), rule.destination.address)
+      const tiers = await provider.getWithdrawalFeeQuote(Math.max(minSats, Math.floor(availableSats / 2)), rule.destination.address)
       const key = FEE_SPEED_TO_QUOTE_KEY[rule.feeSpeed] || 'medium'
       const quote = tiers[key] || tiers.medium
       return { ...quote, speed: key }
@@ -539,7 +550,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
     async _sendToAddress(walletStore, wallet, walletType, rule, amount, quote, invoice = null) {
       const { kind, address } = rule.destination
       const field = kind === DESTINATION_KIND.SPARK ? 'sparkAddress'
-        : kind === DESTINATION_KIND.BITCOIN ? 'bitcoinAddress'
+        : routeFor(walletType, rule.destination) === ROUTE.BITCOIN ? 'bitcoinAddress'
           : walletType === WALLET_TYPES.ARKADE ? 'arkadeAddress' : 'lightningAddress'
       const openSend = describeSend({ payment: { [field]: address }, walletId: wallet.id, walletType, amountSats: amount, context: 'auto-transfer' })
       const result = await walletStore.trackedSend(openSend, (hand) => this._payAddress(walletStore, wallet, walletType, rule, amount, quote, invoice, hand))
@@ -554,7 +565,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         const provider = walletStore.getProvider(wallet.id)
         if (!provider) throw new Error('Wallet provider not available')
         if (kind === DESTINATION_KIND.SPARK) return provider.transferToSparkAddress(address, amount, { idempotencyKey: hand.key })
-        if (kind === DESTINATION_KIND.BITCOIN) {
+        if (routeFor(walletType, rule.destination) === ROUTE.BITCOIN) {
           // `amount` is what arrives; the fee comes out of the withdrawal,
           // and is refused if it rose above the quote.
           const result = await provider.withdrawToL1({
