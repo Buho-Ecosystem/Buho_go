@@ -201,7 +201,8 @@ async function autoTransfer() {
   const words = await sheet.innerText();
   matches(words, /Bitcoin address/);
   matches(words, /Arrives\s*About 30 minutes/);
-  matches(words, /so about ₿\s184,250 moves once it is on/);
+  // 184,250 less the quoted network fee.
+  matches(words, /so about ₿\s183,640 moves once it is on/);
   assert.doesNotMatch(words, /silent|sp1q/i);
   assert.equal(await sheet.locator('.at-primary').isEnabled(), true);
   await fits('rule sheet');

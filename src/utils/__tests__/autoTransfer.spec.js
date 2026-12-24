@@ -167,6 +167,7 @@ test('a balance that cannot be checked for 10 minutes needs the person; other wa
   const waiting = (since, reason = 'balance_unverified') => ({ enabled: true, events: [{ at: now, since, outcome: OUTCOME.SKIPPED, reason }] });
   assert.equal(ruleStatus(waiting(now - 2 * 60e3), { now }).kind, 'waiting', 'a short wait is just a wait');
   assert.equal(ruleStatus(waiting(now - STUCK_WAIT_MS), { now }).kind, 'attention');
+  assert.equal(ruleStatus(waiting(now - STUCK_WAIT_MS, 'offline'), { now }).kind, 'attention', 'so is one without a connection');
   assert.equal(ruleStatus(waiting(now - 60 * 60e3, 'no_rate'), { now }).kind, 'waiting', 'waiting for a rate is fine');
   assert.equal(ruleStatus({ ...waiting(now - STUCK_WAIT_MS), enabled: false }, { now }).kind, 'paused');
   assert.equal(isStuckWait({ at: now, outcome: OUTCOME.SKIPPED, reason: 'balance_unverified' }, now), false, 'a first entry starts the clock');
@@ -284,6 +285,10 @@ test('a rule stuck on its balance check is a warning with Try Again (#430)', () 
   assert.equal(copy.line, "Auto-Transfer can't check Shop's balance");
   assert.equal(copy.canRetry, true);
   assert.match(copy.text, /^Checking the balance took too long\. 15,962\u00a0sats stays in Shop\.$/);
+  // Stuck without a connection: nothing was wrong with the balance.
+  const offline = { ...rule, events: [{ ...rule.events[0], reason: 'offline' }] };
+  assert.equal(statusText(offline, ctx).text, "Couldn't send");
+  assert.match(attentionCopy(offline, { walletName: 'Shop', balanceSats: 15_962 }, ctx).text, /^There was no connection\. /);
 });
 
 test('Home and Recent describe an unknown run without promising a balance or inviting a retry', () => {

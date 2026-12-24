@@ -57,6 +57,7 @@ function load({ rates = { USD: 50_000 }, rateAge = 2, deps: extra = {}, openSend
         getRateAge: () => rateAge,
       },
     },
+    '../utils/connectivity.js': { diagnoseConnection: async () => 'service' },
     '../utils/autoTransfer.js': rules,
     // The address answers with a typical pay request: the engine reads its limits before a transfer.
     '../utils/lnurlPay.js': lnurlPayWith(async () => ({ ok: true, status: 200, data: PAY_REQUEST })),
@@ -332,6 +333,26 @@ test('a run without an answer holds the rule until the wallet says how it ended;
     assert.equal(aw.configs[id].enabled, true, 'Try Again switches it back on');
     assert.equal(aw.configs[id].failureStreak, 0);
     assert.equal(rules.ruleStatus(aw.configs[id]).kind, 'sent');
+  }
+});
+
+test('without a connection a rule waits and is never paused for it; a destination that is down still counts', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  for (const [step, words, connection, outcome, reason] of [
+    ['getWithdrawalFeeQuote', 'Request timed out', 'service', 'skipped', 'offline'],
+    ['payLightningAddress', 'Request timed out', 'no-internet', 'skipped', 'offline'],
+    ['payLightningAddress', 'Failed to fetch', 'no-internet', 'skipped', 'offline'],
+    ['payLightningAddress', 'Failed to fetch', 'service', 'failed', 'unreachable'],
+    // The wallet's refusal speaks of a timeout: refused every time, the rule has to pause.
+    ['payLightningAddress', 'Payment failed: timeout', 'service', 'failed', 'other'],
+  ]) {
+    const destination = step === 'getWithdrawalFeeQuote' ? { kind: 'bitcoin', address: BTC } : { kind: 'lightning', address: LN };
+    const { aw, id, provider, walletStore } = setup({ rule: { destination }, deps: { '../utils/connectivity.js': { diagnoseConnection: async () => connection } } });
+    provider.getBalance = async () => ({ balance: 50_000 });
+    provider[step] = async () => { throw new Error(words); };
+    for (let i = 0; i < 6; i++) { await aw.checkAndExecute(id, 50_000, walletStore); t.mock.timers.tick(16_000); }
+    const [last] = aw.configs[id].events;
+    assert.deepEqual([last.outcome, last.reason, aw.configs[id].enabled], [outcome, reason, outcome === 'skipped'], `${step}: ${words}, ${connection}`);
   }
 });
 

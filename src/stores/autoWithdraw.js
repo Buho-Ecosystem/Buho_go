@@ -20,6 +20,7 @@ import { describeSend } from '../utils/openSends.js'
 import { openSendFactsOf } from '../utils/nwcWallet.js'
 import { isUnconfirmedPayment, PAYMENT_BALANCE_NOT_READY, PAYMENT_FAILED } from '../utils/paymentOutcome.js'
 import { fiatRatesService } from '../utils/fiatRates.js'
+import { diagnoseConnection } from '../utils/connectivity.js'
 import {
   DESTINATION_KIND,
   MAX_RATE_AGE_MINUTES,
@@ -277,6 +278,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       let amount = 0
       // What could leave the wallet when the server's reserve was asked for.
       let heldAgainstReserve = null
+      let paying = false
       try {
         const wallet = walletStore.wallets.find((w) => w.id === walletId)
         if (!wallet) return
@@ -342,7 +344,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
           return
         }
         let quote = null
-        if (route === ROUTE.BITCOIN) quote = await this._bitcoinQuote(walletStore, walletId, rule, verified - keepSats, onchain.minSats)
+        if (route === ROUTE.BITCOIN) quote = await this.bitcoinQuote(walletStore, walletId, rule, verified - keepSats, onchain.minSats)
         amount = transferAmount({ balanceSats: verified, thresholdSats, keepSats, route, feeSats: quote?.totalFee ?? null })
         if (!amount) {
           this._skip(walletId, 'below_minimum')
@@ -385,6 +387,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         // check, so a rule just below its threshold still runs on the next
         // balance that passes it.
         _lastTriggerTime.set(walletId, Date.now())
+        paying = true
         const result = target
           ? await walletStore.transferBetweenWallets(walletId, target.id, amount, '', { source: 'auto-transfer', label: name, ...(invoice ? { invoice } : {}) })
           : await this._sendToAddress(walletStore, wallet, walletType, rule, amount, quote, invoice)
@@ -424,9 +427,16 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
           this._record(walletId, { at: Date.now(), outcome: OUTCOME.UNKNOWN, amount, sendId: error.sendId })
           return
         }
-        console.error('[Auto-Transfer] Failed:', error?.message || error)
+        const reason = await this._reasonOf(error, paying)
         _lastTriggerTime.set(walletId, Date.now() - COOLDOWN_MS + FAILURE_RETRY_MS)
-        this._record(walletId, { at: Date.now(), outcome: OUTCOME.FAILED, amount, reason: failureReason(error) })
+        // Nothing is wrong with the rule: it waits for a connection, and
+        // says so when that takes too long (utils/autoTransfer.js isStuckWait).
+        if (reason === 'offline') {
+          this._skip(walletId, reason)
+          return
+        }
+        console.error('[Auto-Transfer] Failed:', error?.message || error)
+        this._record(walletId, { at: Date.now(), outcome: OUTCOME.FAILED, amount, reason })
       } finally {
         _running.delete(walletId)
       }
@@ -460,6 +470,22 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       }
       _lastTriggerTime.set(walletId, Date.now() - COOLDOWN_MS + FAILURE_RETRY_MS)
       this._record(walletId, { at: Date.now(), outcome: OUTCOME.FAILED, amount, reason: limit.reason, detail: limit.limitSats })
+    },
+
+    /**
+     * Why a run ended (utils/autoTransfer.js failureReason), where 'offline'
+     * is a wait and everything else a failure. Before the payment, an error
+     * that speaks of a lost connection is one. While `paying`, or when the
+     * destination did not answer, it is one only if this phone has no
+     * internet: a wallet's refusal can speak of a timeout too, and a rule
+     * that is refused every time has to pause.
+     */
+    async _reasonOf(error, paying) {
+      const reason = failureReason(error)
+      if (reason !== 'offline' && reason !== 'unreachable') return reason
+      if (reason === 'offline' && !paying) return reason
+      if (await diagnoseConnection() !== 'service') return 'offline'
+      return reason === 'offline' ? 'other' : reason
     },
 
     /**
@@ -499,9 +525,10 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
      * refuses an amount that leaves nothing for the fee, so half of what is
      * available is quoted, but never less than the address takes (`minSats`);
      * the fee depends on the transaction, not the amount. The withdrawal then
-     * includes its fee (see _sendToAddress).
+     * includes its fee (see _payAddress). The rule's sheet asks here too, so
+     * what it says would move is what the rule moves.
      */
-    async _bitcoinQuote(walletStore, walletId, rule, availableSats, minSats) {
+    async bitcoinQuote(walletStore, walletId, rule, availableSats, minSats) {
       const provider = walletStore.getProvider(walletId)
       if (!provider?.getWithdrawalFeeQuote) throw new Error('Wallet provider not available')
       const tiers = await provider.getWithdrawalFeeQuote(Math.max(minSats, Math.floor(availableSats / 2)), rule.destination.address)

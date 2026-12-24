@@ -112,6 +112,9 @@ function balanceUnverifiedText(detail, { t, wallet }) {
   return t('The balance couldn\'t be checked.');
 }
 
+/** A transfer that did not go out, tried or stuck without a connection, as opposed to a rule that cannot send at all. */
+const triedToSend = (event) => event?.outcome === OUTCOME.FAILED || isStuckWait(event);
+
 /**
  * The status under a rule in the list, and on Home's line:
  * { text, tone: 'good' | 'warn' | 'muted' | '' }.
@@ -123,8 +126,8 @@ export function statusText(rule, ctx) {
       return { text: ctx.t('Transfer not confirmed'), tone: 'warn' };
     }
     if (rule.pausedReason === PAUSED.FAILURES) return { text: ctx.t('Paused after failed tries'), tone: 'warn' };
-    if (isStuckWait(status.event)) return { text: ctx.t("Can't check the balance"), tone: 'warn' };
-    return { text: status.event?.outcome === OUTCOME.FAILED ? ctx.t('Couldn\'t send') : ctx.t('Can\'t send'), tone: 'warn' };
+    if (status.event?.reason === 'balance_unverified') return { text: ctx.t("Can't check the balance"), tone: 'warn' };
+    return { text: triedToSend(status.event) ? ctx.t('Couldn\'t send') : ctx.t('Can\'t send'), tone: 'warn' };
   }
   if (status.kind === 'paused') return { text: ctx.t('Paused'), tone: 'muted' };
   if (status.kind === 'sent') {
@@ -182,7 +185,7 @@ export function attentionCopy(rule, { walletName, balanceSats = 0 }, ctx) {
       sendId: tracked ? status.event.sendId : null,
     };
   }
-  if (isStuckWait(status.event)) {
+  if (status.event?.reason === 'balance_unverified') {
     return {
       line: ctx.t("Auto-Transfer can't check {name}'s balance", { name: walletName }),
       title: ctx.t("Can't check the balance"),
@@ -198,7 +201,7 @@ export function attentionCopy(rule, { walletName, balanceSats = 0 }, ctx) {
       canRetry: true,
     };
   }
-  if (status.event?.outcome === OUTCOME.FAILED) {
+  if (triedToSend(status.event)) {
     return {
       line: ctx.t("Auto-Transfer failed · {name}", { name: walletName }),
       title: ctx.t('Transfer failed'),

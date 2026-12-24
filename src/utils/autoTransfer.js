@@ -378,11 +378,12 @@ export function addEvent(events, event) {
 
 /**
  * A wait the person has to hear about once it has lasted this long: the
- * balance could not be confirmed on every try (#430). A rule that waits for
- * an exchange rate or for more money is fine as it is.
+ * balance could not be confirmed on every try (#430), or there was no
+ * connection to send over. A rule that waits for an exchange rate or for more
+ * money is fine as it is.
  */
 export const STUCK_WAIT_MS = 10 * 60 * 1000;
-const STUCK_WAIT_REASONS = new Set(['balance_unverified']);
+const STUCK_WAIT_REASONS = new Set(['balance_unverified', 'offline']);
 
 /** The newest event is a wait of that kind that has gone on too long. */
 export function isStuckWait(event, now = Date.now()) {
@@ -396,8 +397,8 @@ const BLOCKING = new Set(Object.values(DESTINATION_PROBLEM));
 /**
  * Where a rule stands, for its row and its page:
  *   'attention' its newest transfer failed, it cannot reach its destination
- *               at all, it paused itself after failures, or it has not been
- *               able to check its balance for STUCK_WAIT_MS; `event` says why
+ *               at all, it paused itself after failures, or it has been
+ *               stuck in a wait for STUCK_WAIT_MS; `event` says why
  *   'paused'    switched off (with `reason` when the app switched it off)
  *   'sent'      it moved money; `event` is the newest transfer
  *   'waiting'   on, nothing moved yet
