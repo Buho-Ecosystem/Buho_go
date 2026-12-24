@@ -57,7 +57,7 @@ import {
   mergePendingDeposits,
   waitQuoteFromMature,
 } from '../utils/breezPayments.js';
-import { exitBuildFrom, exitQuoteFrom, ownExitLeafIds } from '../utils/breezExit.js';
+import { exitBuildFrom, exitQuoteFrom, movedFundsQuoteFrom, movedLeafIds, ownExitLeafIds } from '../utils/breezExit.js';
 import { reportSparkAttempt } from '../services/sparkReachabilityCheck.js';
 import { classifyTransportFailure } from '../utils/userErrors.js';
 import { FEE_RESERVE_MIN_SATS, unquotedFeeLimitSats } from '../utils/payingWallets.js';
@@ -2307,9 +2307,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
    */
   async prepareUnilateralExit({ feeRateSatPerVbyte, destination, leafIds = [] }) {
     this._ensureConnected();
-    const prepare = (selection) => this.sdk.prepareRecoverFunds({
-      feeRateSatPerVbyte, destination, selection, fundingKind: { type: 'p2wpkh' },
-    });
+    const prepare = (selection) => this._prepareRecovery({ feeRateSatPerVbyte, destination, selection });
     const prepared = await prepare(leafIds.length ? { type: 'specific', leafIds } : { type: 'all' });
     const own = ownExitLeafIds(prepared);
     if (!own.length) return exitQuoteFrom({ feeRateSatPerVbyte, destination });
@@ -2326,6 +2324,56 @@ export class BreezSparkWalletProvider extends WalletProvider {
   async buildUnilateralExit({ prepared, fundingInputs, signer }) {
     this._ensureConnected();
     return exitBuildFrom(await this.sdk.recoverFunds({ prepared, fundingInputs }, signer));
+  }
+
+  _prepareRecovery({ feeRateSatPerVbyte, destination, selection }) {
+    return this.sdk.prepareRecoverFunds({ feeRateSatPerVbyte, destination, selection, fundingKind: { type: 'p2wpkh' } });
+  }
+
+  // ==========================================
+  // Money the operators moved on-chain (services/movedFunds)
+  // ==========================================
+
+  /** What left the balance on-chain, as of the last sync. Includes pieces too small to bring back. No sync. */
+  async getMovedFundsSatsLocal() {
+    this._ensureConnected();
+    const info = await this.sdk.getInfo({});
+    return Number(info?.recoverableFundsSats ?? 0);
+  }
+
+  /** One quote per piece that can come back at this fee rate: they are signed and sent one by one. */
+  async quoteMovedFunds({ feeRateSatPerVbyte, destination, exceptLeafIds = [] }) {
+    this._ensureConnected();
+    const prepare = (selection) => this._prepareRecovery({ feeRateSatPerVbyte, destination, selection });
+    const leafIds = movedLeafIds(await prepare({ type: 'recoverableOnly' })).filter(id => !exceptLeafIds.includes(id));
+    const quotes = [];
+    for (const leafId of leafIds) quotes.push(movedFundsQuoteFrom(await prepare({ type: 'specific', leafIds: [leafId] })));
+    return quotes.filter(Boolean);
+  }
+
+  /**
+   * The signed transaction for one quote's `prepared`: `{ txid, txHex,
+   * recovery }`, where `recovery` is what the SDK wants back to follow it, as
+   * text. Null when the piece already arrived. ALREADY_SENT when another
+   * transaction for it is waiting to confirm. The SDK never broadcasts.
+   */
+  async signMovedFunds(prepared) {
+    this._ensureConnected();
+    const recovery = await this.sdk.recoverFunds({ prepared });
+    const failure = recovery.failed?.[0]?.error;
+    if (failure) {
+      const code = { replacementFeeTooLow: 'ALREADY_SENT', operatorsUnavailable: 'SPARK_UNAVAILABLE' }[failure.type] || 'NOT_SIGNED';
+      throw Object.assign(new Error(failure.message || failure.type), { code });
+    }
+    const [transaction] = recovery.transactions;
+    return transaction ? { txid: transaction.txid, txHex: transaction.txHex, recovery: JSON.stringify(recovery) } : null;
+  }
+
+  /** True once the piece is paid out in a block, by this transaction or another one. Then it also leaves getMovedFundsSatsLocal. */
+  async isMovedFundsReturnDone(recovery) {
+    this._ensureConnected();
+    const { verdict } = await this.sdk.checkRecoverFunds({ recovery: JSON.parse(recovery) });
+    return verdict.type === 'done';
   }
 
   /** The exit kit: everything needed to leave without the operators. Opaque, can be several MB. */

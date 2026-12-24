@@ -43,6 +43,26 @@ export function exitQuoteFrom(prepared) {
   };
 }
 
+/** Leaves the operators moved on-chain: only a transaction they co-sign pays them out. */
+export function movedLeafIds(response) {
+  return (response?.leaves || []).filter(leaf => leaf.method === 'cooperative').map(leaf => leaf.leafId);
+}
+
+/** What paying out one such leaf moves and costs, its fees taken from the amount. Null when it cannot be paid out now. */
+export function movedFundsQuoteFrom(prepared) {
+  const [leafId] = movedLeafIds(prepared);
+  if (!leafId) return null;
+  const amountSat = sats(prepared.recoverableValueSats);
+  const feeSat = sats(prepared.cooperativeFeeSats);
+  return { leafId, amountSat, feeSat, arrivesSat: amountSat - feeSat, prepared };
+}
+
+/** Several such pieces as one amount. */
+export function movedFundsTotal(pieces) {
+  const sum = (field) => pieces.reduce((total, piece) => total + piece[field], 0);
+  return { amountSat: sum('amountSat'), feeSat: sum('feeSat'), arrivesSat: sum('arrivesSat') };
+}
+
 /** An output as the transaction spending it names it: the txid's bytes reversed, then the index. */
 function outpointHex({ txid, vout }) {
   const index = [0, 8, 16, 24].map(shift => ((vout >>> shift) & 255).toString(16).padStart(2, '0'));

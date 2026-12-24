@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createReceiptLedger, receiptFromPayment, receiptDelivery, catchUpReceipts, CHECKPOINT_SLACK_S } from '../paymentReceipts.js';
 import { nwcTransactionRow } from '../../utils/nwcWallet.js';
 import { normalizeTx } from '../txNormalizer.js';
+import { mapBreezPaymentToTx } from '../../utils/breezPayments.js';
 
 function memory() {
   const m = new Map();
@@ -333,4 +334,11 @@ test('a payment the Receive sheet confirmed is never announced by a later read, 
     deliver: () => assert.fail('the sheet already said so'),
     readPage: async () => [row('h-sheet', 210, c.s() - 590)] });
   assert.equal(result.announced, 0);
+});
+
+test('a deposit names the transaction that brought it, from the SDK\'s payment and from a history row alike', () => {
+  const payment = { id: 'p', paymentType: 'receive', method: 'deposit', status: 'completed', amount: 5000n, fees: 99n, timestamp: 1_900_000_000, details: { type: 'deposit', txId: 'chain-tx', vout: 0 } };
+  assert.equal(receiptFromPayment(payment).onchainTxId, 'chain-tx');
+  assert.equal(receiptFromPayment(mapBreezPaymentToTx(payment)).onchainTxId, 'chain-tx');
+  assert.equal(receiptFromPayment({ ...payment, method: 'spark', details: { type: 'spark' } }).onchainTxId, null);
 });

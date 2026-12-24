@@ -65,6 +65,8 @@ export function receiptFromPayment(payment) {
     // under its commitment transaction): seen under one, seen.
     aliases: Array.isArray(payment.aliases) ? payment.aliases.filter(Boolean).map(String) : [],
     paymentHash: hash ? String(hash).toLowerCase() : null,
+    // The on-chain transaction that brought it, when one did.
+    onchainTxId: payment.onchainTxId || (payment.details?.type === 'deposit' && payment.details.txId) || null,
     isReceive,
     status: payment.status || 'completed',
     amountSats,

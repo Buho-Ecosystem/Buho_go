@@ -779,6 +779,7 @@ const TX_SOURCE_TYPE_KEYS = {
   'social-bucket': 'Profile payout',
   batch: 'Batch payment',
   kiosk: 'Kiosk sale',
+  returned: 'Back in your balance',
   nostr: 'Nostr payment',
   phone: 'Phone payment',
 };

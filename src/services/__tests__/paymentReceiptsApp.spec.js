@@ -12,16 +12,19 @@ function deliveryHarness({ notifications = false } = {}) {
   const { store } = createHarness();
   store.wallets = [{ id: 'wallet', name: 'Tips', type: 'lnbits' }];
   const notices = [];
+  const sources = [];
   const dependencies = {
     './paymentReceipts.js': receipts,
     '../stores/wallet.js': { useWalletStore: () => store },
+    '../stores/movedFunds.js': { useMovedFundsStore: () => ({ land: (walletId, txid) => walletId === 'wallet' && txid === 'our-return' }) },
+    '../stores/transactionMetadata.js': { useTransactionMetadataStore: () => ({ setSourceForTransaction: async (...stamp) => sources.push(stamp) }) },
     '../stores/notifications.js': { useNotificationsStore: () => ({ canNotifyPayments: notifications, notifyIfEnabled: async value => notices.push(value) }) },
     '../boot/i18n.js': { i18n: { global: { t: key => key } } },
     '../utils/amountFormatting.js': { formatAmount: value => String(value) },
   };
   const module = { exports: {} };
   new Function('require', 'module', 'exports', code)(name => dependencies[name] || {}, module, module.exports);
-  return { store, notices, ...module.exports };
+  return { store, notices, sources, ...module.exports };
 }
 
 test('delivery publishes Home activity before receipt observers, even with notifications disabled', async () => {
@@ -68,4 +71,13 @@ test('invoice creation time is not published as confirmed settlement time', asyn
   assert.equal(store.confirmedReceiveActivity.settledAt, null);
   assert.equal(store.lastReceipt.settledAt, null);
   assert.ok(store.confirmedReceiveActivity.observedAt > 0);
+});
+
+test('the wallet\'s own money coming back is said to be that, not a payment', async () => {
+  const { store, sources, deliverReceipt } = deliveryHarness();
+  await deliverReceipt({ walletId: 'wallet', id: 'deposit', amountSats: 5000, timestamp: 1_900_000_000, onchainTxId: 'someone-elses' });
+  assert.equal(store.lastReceipt.returned, false);
+  await deliverReceipt({ walletId: 'wallet', id: 'back', amountSats: 62_483, timestamp: 1_900_000_000, onchainTxId: 'our-return' });
+  assert.equal(store.lastReceipt.returned, true);
+  assert.deepEqual(sources, [['back', 'wallet', 'returned']]);
 });

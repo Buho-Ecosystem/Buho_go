@@ -287,6 +287,7 @@ export async function clearExitData() {
   for (const key of await storage.keys().catch(() => [])) await storage.delete(key).catch(() => {});
   useExitKitStore().clear();
   (await import('../stores/emergencyExit.js')).useEmergencyExitStore().clear();
+  (await import('../stores/movedFunds.js')).useMovedFundsStore().clear();
   (await import('../utils/sparkReachability.js')).sparkReachability().clear();
 }
 

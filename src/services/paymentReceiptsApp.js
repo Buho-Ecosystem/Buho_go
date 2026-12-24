@@ -80,8 +80,10 @@ export function forgetWalletReceipts(walletId) {
 /** Tell the person about one detected receipt. Never throws. */
 export async function deliverReceipt(receipt) {
   try {
-    const [{ useWalletStore }, { useNotificationsStore }, { i18n }, { formatAmount }] = await Promise.all([
+    const [{ useWalletStore }, { useMovedFundsStore }, { useTransactionMetadataStore }, { useNotificationsStore }, { i18n }, { formatAmount }] = await Promise.all([
       import('../stores/wallet.js'),
+      import('../stores/movedFunds.js'),
+      import('../stores/transactionMetadata.js'),
       import('../stores/notifications.js'),
       import('../boot/i18n.js'),
       import('../utils/amountFormatting.js'),
@@ -89,6 +91,9 @@ export async function deliverReceipt(receipt) {
     const walletStore = useWalletStore();
     // Delivery imports are asynchronous; a removed wallet owns no surface.
     if (!walletStore.wallets.some((wallet) => wallet.id === receipt.walletId)) return;
+    // The wallet's own money, back from a detour (services/movedFunds): every surface says so.
+    const returned = useMovedFundsStore().land(receipt.walletId, receipt.onchainTxId);
+    if (returned) void useTransactionMetadataStore().setSourceForTransaction(receipt.id, receipt.walletId, 'returned');
     const { system } = receiptDelivery(receipt, visibilitySnapshot());
     const observedAt = Date.now();
     const activity = walletStore.recordConfirmedReceive({
@@ -109,6 +114,7 @@ export async function deliverReceipt(receipt) {
       aliases: receipt.aliases || [],
       settledAt: activity?.settledAt || null,
       settledWhileAway: system,
+      returned,
     };
 
     const notifications = useNotificationsStore();
@@ -118,7 +124,7 @@ export async function deliverReceipt(receipt) {
     const wallet = walletStore.wallets.find((w) => w.id === receipt.walletId);
     const t = i18n.global.t.bind(i18n.global);
     await notifications.notifyIfEnabled({
-      title: t('Payment received'),
+      title: returned ? t('Back in your balance') : t('Payment received'),
       body: t('{amount} · {wallet}', {
         amount: formatAmount(receipt.amountSats, walletStore.useBip177Format),
         wallet: wallet?.name || t('your wallet'),

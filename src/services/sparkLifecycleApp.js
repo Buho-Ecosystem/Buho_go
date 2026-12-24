@@ -95,6 +95,11 @@ export function sparkLifecycle() {
         .then(({ exitKitService }) => exitKitService().refresh(walletId, { reason: `lifecycle:${reason}` }))
         .catch(() => {});
     },
+    onMovedFunds: (walletId) => {
+      import('./movedFunds.js')
+        .then(({ movedFundsDriver }) => movedFundsDriver().look(walletId))
+        .catch((error) => console.warn('moved funds not read:', error?.message || error));
+    },
   });
 
   // Start only once the store exists; initialize() calls start().
