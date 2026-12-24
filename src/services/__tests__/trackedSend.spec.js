@@ -592,6 +592,8 @@ test('an interrupted handover survives relaunch and a simultaneous settlement is
   const prior = loadOpenSends(storage).begin(toAnn());
   const ledger = loadOpenSends(storage);
   assert.equal(ledger.receipt(prior.id).state, 'unknown');
+  // The wait for an answer starts at this launch and not again at the next one.
+  assert.equal(JSON.parse(storage.get('buhoGO_open_sends_v1')).sends[0].unknownSince, ledger.receipt(prior.id).unknownSince);
   let updates = 0;
   const { settle } = createTrackedSend({
     ledger, lookup: async () => ({ state: SEEN.SETTLED }), onResolved: () => { updates++; },

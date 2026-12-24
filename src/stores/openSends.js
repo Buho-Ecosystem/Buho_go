@@ -35,9 +35,14 @@ function load() {
   if (raw === null) return [];
   let saved = null;
   try { saved = JSON.parse(raw); } catch { /* set aside below */ }
-  // A handover interrupted by shutdown has no known outcome either.
-  if (Array.isArray(saved?.sends)) return liveOpenSends(saved.sends).map(record =>
-    record.state === OPEN_SEND_STATE.SENDING ? { ...record, state: OPEN_SEND_STATE.UNKNOWN, unknownSince: Date.now() } : record);
+  if (Array.isArray(saved?.sends)) {
+    // A handover interrupted by shutdown has no known outcome either. Saved at
+    // once, so the wait for one starts here and not again at every launch.
+    const interrupted = saved.sends.filter(record => record?.state === OPEN_SEND_STATE.SENDING);
+    for (const record of interrupted) Object.assign(record, { state: OPEN_SEND_STATE.UNKNOWN, unknownSince: Date.now() });
+    if (interrupted.length) try { disk.setItem(OPEN_SENDS_STORAGE_KEY, JSON.stringify(saved)); } catch { /* starts again at the next launch */ }
+    return liveOpenSends(saved.sends);
+  }
   try { disk.setItem(OPEN_SENDS_UNREADABLE_KEY, raw); } catch { /* no room for the copy; payments still need a ledger */ }
   disk.removeItem(OPEN_SENDS_STORAGE_KEY);
   console.error('[openSends] set aside a saved ledger that could not be read');
