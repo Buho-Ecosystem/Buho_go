@@ -79,8 +79,7 @@ export default boot(async ({ router }) => {
     }
 
     if (parsed && offerAddressRequest(parsed.data || parsed.lnurl)) return
-    const EXPLAINED_UNPAYABLE = ['bolt12_offer', 'unsupported_silent_payment']
-    if (!parsed || (!parsed.valid && !EXPLAINED_UNPAYABLE.includes(parsed.type)) || parsed.type === 'unknown') {
+    if (!parsed || (!parsed.valid && !parsed.unsupported) || parsed.type === 'unknown') {
       Notify.create({
         type: 'warning',
         icon: 'nfc',

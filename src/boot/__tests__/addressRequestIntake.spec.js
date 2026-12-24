@@ -15,7 +15,7 @@ const url = `https://game.example/request?tag=addressRequest&k1=${'a'.repeat(64)
 const encoded = bech32.encode('lnurl', bech32.toWords(new TextEncoder().encode(url)), 4096);
 const direct = `lightning:addressRequest?callback=https%3A%2F%2Fgame.example%2Fshare&k1=${'a'.repeat(64)}&description=Rewards`;
 
-function harness(file, launchInput, kiosk = false) {
+function harness(file, launchInput, kiosk = false, stubs = {}) {
   const listeners = {};
   let foregroundScan;
   let pending = launchInput;
@@ -50,6 +50,7 @@ function harness(file, launchInput, kiosk = false) {
     '../utils/deepLinkRouting': { cardRouteForDeepLink: () => null, createDeepLinkDeduper },
     '../utils/paymentLink': paymentLink,
     '../utils/logRedaction': { redactPaymentInput: () => '(redacted)' },
+    ...stubs,
     '../utils/nfc': {
       addNfcListener: callback => { foregroundScan = callback; }, addNfcErrorListener: () => {}, isNfcAvailable: async () => true,
       consumePendingNfcScan: async () => { const raw = pending; pending = null; return raw ? { raw, source: 'system_dispatch' } : null; },
@@ -93,5 +94,19 @@ test('kiosk rejects both native entry points without retaining a request', async
   for (const file of ['deep-links.js', 'nfc.js']) {
     const h = harness(file, direct, true); await h.start(); await Promise.resolve();
     assert.equal(h.state.stage, 'idle');
+  }
+});
+
+test('a silent payment address nobody can pay yet says so, from a link and from a tag', async () => {
+  for (const file of ['deep-links.js', 'nfc.js']) {
+    const explained = [];
+    const walletStore = { activeWallet: null, kioskEnabled: false, showUnsupportedSilentPayment: ({ route }) => explained.push(route) };
+    const h = harness(file, 'bitcoin:?sp=sp1later', false, {
+      '../providers/WalletFactory': { parsePaymentDestination: () => ({ type: 'unsupported_silent_payment', address: 'sp1later', valid: false, unsupported: true }) },
+      '../stores/wallet': { useWalletStore: () => walletStore },
+      '../utils/walletHydration': { triggerWalletStoreHydration() {} },
+    });
+    await h.start(); await Promise.resolve();
+    assert.equal(explained.length, 1, file);
   }
 });

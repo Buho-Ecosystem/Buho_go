@@ -74,8 +74,7 @@ function parseDeepLinkURI(url) {
 
   const parsed = parsePaymentDestination(input)
 
-  const EXPLAINED_UNPAYABLE = ['bolt12_offer', 'unsupported_silent_payment']
-  if (!parsed || (!parsed.valid && !EXPLAINED_UNPAYABLE.includes(parsed.type)) || parsed.type === 'unknown') {
+  if (!parsed || (!parsed.valid && !parsed.unsupported) || parsed.type === 'unknown') {
     return null
   }
 
