@@ -21,6 +21,7 @@
     "check:contact-chat": "node scripts/check-contact-chat.mjs",
     "check:toasts": "node scripts/check-toast-interactions.mjs",
     "check:incoming-detection": "node scripts/check-incoming-detection.mjs",
+    "check:moved-funds": "node scripts/check-moved-funds.mjs",
     "check:latest-transaction": "node scripts/check-latest-transaction.mjs",
     "check:profile-invoice": "node scripts/check-profile-invoice.mjs",
     "check:public-card": "node scripts/check-public-card.mjs",

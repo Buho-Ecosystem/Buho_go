@@ -39,7 +39,7 @@
       <!-- Pending Bitcoin Deposits Chip (in header) -->
       <transition name="btc-banner-fade">
         <q-chip
-          v-if="isSparkWallet && pendingBitcoinDeposits.length > 0"
+          v-if="isSparkWallet && depositsForChip.length > 0"
           clickable
           dense
           :ripple="false"
@@ -272,6 +272,10 @@
              from it is off, said before a payment is started. -->
         <ExitStatusLine v-if="!walletStore.isKioskRestricted" :wallet-id="walletStore.activeWalletId" />
         <SparkStatusLine
+          v-if="walletStore.isActiveWalletSpark && !walletStore.isKioskRestricted"
+          :wallet-id="walletStore.activeWalletId"
+        />
+        <MovedFundsLine
           v-if="walletStore.isActiveWalletSpark && !walletStore.isKioskRestricted"
           :wallet-id="walletStore.activeWalletId"
         />
@@ -769,6 +773,7 @@ import BatchSendModal from '../components/BatchSendModal.vue';
 import BackupBanner from '../components/BackupBanner.vue';
 import BackupShortcut from '../components/BackupShortcut.vue';
 import SparkStatusLine from '../components/spark/SparkStatusLine.vue';
+import MovedFundsLine from '../components/spark/MovedFundsLine.vue';
 import ExitStatusLine from '../components/spark/ExitStatusLine.vue';
 import { formatSats, transferCaption, whenText } from '../utils/autoTransferCopy.js';
 import AutoTransferStatusLine from '../components/autoTransfer/AutoTransferStatusLine.vue';
@@ -786,6 +791,7 @@ import {
   BITCOIN_DEPOSIT_POLL_MS
 } from '../stores/bitcoinPreferences';
 import { useBitcoinDepositsStore } from '../stores/bitcoinDeposits';
+import { useMovedFundsStore } from '../stores/movedFunds';
 import {MERCHANT_FAILURE, MERCHANT_PROVIDER, SA_RETAIL_SOURCE, describeMerchantFailure, describeTillLookupFailure, isMerchantProviderUrl, isTillAddress, lightningAddressCase, tillMerchant, tillPrefillSats} from '../utils/merchantQR.js';
 import {PAYER_ADDRESS_PURPOSE, REFUND_PROBLEM, chosenRefundAddress, payerAddressRule, refundAddressOptions, refundRefusal, sameRefundAddress} from '../utils/refundAddress.js';
 import {payerIdentifier} from '../utils/lud18.js';
@@ -853,6 +859,7 @@ export default {
     BackupBanner,
     BackupShortcut,
     SparkStatusLine,
+    MovedFundsLine,
     ExitStatusLine,
     AutoTransferStatusLine,
     ClipboardSuggestion,
@@ -881,6 +888,7 @@ export default {
       // Something waits (a request, a voucher): the Home line shows, and the content makes room.
       somethingWaits: props.paymentOnly ? false : useWaiting().hasAny,
       bitcoinDepositsStore: useBitcoinDepositsStore(),
+      movedFundsStore: useMovedFundsStore(),
       serviceImagesStore,
       walletStore,
       addressBookStore,
@@ -1387,9 +1395,9 @@ export default {
       const label = tx?.id && store?.getLabelForTransaction(tx.id, walletId);
       const name = [business?.name, this.lastTxContact?.name, label].find(value => value && !isRawPaymentIdentifier(value));
       if (name) return { text: name, kind: 'name' };
-      if (tx?.id && store?.getSourceForTransaction(tx.id, walletId) === 'auto-transfer') {
-        return { text: this.$t('Auto-Transfer'), kind: 'name' };
-      }
+      const source = tx?.id && store?.getSourceForTransaction(tx.id, walletId);
+      if (source === 'auto-transfer') return { text: this.$t('Auto-Transfer'), kind: 'name' };
+      if (source === 'returned') return { text: this.$t('Back in your balance'), kind: 'name' };
       if (this.lastTxZap) {
         return { text: zapperDisplayName(this.lastTxZap) || this.$t('Zap received'), kind: 'name' };
       }
@@ -2339,8 +2347,13 @@ export default {
     storeActiveWalletId() {
       return this.walletStore.activeWalletId;
     },
+    /** MovedFundsLine speaks for the wallet's own money on its way back, until the person has to add it. */
+    depositsForChip() {
+      return this.pendingBitcoinDeposits.filter(deposit => this.bitcoinDepositsStore.needsManual(deposit)
+        || !this.movedFundsStore.isReturn(this.walletStore.activeWalletId, deposit.txId));
+    },
     bitcoinDepositStatus() {
-      return this.pendingBitcoinDeposits.some(deposit => this.bitcoinDepositsStore.needsManual(deposit))
+      return this.depositsForChip.some(deposit => this.bitcoinDepositsStore.needsManual(deposit))
         ? 'Ready to claim' : 'Incoming';
     },
 

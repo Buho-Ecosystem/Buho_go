@@ -20,7 +20,7 @@ function harness({ leaves = { big: 16_384, small: 4_096, dust: 2_048 } } = {}) {
   localStorage.removeItem(MOVED_FUNDS_STORAGE_KEY);
   setActivePinia(createPinia());
   const store = useMovedFundsStore();
-  const world = { asked: [], sent: [], fails: {}, network: null, done: new Set(), exiting: false, at: 1_000_000 };
+  const world = { asked: [], sent: [], fails: {}, network: null, done: new Set(), exiting: false, byItself: false, feePerVb: FEE / 5, at: 1_000_000 };
   const provider = {
     isConnected: true,
     getMovedFundsSatsLocal: async () => Object.values(leaves).reduce((sum, value) => sum + value, 0),
@@ -28,7 +28,10 @@ function harness({ leaves = { big: 16_384, small: 4_096, dust: 2_048 } } = {}) {
     quoteMovedFunds: async (request) => {
       world.asked.push(request);
       return Object.entries(leaves).filter(([leafId]) => !request.exceptLeafIds.includes(leafId))
-        .map(([leafId, amountSat]) => ({ leafId, amountSat, feeSat: FEE, arrivesSat: amountSat - FEE, prepared: { leafId } }));
+        .map(([leafId, amountSat]) => {
+          const feeSat = request.feeRateSatPerVbyte * world.feePerVb;
+          return { leafId, amountSat, feeSat, arrivesSat: amountSat - feeSat, prepared: { leafId } };
+        });
     },
     signMovedFunds: async ({ leafId }) => {
       if (world.fails[leafId]) throw coded(world.fails[leafId]);
@@ -37,7 +40,7 @@ function harness({ leaves = { big: 16_384, small: 4_096, dust: 2_048 } } = {}) {
     isMovedFundsReturnDone: async (recovery) => world.done.has(recovery),
   };
   const driver = createMovedFundsDriver({
-    getProvider: () => provider, isExiting: () => world.exiting, ledger: store, now: () => world.at,
+    getProvider: () => provider, isExiting: () => world.exiting, addsByItself: () => world.byItself, ledger: store, now: () => world.at,
     esplora: {
       recommendedFees: async () => ({ medium: 4.2 }),
       broadcastTx: async (hex) => { if (world.network) throw coded(world.network); world.sent.push(hex); },
@@ -90,7 +93,60 @@ test('a transaction is followed until it is in a block, also after a restart and
   assert.deepEqual([world.sent, onItsWay(store)], [['hex-big'], ['big']]);
   world.done.add('big');
   await driver.follow('w');
-  assert.deepEqual([world.sent.length, onItsWay(store), saved()], [1, [], []]);
+  await driver.follow('w');
+  assert.deepEqual([world.sent.length, onItsWay(store)], [1, ['big']], 'in a block: nothing more to send, but not in the balance yet');
+  assert.equal(store.land('w', 'tx-other'), false, 'another deposit');
+  assert.equal(store.land('w', 'tx-big'), true);
+  assert.deepEqual([onItsWay(store), saved()], [[], []]);
+});
+
+test('Home does not wait for ever for money another phone added to the balance', async () => {
+  const { driver, store, world } = harness({ leaves: { big: 16_384 } });
+  await driver.bringBack('w', await driver.look('w'));
+  world.done.add('big');
+  world.at += DAY;
+  await driver.follow('w');
+  world.at += DAY;
+  await driver.follow('w');
+  assert.deepEqual(onItsWay(store), ['big'], 'a day from its block on');
+  world.at += 1;
+  await driver.follow('w');
+  assert.deepEqual(onItsWay(store), []);
+});
+
+test('money comes back by itself only while the fee is small, piece by piece and all together; the rest is offered', async () => {
+  const { driver, store, world } = harness({ leaves: { big: 65_536, small: 16_384 } });
+  assert.equal((await driver.look('w')).quotes.length, 2, 'deposits are not added by themselves: the person decides');
+  world.byItself = true;
+  world.at += DAY;
+  assert.deepEqual((await driver.look('w')).quotes.map((quote) => quote.leafId), ['small'], '1,500 of 16,384 is too much to take without asking');
+  assert.deepEqual([world.sent, onItsWay(store)], [['hex-big'], ['big']]);
+
+  const many = harness({ leaves: { a: 65_536, b: 65_536, c: 65_536 } });
+  many.world.byItself = true;
+  assert.equal((await many.driver.look('w')).feeSat, 4_500, 'each within the limits, together above them');
+  assert.deepEqual(many.world.sent, []);
+});
+
+test('what cannot be sent by itself is offered, and tried again with the next quote', async () => {
+  const { driver, store, world } = harness({ leaves: { big: 65_536 } });
+  world.byItself = true;
+  world.fails.big = 'SPARK_UNAVAILABLE';
+  assert.equal((await driver.look('w')).quotes.length, 1);
+  world.fails = {};
+  world.at += DAY;
+  assert.equal(await driver.look('w'), null);
+  assert.deepEqual([world.sent, onItsWay(store)], [['hex-big'], ['big']]);
+});
+
+test('money no fee of today is worth waits for a lower one; what is worth nothing at any fee is not promised', async () => {
+  const { driver, store, world } = harness({ leaves: { small: 2_048, dust: 1_024 } });
+  assert.equal(await driver.look('w'), null);
+  assert.equal(store.waitingSatOf('w'), 2_048);
+  world.feePerVb = 50;
+  world.at += DAY;
+  assert.equal((await driver.look('w')).arrivesSat, 1_798);
+  assert.equal(store.waitingSatOf('w'), 0);
 });
 
 test('a transaction in no block after a day is let go, so the piece is offered again at today\'s fee', async () => {

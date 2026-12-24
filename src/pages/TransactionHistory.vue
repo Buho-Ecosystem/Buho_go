@@ -170,7 +170,7 @@
 
         <span class="tx-row-body">
           <span class="tx-row-title" :class="$q.dark.isActive ? 'tx-row-title-dark' : 'tx-row-title-light'">
-            {{ $t('Bitcoin deposit') }}
+            {{ movedFundsStore.isReturn(historyWalletId, deposit.txId) ? $t('Your Bitcoin is coming back') : $t('Bitcoin deposit') }}
           </span>
           <span class="tx-row-sub" :class="$q.dark.isActive ? 'tx-row-muted-dark' : 'tx-row-muted-light'">
             <template v-if="deposit.confirmed">
@@ -575,9 +575,10 @@
                              user scanning history can tell on-chain apart
                              from Lightning at a glance. Survives the
                              post-claim transition because the claimed-tx
-                             ids are persisted to localStorage. -->
+                             ids are persisted to localStorage. Money back
+                             from a detour is no payment: its title says it all. -->
                         <span
-                          v-if="isBitcoinTransaction(tx)"
+                          v-if="isBitcoinTransaction(tx) && getTxMetadataSource(tx) !== 'returned'"
                           class="tx-l1-badge"
                           :class="$q.dark.isActive ? 'tx-l1-badge-dark' : 'tx-l1-badge-light'"
                         >
@@ -778,6 +779,7 @@ import { approximately, formatSatoshis, formatAmount as formatAmountUtil, format
 import { useOpenSendsStore } from '../stores/openSends';
 import { useWalletStore } from '../stores/wallet';
 import { useBitcoinDepositsStore } from '../stores/bitcoinDeposits';
+import { useMovedFundsStore } from '../stores/movedFunds';
 import { BITCOIN_DEPOSIT_POLL_MS, AUTO_CLAIM_THRESHOLDS } from '../stores/bitcoinPreferences';
 import { useAddressBookStore } from '../stores/addressBook';
 import { useTransactionMetadataStore } from '../stores/transactionMetadata';
@@ -823,6 +825,7 @@ const TX_SOURCE_ICONS = {
   'auto-transfer': 'tabler:arrow-autofit-right',
   'social-bucket': 'tabler:user-dollar',
   kiosk: 'tabler:building-store',
+  returned: 'tabler:arrow-loop-left',
 };
 
 export default {
@@ -848,6 +851,7 @@ export default {
       walletState: {},
       walletStore: null,
       bitcoinDepositsStore: null,
+      movedFundsStore: null,
       depositPollingInterval: null,
       invoiceExpiryInterval: null,
       depositRead: 0,
@@ -1112,6 +1116,7 @@ export default {
   async created() {
     this.walletStore = useWalletStore();
     this.bitcoinDepositsStore = useBitcoinDepositsStore();
+    this.movedFundsStore = useMovedFundsStore();
     this.addressBookStore = useAddressBookStore();
     this.metadataStore = useTransactionMetadataStore();
 
@@ -1437,6 +1442,7 @@ export default {
         return { full: label ? this.$t('To {name}', { name: label }) : this.$t('Auto-Transfer'), kind: 'name' };
       }
       if (label) return { full: label, kind: 'name' };
+      if (this.getTxMetadataSource(tx) === 'returned') return { full: this.$t('Back in your balance'), kind: 'name' };
 
       // Below anything the user assigned, but above the message fallback:
       // otherwise the row leaks the raw, untranslated invoice memo.

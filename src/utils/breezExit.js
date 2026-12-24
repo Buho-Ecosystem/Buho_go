@@ -57,6 +57,12 @@ export function movedFundsQuoteFrom(prepared) {
   return { leafId, amountSat, feeSat, arrivesSat: amountSat - feeSat, prepared };
 }
 
+/** Several such pieces as one amount. */
+export function movedFundsTotal(pieces) {
+  const sum = (field) => pieces.reduce((total, piece) => total + piece[field], 0);
+  return { amountSat: sum('amountSat'), feeSat: sum('feeSat'), arrivesSat: sum('arrivesSat') };
+}
+
 /** An output as the transaction spending it names it: the txid's bytes reversed, then the index. */
 function outpointHex({ txid, vout }) {
   const index = [0, 8, 16, 24].map(shift => ((vout >>> shift) & 255).toString(16).padStart(2, '0'));

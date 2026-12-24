@@ -13,6 +13,7 @@ import { useWalletStore } from '../stores/wallet';
 import { useEmergencyExitStore } from '../stores/emergencyExit';
 import { useExitKitStore } from '../stores/exitKit';
 import { useMovedFundsStore } from '../stores/movedFunds';
+import { useBitcoinPreferencesStore } from '../stores/bitcoinPreferences';
 import { attachEmergencyExitStore, attachExitKitStore, attachExitWalletStore, startExitMonitor } from '../services/emergencyExit.js';
 import { attachWalletStore as attachKitWalletStore } from '../services/exitKit.js';
 import { attachMovedFundsStores, followMovedFunds } from '../services/movedFunds.js';
@@ -26,7 +27,7 @@ export default boot(() => {
   attachExitWalletStore(useWalletStore);
   attachEmergencyExitStore(useEmergencyExitStore);
   attachExitKitStore(useExitKitStore);
-  attachMovedFundsStores({ useWalletStore, useMovedFundsStore });
+  attachMovedFundsStores({ useWalletStore, useMovedFundsStore, useBitcoinPreferencesStore });
   if (typeof window === 'undefined' || window.__AUDIT__?.noExitMonitor) return;
   startReachabilityChecks({ isEnabled: () => (useWalletStore().sparkWallets || []).length > 0 });
   // Always on: a pass with no active exit costs nothing, and an exit
