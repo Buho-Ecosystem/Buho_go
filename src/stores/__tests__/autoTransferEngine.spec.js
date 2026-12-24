@@ -243,6 +243,16 @@ test('a silent payment address is paid on-chain like a Bitcoin address, at the r
   assert.deepEqual(events(aw, id), [['sent', 98_000]]);
 });
 
+test('a withdrawal the wallet marks as failed is a failed run, not a transfer', async () => {
+  const { aw, id, read, provider, walletStore } = setup({ rule: { destination: { kind: 'bitcoin', address: BTC } } });
+  provider.withdrawToL1 = async () => ({ requestId: 'l1-tx', status: 'failed' });
+  const run = aw.checkAndExecute(id, 100_000, walletStore);
+  read.resolve({ balance: 100_000 });
+  await run;
+  assert.equal(events(aw, id)[0][0], 'failed');
+  assert.equal(aw.configs[id].failureStreak, 1);
+});
+
 test('less than an on-chain address takes is a wait, not a failed try, and a quote never asks for less', async () => {
   // [balance, fee, quoted, what happened]. A silent payment address takes 330 at the least.
   for (const [balance, fee, quoted, event] of [

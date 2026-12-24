@@ -577,7 +577,9 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
             deductFeeFromWithdrawalAmount: true,
             idempotencyKey: hand.key,
           })
-          return { id: result.requestId }
+          // Accepted is sent: it confirms on the network's own time. Only the
+          // wallet's own "failed" is passed on.
+          return { id: result.requestId, ...(result.status === 'failed' ? { status: 'failed' } : {}) }
         }
         return provider.payLightningAddress(address, amount, '', null, { idempotencyKey: hand.key })
       }

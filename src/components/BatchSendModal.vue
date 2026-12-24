@@ -670,7 +670,7 @@ import { lnurlToUrl } from '../utils/addressUtils'
 import { resolveSuccessAction, formatSuccessActionUrl } from '../utils/successAction.js'
 import { openInAppBrowser } from '../utils/inAppBrowser.js'
 import { buildPaymentError, formatInsufficientBalanceBreakdown } from '../utils/userErrors'
-import { isUnconfirmedPayment } from '../utils/paymentOutcome.js'
+import { isUnconfirmedPayment, PAYMENT_FAILED } from '../utils/paymentOutcome.js'
 import { describeSend } from '../utils/openSends.js'
 import { openSendFactsOf } from '../utils/nwcWallet.js'
 import ContactAvatar from './AddressBook/ContactAvatar.vue'
@@ -1602,6 +1602,7 @@ async function startBatch() {
               deductFeeFromWithdrawalAmount: false,
               idempotencyKey: hand.key
             })
+            if (payment?.status === 'failed') throw Object.assign(new Error('Withdrawal failed'), { code: PAYMENT_FAILED })
             result.status = 'success'
           }
         }
