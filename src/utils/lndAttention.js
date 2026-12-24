@@ -3,6 +3,7 @@
 const NODE_PROBLEMS = Object.freeze({
   NODE_CERT_CHANGED: 'Your node looks different',
   NODE_TLS_ERROR: "This phone does not trust your node's certificate",
+  NODE_ADDRESS_REFUSED: "This iPhone does not accept your node's own certificate at this address. Use the node's IP address or its .local name.",
   NODE_HTTPS_ONLY: 'Use an https address for your node',
   NODE_PORT_MISMATCH: 'The address and the port field name different ports',
   NODE_RPC_ERROR: 'Your node sent an answer BuhoGO cannot read',

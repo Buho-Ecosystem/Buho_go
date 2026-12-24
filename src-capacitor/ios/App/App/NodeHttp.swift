@@ -316,7 +316,14 @@ private final class NodeExchange: NSObject, URLSessionDataDelegate, @unchecked S
             return
         }
         if let error {
-            fail(session, (error as? URLError)?.code == .timedOut ? "NODE_TIMEOUT" : "NODE_NETWORK_ERROR")
+            let reason = (error as? URLError)?.code
+            // The pin matched and the system still said no: App Transport Security accepts a
+            // node's own certificate for an IP address or a local name, not for a domain name.
+            if case .pin = input.trust, reason == .secureConnectionFailed, verified, noHTTPRequestSent {
+                fail(session, "NODE_ADDRESS_REFUSED")
+                return
+            }
+            fail(session, reason == .timedOut ? "NODE_TIMEOUT" : "NODE_NETWORK_ERROR")
             return
         }
         // A server may close immediately after a valid final JSON object without a newline.
@@ -383,6 +390,8 @@ private final class CertificatePeek {
         connection.stateUpdateHandler = { state in
             switch state {
             case .failed, .cancelled, .ready: self.finish()
+            // Nothing listens there. Other waits can pass, such as the question about the local network.
+            case .waiting(.posix(.ECONNREFUSED)): self.finish()
             default: break
             }
         }

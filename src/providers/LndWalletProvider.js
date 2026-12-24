@@ -15,7 +15,7 @@ const failure = (code) => Object.assign(new Error(code), { code });
 
 // Transport failures the native layer only reports when nothing reached the node:
 // the request was refused before connecting, or the node's certificate was.
-const NOT_DISPATCHED = new Set(['NODE_TLS_ERROR', 'NODE_INVALID_ARGUMENT', 'NODE_NATIVE_ONLY']);
+const NOT_DISPATCHED = new Set(['NODE_TLS_ERROR', 'NODE_ADDRESS_REFUSED', 'NODE_INVALID_ARGUMENT', 'NODE_NATIVE_ONLY']);
 function transportFailure(error, trust) {
   const code = typeof error?.code === 'string' && error.code.startsWith('NODE_') ? error.code : 'NODE_NETWORK_ERROR';
   if (!NOT_DISPATCHED.has(code)) return failure(code);

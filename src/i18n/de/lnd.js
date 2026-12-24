@@ -106,5 +106,6 @@ export default {
   "This command shows it on your node.": "Dieser Befehl zeigt ihn auf deinem Node an.",
   "Run it on your node. Then choose Enter details by hand and paste the key it prints.": "Führe ihn auf deinem Node aus. Wähle dann „Daten von Hand eingeben“ und füge den ausgegebenen Schlüssel ein.",
   "Anyone with this key can spend the Bitcoin on your node. It stays in secure storage on this phone.": "Wer diesen Schlüssel hat, kann die Bitcoin auf deinem Node ausgeben. Er bleibt im sicheren Speicher dieses Telefons.",
-  "Anyone with this key can spend the Bitcoin on your node and manage it. It stays in secure storage on this phone.": "Wer diesen Schlüssel hat, kann die Bitcoin auf deinem Node ausgeben und ihn verwalten. Er bleibt im sicheren Speicher dieses Telefons."
+  "Anyone with this key can spend the Bitcoin on your node and manage it. It stays in secure storage on this phone.": "Wer diesen Schlüssel hat, kann die Bitcoin auf deinem Node ausgeben und ihn verwalten. Er bleibt im sicheren Speicher dieses Telefons.",
+  "This iPhone does not accept your node's own certificate at this address. Use the node's IP address or its .local name.": "Dieses iPhone akzeptiert das eigene Zertifikat deines Nodes unter dieser Adresse nicht. Nutze die IP-Adresse des Nodes oder seinen .local-Namen."
 };

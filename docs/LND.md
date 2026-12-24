@@ -71,6 +71,7 @@ Invoices are made on the node. "Bitcoin received" follows the same rules as for 
 - **Tor addresses.** Refused by name at setup. A local or VPN address works.
 - **Closed channels, and opening or closing channels.**
 - **LDK nodes.** They connect over NWC.
+- **iPhone: a node's own certificate under a domain name.** iOS accepts one for an IP address or a `.local` name only (App Transport Security), and setup says so. A domain name works with a certificate the phone trusts. Allowing more would mean switching that protection off for the whole app.
 
 ## Testing
 

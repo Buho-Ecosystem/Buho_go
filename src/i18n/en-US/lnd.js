@@ -106,5 +106,6 @@ export default {
   "This command shows it on your node.": "This command shows it on your node.",
   "Run it on your node. Then choose Enter details by hand and paste the key it prints.": "Run it on your node. Then choose Enter details by hand and paste the key it prints.",
   "Anyone with this key can spend the Bitcoin on your node. It stays in secure storage on this phone.": "Anyone with this key can spend the Bitcoin on your node. It stays in secure storage on this phone.",
-  "Anyone with this key can spend the Bitcoin on your node and manage it. It stays in secure storage on this phone.": "Anyone with this key can spend the Bitcoin on your node and manage it. It stays in secure storage on this phone."
+  "Anyone with this key can spend the Bitcoin on your node and manage it. It stays in secure storage on this phone.": "Anyone with this key can spend the Bitcoin on your node and manage it. It stays in secure storage on this phone.",
+  "This iPhone does not accept your node's own certificate at this address. Use the node's IP address or its .local name.": "This iPhone does not accept your node's own certificate at this address. Use the node's IP address or its .local name."
 };
