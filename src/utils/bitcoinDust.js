@@ -12,6 +12,8 @@
  *   330   bc1p…                          (Taproot)
  *   540   3… / 2…                        (P2SH)
  *   546   1… / m… / n…                   (P2PKH)
+ *   330   sp1…                           (silent payment: it arrives at a
+ *                                         new Taproot address; 2026-12-24)
  *
  * This is only what the screens go by: the amount field's minimum, and
  * which speeds still leave enough when everything is sent. The wallet checks
@@ -20,6 +22,7 @@
  *
  * Pure: no wallet, no network.
  */
+import { isSilentPaymentAddress } from './silentPayment.js'
 
 /** The largest limit: what an address that cannot be read is held to. */
 export const LARGEST_DUST_LIMIT_SATS = 546
@@ -48,6 +51,7 @@ export function bitcoinDustLimit(address) {
     if (version === 'p' && programChars === SCRIPT_OR_KEY_CHARS) return 330
     return LARGEST_DUST_LIMIT_SATS
   }
+  if (isSilentPaymentAddress(value)) return 330
   // Base58, pay to a script hash: 3… on mainnet, 2… on the test networks.
   if (/^[23][1-9A-HJ-NP-Za-km-z]{25,34}$/.test(value)) return 540
   return LARGEST_DUST_LIMIT_SATS

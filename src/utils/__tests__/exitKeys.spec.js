@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { SILENT_ADDRESS } from '../../../scripts/fixtures/silentPayments.mjs';
 import { HDKey } from '@scure/bip32';
 import { mnemonicToSeedSync } from '@scure/bip39';
 import {
@@ -97,6 +98,8 @@ test('the destination refuses other networks and the wallet’s own Spark deposi
   assert.deepEqual(classifyDestination(deposit, { excluded: [deposit.toUpperCase()] }), { ok: false, reason: 'spark_deposit' });
   assert.deepEqual(classifyDestination(FIRST, { network: 'regtest' }), { ok: false, reason: 'wrong_network' });
   assert.deepEqual(classifyDestination('alice@example.com'), { ok: false, reason: 'not_onchain' });
+  // Payable from Send, but an exit pays a plain script and could not derive one.
+  assert.deepEqual(classifyDestination(SILENT_ADDRESS), { ok: false, reason: 'not_onchain' });
 });
 
 test('the destination refuses any exit\'s fee money address', () => {

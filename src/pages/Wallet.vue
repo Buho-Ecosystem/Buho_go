@@ -688,12 +688,12 @@ import { diagnoseConnection } from '../utils/connectivity.js';
 import { counterpartyError, isCounterpartyError, keepOrigin } from '../utils/errorOrigin.js';
 import { PAY_REQUEST_ERROR, fetchAddressPayRequest, fetchPayRequest, lightningAddressUrl, payoutCeilingSats, readPayRequest, requestPayInvoice } from '../utils/lnurlPay.js';
 import {parsePayRequestMetadata, serviceTitle, normalizeServiceImage, serviceIdentity} from '../utils/lnurlMetadata.js';
-import {isLightningInvoice as isLightningInvoiceShared, isLightningAddress as isLightningAddressShared, stripWrapperScheme, nativeRailsFromBip21, canonicalLnurl, lnurlDomain, lnurlToUrl} from '../utils/addressUtils.js';
+import {isLightningInvoice as isLightningInvoiceShared, isLightningAddress as isLightningAddressShared, stripWrapperScheme, nativeRailsFromBip21, canonicalLnurl, lnurlDomain, lnurlToUrl, onchainAddressType} from '../utils/addressUtils.js';
 // One rule for "what is this string", shared with the Send field and the
 // home clipboard strip, so resolving from Home can't disagree with the sheet.
-import {classifyDestination, normalizeDestination} from '../utils/clipboardSuggestion.js';
+import {classifyDestination, normalizeDestination, silentPaymentInstead} from '../utils/clipboardSuggestion.js';
 import {classifyIdentifier} from '../utils/nostrLookup.js';
-import { AMOUNTLESS_INVOICE, canWalletPay } from '../utils/walletCapabilities.js';
+import { AMOUNTLESS_INVOICE, canWalletPay, isPaidOnchain, walletSwitchHint } from '../utils/walletCapabilities.js';
 import {
   APP_MAX_PAYMENT_SATS,
   PAYING_REASON,
@@ -1709,7 +1709,7 @@ export default {
           fallbackName: p.contactName || this.$t('Bitcoin payment'),
           fallbackColor: '#F7931A',
           fallbackInitial: p.contactName ? undefined : '₿',
-          addressType: 'bitcoin',
+          addressType: onchainAddressType(p.bitcoinAddress),
           address: p.bitcoinAddress,
         });
       } else if (p.type === 'lnurl' || p.type === 'lnurl_pay') {
@@ -2051,7 +2051,7 @@ export default {
       if (!p) return 'lightning';
       if (p.sparkAddress) return 'spark';
       if (p.arkadeAddress) return 'arkade';
-      if (p.bitcoinAddress) return 'bitcoin';
+      if (p.bitcoinAddress) return onchainAddressType(p.bitcoinAddress);
       // An invoice that names no amount is a destination of its own: not
       // every wallet that pays invoices can pay it (utils/walletCapabilities).
       if (p.type === 'lightning_invoice' && !(Number(p.amount) > 0)) return AMOUNTLESS_INVOICE;
@@ -2849,7 +2849,7 @@ export default {
         if (!this.isContextualAttemptCurrent(attempt)) return;
         const target = { ...intent, ...resolved };
         if (!target.address) throw new Error('Missing destination');
-        const types = { spark: 'spark_address', arkade: 'arkade_address', bitcoin: 'bitcoin_address', lightning: 'lightning_address', lnurl: 'lnurl', invoice: 'lightning_invoice', nostr: 'nostr_identifier' };
+        const types = { spark: 'spark_address', arkade: 'arkade_address', bitcoin: 'bitcoin_address', silent_payment: 'silent_payment', lightning: 'lightning_address', lnurl: 'lnurl', invoice: 'lightning_invoice', nostr: 'nostr_identifier' };
         await this.onPaymentDetected({
           // Keep parsed request amounts and verification parameters from the
           // shared destination chooser; these remain subject to its pipeline.
@@ -3174,6 +3174,8 @@ export default {
         networkLabel = this.$t('Arkade'); address = p.arkadeAddress;
       } else if (p.bitcoinAddress) {
         networkLabel = this.$t('Bitcoin'); address = p.bitcoinAddress;
+        // Only the details name the kind: everywhere else it is a Bitcoin payment.
+        if (onchainAddressType(address) === 'silent_payment') addressLabel = this.$t('Silent payment address');
       } else if (p.lightningAddress) {
         address = p.lightningAddress; addressLabel = this.$t('Payment address');
       } else if (p.lnurl || p.type === 'lnurl' || p.type === 'lnurl_pay') {
@@ -3502,7 +3504,7 @@ export default {
         // Written down before the wallet is asked: a retry of this payment
         // never pays twice (services/trackedSend).
         const openSend = describeSend({
-          payment: { bitcoinAddress: destinationAddress }, walletId: walletId || this.walletStore.activeWalletId, walletType: 'spark', amountSats,
+          payment: { bitcoinAddress: destinationAddress, bip21: payment?.bip21 }, walletId: walletId || this.walletStore.activeWalletId, walletType: 'spark', amountSats,
           context: this.paymentIntent?.context || 'send',
         });
         if (openSend) openSend.fee = { sats: fee.totalFeeSats };
@@ -4460,7 +4462,7 @@ export default {
      */
     onRedeemScanned(value) {
       const parsed = parsePaymentDestination(value);
-      if (!parsed || parsed.type === 'unknown' || (!parsed.valid && parsed.type !== 'bolt12_offer')) {
+      if (!parsed || parsed.type === 'unknown' || (!parsed.valid && !parsed.unsupported)) {
         // Nothing will consume the stashed receive amount — drop it so it
         // can never leak into a later, unrelated withdraw.
         this.pendingWithdrawTargetSats = null;
@@ -4896,20 +4898,26 @@ export default {
      * wallet can settle for free (Spark transfer) or near-free (ark1 → ark1).
      * `payerType` is that wallet's type (the active wallet's when omitted).
      *
-     * Only destinations that came out of the URI itself are re-routed
-     * (lightning_invoice / bitcoin_address / bolt12_offer); a payload that is
-     * already on a native rail, or that never was a BIP21 URI, passes through
-     * untouched. The rail values are pre-validated by nativeRailsFromBip21 —
-     * a malformed spark=/ark= param can never hijack the destination.
+     * A silent payment address (`sp=`) takes the place of the plain address
+     * next to it for a wallet that can pay it (silentPaymentInstead).
      *
-     * Main send flow only, on purpose: batch send, auto-withdraw, internal
-     * transfer and kiosk keep their existing rails.
+     * Only destinations that came out of the URI itself are re-routed
+     * (lightning_invoice / bitcoin_address / silent_payment / bolt12_offer);
+     * a payload that is already on a native rail, or that never was a BIP21
+     * URI, passes through untouched. The rail values are pre-validated by
+     * nativeRailsFromBip21 — a malformed spark=/ark= param can never hijack
+     * the destination.
+     *
+     * For the send flow, which the kiosk's withdraw opens too. Batch send and
+     * internal transfers read no codes, and an Auto-Transfer rule reads one
+     * for its own wallet (utils/autoTransfer readDestination).
      */
     preferNativeBip21Rail(paymentData, payerType = this.walletStore.activeWalletType) {
       const bip21 = paymentData?.bip21;
       if (!bip21) return paymentData;
       const reroutable = paymentData.type === 'lightning_invoice'
         || paymentData.type === 'bitcoin_address'
+        || paymentData.type === 'silent_payment'
         || paymentData.type === 'bolt12_offer';
       if (!reroutable) return paymentData;
 
@@ -4920,6 +4928,8 @@ export default {
       if (payerType === 'spark' && rails.spark) {
         return { ...paymentData, type: 'spark_address', data: rails.spark, ...withAmount };
       }
+      const silent = silentPaymentInstead(bip21, paymentData.type, payerType);
+      if (silent) return { ...paymentData, type: 'silent_payment', data: silent };
       if (payerType === 'arkade' && rails.ark) {
         return { ...paymentData, type: 'arkade_address', data: rails.ark, ...withAmount };
       }
@@ -5006,7 +5016,7 @@ export default {
       try {
         // A contact handoff is exclusively a payment. Do not let a stale or
         // unexpected destination open authentication, receive or address UI.
-        if (this.paymentOnly && !['lightning_invoice', 'lnurl', 'lightning_address', 'nostr_identifier', 'spark_address', 'spark_invoice', 'arkade_address', 'bitcoin_address'].includes(paymentData.type)) {
+        if (this.paymentOnly && !['lightning_invoice', 'lnurl', 'lightning_address', 'nostr_identifier', 'spark_address', 'spark_invoice', 'arkade_address', 'bitcoin_address', 'silent_payment'].includes(paymentData.type)) {
           resolved = false;
           this.failSendResolution(this.$t('This link cannot be used for a payment. Ask the recipient for a payment request.'), true, { retryable: false });
           return;
@@ -5025,12 +5035,11 @@ export default {
         );
 
         // Transform the payment data to match expected structure
-        if (paymentData.type === 'silent_payment' && paymentData.data) {
-          // Recognized BIP-352 format, unpayable on every rail we have.
-          // Stop before any provider call with the explanation, exactly
-          // like BOLT12 offers.
+        if (paymentData.type === 'unsupported_silent_payment' && paymentData.data) {
+          // A later version than any wallet can pay. Stop before any
+          // provider call with the explanation, exactly like BOLT12 offers.
           this.walletStore.showUnsupportedSilentPayment({
-            route: 'Silent Payment address',
+            route: 'Silent payment address',
             t: this.$t.bind(this),
           });
           return;
@@ -5377,14 +5386,17 @@ export default {
             ...paymentData,
             arkadeAddress: paymentData.data
           };
-        } else if (paymentData.type === 'bitcoin_address' && paymentData.data) {
-          // Bitcoin on-chain: Spark (L1 withdraw) or Arkade (Ramps offboard).
-          // The paying wallet must be one of them, not necessarily the active one.
+        } else if (isPaidOnchain(paymentData.type) && paymentData.data) {
+          // Bitcoin on-chain: Spark (L1 withdraw) or Arkade (Ramps offboard),
+          // and only Spark for a silent payment address. The paying wallet must
+          // be one that can, not necessarily the active one.
           // A request's amount (bitcoin:…?amount=0.0005) is paid as asked, like an invoice's.
           const fixedAmountSats = this.requestAmountSats(paymentData);
           const payerType = this.walletTypeOf(payerFor(fixedAmountSats));
-          if (!this.paymentOnly && payerType !== 'spark' && payerType !== 'arkade') {
-            throw new Error('Bitcoin withdrawals require a Spark or Arkade wallet');
+          if (!this.paymentOnly && !canWalletPay(payerType, paymentData.type)) {
+            resolved = false;
+            this.failSendResolution(walletSwitchHint(paymentData.type, this.$t.bind(this)), fromField, { retryable: false });
+            return;
           }
           this.pendingPayment = {
             ...paymentData,
@@ -5802,8 +5814,8 @@ export default {
         // already decided it is one (never a checkout's address for one
         // order, a till or a verified business). It carries no address stamp
         // (see below), so it only finds its contact and offers the save.
-        const onChainAddress = payAgain?.addressType === 'bitcoin'
-          ? canonicalContactAddress(payAgain.address, 'bitcoin') || null : null;
+        const paidOnchain = !!payAgain && isPaidOnchain(payAgain.addressType);
+        const onChainAddress = paidOnchain ? canonicalContactAddress(payAgain.address, payAgain.addressType) || null : null;
         const onChainContact = onChainAddress ? this.addressBookStore.findContactByAddress(onChainAddress) : null;
         const saveAddress = recipientAddress || onChainAddress;
         const shouldOfferSave = isCompletedSend && !!(saveAddress && !existingContact && !onChainContact);
@@ -5847,8 +5859,8 @@ export default {
         const merchantVerification = this.brantaReceipt(payment);
         // An on-chain send has no address stamp to be matched by, so its
         // Pay again record waits on its own for the payment's id.
-        if (payAgain?.addressType === 'bitcoin') this.queueOnChainPayAgain(payAgain, result?.id, sendingWalletId);
-        const addressPayAgain = payAgain?.addressType === 'bitcoin' ? null : payAgain;
+        if (paidOnchain) this.queueOnChainPayAgain(payAgain, result?.id, sendingWalletId);
+        const addressPayAgain = paidOnchain ? null : payAgain;
 
         if (invoiceContactId && !existingContact) {
           try {
@@ -5945,7 +5957,7 @@ export default {
             : null;
           this.saveContactData = {
             address: saveAddress,
-            addressType: onChainAddress && !recipientAddress ? 'bitcoin' : recipientAddressType,
+            addressType: onChainAddress && !recipientAddress ? payAgain.addressType : recipientAddressType,
             name: '',
             notes: '',
             // LUD-11 storeable service: what it said about itself (LUD-06),
@@ -6622,7 +6634,7 @@ export default {
         : payLink ? { address: payLink, addressType: 'lnurl' }
           : p.sparkAddress ? { address: p.sparkAddress, addressType: 'spark' }
             : p.arkadeAddress ? { address: p.arkadeAddress, addressType: 'arkade' }
-              : p.bitcoinAddress ? { address: p.bitcoinAddress, addressType: 'bitcoin' }
+              : p.bitcoinAddress ? { address: p.bitcoinAddress, addressType: onchainAddressType(p.bitcoinAddress) }
                 : null;
       if (!destination) return null;
       return {
@@ -6643,6 +6655,8 @@ export default {
       this.transactionMetadataStore.enqueuePendingContactLink({
         amountSats: record.amountSats,
         payAgain: record,
+        // The id proves the payment, so it can name who was paid as well.
+        contactId: this.addressBookStore.findContactByAddress(record.address)?.id || null,
         transactionId,
         walletId,
       }).catch((err) => console.warn('[wallet] could not queue Pay again:', err));
@@ -6891,7 +6905,7 @@ export default {
         // refresh, so we don't need to know the provider-assigned id.
         // An on-chain send is matched by its id alone: by amount and time it
         // could take an unrelated payment.
-        const linkable = data.addressType !== 'bitcoin' || !!data.transactionId;
+        const linkable = !isPaidOnchain(data.addressType) || !!data.transactionId;
         if (newContact?.id && linkable) {
           try {
             await this.transactionMetadataStore.enqueuePendingContactLink({
@@ -7289,6 +7303,8 @@ export default {
       // The wallet that pays decides who can estimate: the active wallet,
       // unless "Pay with" chose another.
       const walletType = this.getSendingWalletType();
+      // A wallet that cannot pay this is not asked what it would cost.
+      if (!canWalletPay(walletType, this.pendingDestinationType)) return;
 
       if (walletType === 'arkade' && this.pendingPayment.bitcoinAddress) {
         const run = this._feeEstimateRun;

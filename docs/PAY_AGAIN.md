@@ -31,7 +31,8 @@ Only what the user chose to pay, recorded by the main send flow at send time
 - a reusable pay link (LUD-11, `disposable: false`), the link that was paid;
 - a Spark or Arkade address;
 - a Bitcoin (on-chain) address, typed, pasted or from a code that carries
-  only the address. Reusing it is the user's choice, as when typing it again.
+  only the address. Reusing it is the user's choice, as when typing it again;
+- a silent payment address, which is made to be reused.
 
 Never: an invoice, a Spark invoice, a payment code that names one order (an
 amount, a Lightning invoice or offer, a native `spark=`/`ark=` address, a
@@ -43,7 +44,11 @@ transfers between own wallets, Auto-Transfer and purchases.
 An on-chain send has no address stamp to be matched by, so its record is
 queued on its own with the id the send returned (Spark: the withdrawal id;
 Arkade: the transaction id) and waits for exactly that payment; the History
-row keeps its "Bitcoin sent" title.
+row keeps its "Bitcoin sent" title unless the address belongs to a saved
+contact, whose name the same record then brings. The receipt reads where the
+money went from the wallet's own record (`paidAddress` in
+`TransactionDetails.vue`): that is shown to check, and never paid again or
+saved unless a record above exists.
 
 The amount is the amount the user entered: what the recipient was sent, not
 the fee-inclusive total. Every on-chain send, Arkade's included, now adds its

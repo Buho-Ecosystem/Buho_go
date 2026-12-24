@@ -74,7 +74,7 @@
                 </template>
                 <Icon icon="tabler:chevron-right" width="18" height="18" class="iform-line-chevron" />
               </button>
-              <button v-if="draft.destination?.kind === 'bitcoin'" type="button" class="iform-line" @click="push('speed')">
+              <button v-if="paysOnchain" type="button" class="iform-line" @click="push('speed')">
                 <span class="iform-line-label">{{ $t('Arrives') }}</span>
                 <span class="iform-line-value">{{ speedLabel(draft.feeSpeed) }}</span>
                 <Icon icon="tabler:chevron-right" width="18" height="18" class="iform-line-chevron" />
@@ -263,6 +263,7 @@ import { keypadSats } from '../../utils/amountKeypad.js';
 import { fetchAddressPayRequest, lightningAddressUrl, payRequestLimits } from '../../utils/lnurlPay.js';
 import { readPayerRequest } from '../../utils/lud18.js';
 import { readClipboardCrossPlatform } from '../../utils/shopClipboard.js';
+import { isPaidOnchain } from '../../utils/walletCapabilities.js';
 import {
   DESTINATION_KIND,
   DESTINATION_PROBLEM,
@@ -270,6 +271,7 @@ import {
   amountLimit,
   amountSats,
   destinationProblem,
+  onchainLimits,
   readDestination,
   routeFor,
   thresholdSuggestions,
@@ -308,6 +310,8 @@ export default {
       candidateAttempt: 0,
       // What the address read in this sheet takes: { address, minSats, maxSats }.
       addressLimits: null,
+      // The quoted network fee of a transfer to a Bitcoin address, null until known.
+      onchainFee: null,
       addressOpen: false,
       scanning: false,
       saving: false,
@@ -348,9 +352,13 @@ export default {
       if (this.problem) return this.reason(this.problem, this.draft.destination);
       return this.limitProblem ? this.reason(this.limitProblem.reason, this.draft.destination, this.limitProblem.limitSats) : '';
     },
-    /** What the chosen address takes, when it was read in this sheet (pasted or scanned). */
+    /**
+     * What the chosen address takes: on-chain it follows from the address, a
+     * Lightning address says it when it was read in this sheet (pasted or scanned).
+     */
     destinationLimits() {
       const d = this.draft.destination;
+      if (this.paysOnchain) return onchainLimits(d);
       return d?.kind === DESTINATION_KIND.LIGHTNING && this.addressLimits?.address === d.address ? this.addressLimits : null;
     },
     /**
@@ -371,6 +379,10 @@ export default {
       const d = this.draft.destination;
       return d?.kind === DESTINATION_KIND.WALLET ? this.walletStore.wallets.find((w) => w.id === d.walletId) || null : null;
     },
+    /** The person picks how fast it arrives, and the fee is quoted. */
+    paysOnchain() {
+      return isPaidOnchain(this.draft.destination?.kind);
+    },
     route() {
       return this.wallet ? routeFor(this.wallet.type || 'nwc', this.draft.destination, this.destinationWallet) : null;
     },
@@ -383,13 +395,25 @@ export default {
       const keep = amountSats(this.draft.keep, this.rateFor);
       if (threshold == null || keep == null) return `${holds}.`;
       if (balance <= threshold) return this.$t('{holds}, so nothing moves yet.', { holds });
-      const amount = transferAmount({ balanceSats: balance, thresholdSats: threshold, keepSats: keep, route: this.route });
+      // Without its fee, what would arrive at a Bitcoin address is not known.
+      if (this.paysOnchain && this.onchainFee == null) return `${holds}.`;
+      const amount = transferAmount({ balanceSats: balance, thresholdSats: threshold, keepSats: keep, route: this.route, feeSats: this.onchainFee });
       if (!amount || !this.draft.destination) return `${holds}.`;
       // What would move is held against what the destination takes, as the rule itself does when it runs.
       const limit = amountLimit(amount, this.destinationLimits);
       if (limit?.reason === 'below_minimum') return this.$t('{holds}, so nothing moves yet.', { holds });
       if (limit) return `${holds}. ${this.reason(limit.reason, this.draft.destination, limit.limitSats)}`;
       return this.$t('{holds}, so about {amount} moves once it is on.', { holds, amount: formatSats(amount, this.ctx) });
+    },
+    /** What could leave the wallet now, before any fee. */
+    available() {
+      const keep = amountSats(this.draft.keep, this.rateFor);
+      return this.wallet && keep != null ? (this.walletStore.getDisplayBalance(this.wallet.id)?.balance ?? 0) - keep : 0;
+    },
+    /** What the network fee depends on, so it is asked for once per choice. '' when there is nothing to quote. */
+    feeKey() {
+      if (!this.modelValue || !this.paysOnchain || this.problem || this.available < this.destinationLimits.minSats) return '';
+      return [this.draft.walletId, this.draft.destination.address, this.draft.feeSpeed].join('|');
     },
     keepTooHigh() {
       if (!this.draft.keep || !this.draft.threshold) return false;
@@ -471,6 +495,7 @@ export default {
         if (open) this.load();
       },
     },
+    feeKey: { immediate: true, handler: 'askFee' },
   },
   methods: {
     load() {
@@ -480,6 +505,13 @@ export default {
       this.draft = rule && this.editing
         ? { walletId: this.walletId, threshold: rule.threshold, keep: rule.keep, destination: rule.destination, feeSpeed: rule.feeSpeed }
         : { ...emptyDraft(), walletId: startWallet };
+    },
+    /** The fee the transfer would pay now. Without an answer the sheet names no amount. */
+    async askFee(asked) {
+      this.onchainFee = null;
+      if (!asked) return;
+      const quote = await this.autoTransfer.bitcoinQuote(this.walletStore, this.draft.walletId, this.draft, this.available, this.destinationLimits.minSats).catch(() => null);
+      if (asked === this.feeKey) this.onchainFee = quote?.totalFee ?? null;
     },
     reset() {
       this.candidateAttempt++;
@@ -544,7 +576,7 @@ export default {
       return '';
     },
     destinationIcon(destination) {
-      if (destination.kind === DESTINATION_KIND.BITCOIN) return 'tabler:currency-bitcoin';
+      if (isPaidOnchain(destination.kind)) return 'tabler:currency-bitcoin';
       if (destination.kind === DESTINATION_KIND.LIGHTNING) return 'tabler:at';
       return 'tabler:qrcode';
     },

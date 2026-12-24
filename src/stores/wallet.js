@@ -1037,9 +1037,8 @@ export const useWalletStore = defineStore('wallet', {
     },
 
     /**
-     * Explain a recognized BOLT12 offer consistently wherever it entered the
-     * app (Send, NFC, or an Android deep link). No provider call is made for
-     * this path, so the copy must not imply that a payment failed in flight.
+     * Explain a silent payment address of a later version than wallets can
+     * pay today, wherever it entered the app. Nothing was attempted.
      *
      * @param {{route?: string, t?: Function}} [ctx]
      */
@@ -1048,15 +1047,22 @@ export const useWalletStore = defineStore('wallet', {
         ? ctx.t
         : i18n.global.t.bind(i18n.global);
       const copy = getUnsupportedSilentPaymentCopy(t);
-      this.showPaymentError(new Error('Silent Payment address detected'), {
+      this.showPaymentError(new Error('Unsupported silent payment address version'), {
         context: 'payment',
         title: copy.title,
         reason: copy.reason,
-        route: ctx.route || 'Silent Payment address',
+        route: ctx.route || 'Silent payment address',
         t,
       });
     },
 
+    /**
+     * Explain a recognized BOLT12 offer consistently wherever it entered the
+     * app (Send, NFC, or an Android deep link). No provider call is made for
+     * this path, so the copy must not imply that a payment failed in flight.
+     *
+     * @param {{route?: string, t?: Function}} [ctx]
+     */
     showUnsupportedBolt12Offer(ctx = {}) {
       const t = typeof ctx.t === 'function'
         ? ctx.t

@@ -1,4 +1,5 @@
-import { FIXED_SPARK_INVOICE } from '../../../scripts/fixtures/sparkRequests.mjs';
+import { FIXED_SPARK_INVOICE, SPARK_RECEIVER } from '../../../scripts/fixtures/sparkRequests.mjs';
+import { SILENT_ADDRESS } from '../../../scripts/fixtures/silentPayments.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { counterpartyError } from '../errorOrigin.js';
@@ -15,6 +16,7 @@ import {
   failureReason,
   normalizeAmount,
   normalizeRule,
+  onchainLimits,
   readDestination,
   routeFor,
   routeReserve,
@@ -63,6 +65,10 @@ test('pasted or scanned text becomes a destination only when a rule can send to 
   assert.equal(readDestination('lnbc10u1pj0example', 'spark'), null, 'an invoice expires: not a destination');
   assert.equal(readDestination(FIXED_SPARK_INVOICE, 'spark'), null, 'a one-time Spark invoice cannot become a recurring payout');
   assert.equal(readDestination('hello', 'spark'), null);
+  // A mistyped address is refused while it is typed, not by every run of the rule.
+  const typo = address => address.slice(0, -1) + (address.endsWith('q') ? 'p' : 'q');
+  assert.deepEqual(readDestination(SPARK_RECEIVER, 'spark'), { kind: 'spark', address: SPARK_RECEIVER });
+  for (const address of [SPARK_RECEIVER, SILENT_ADDRESS, BTC]) assert.equal(readDestination(typo(address), 'spark'), null, address);
 });
 
 test('the route follows from both ends: Spark to Spark free, an address its own way', () => {
@@ -161,6 +167,7 @@ test('a balance that cannot be checked for 10 minutes needs the person; other wa
   const waiting = (since, reason = 'balance_unverified') => ({ enabled: true, events: [{ at: now, since, outcome: OUTCOME.SKIPPED, reason }] });
   assert.equal(ruleStatus(waiting(now - 2 * 60e3), { now }).kind, 'waiting', 'a short wait is just a wait');
   assert.equal(ruleStatus(waiting(now - STUCK_WAIT_MS), { now }).kind, 'attention');
+  assert.equal(ruleStatus(waiting(now - STUCK_WAIT_MS, 'offline'), { now }).kind, 'attention', 'so is one without a connection');
   assert.equal(ruleStatus(waiting(now - 60 * 60e3, 'no_rate'), { now }).kind, 'waiting', 'waiting for a rate is fine');
   assert.equal(ruleStatus({ ...waiting(now - STUCK_WAIT_MS), enabled: false }, { now }).kind, 'paused');
   assert.equal(isStuckWait({ at: now, outcome: OUTCOME.SKIPPED, reason: 'balance_unverified' }, now), false, 'a first entry starts the clock');
@@ -278,6 +285,10 @@ test('a rule stuck on its balance check is a warning with Try Again (#430)', () 
   assert.equal(copy.line, "Auto-Transfer can't check Shop's balance");
   assert.equal(copy.canRetry, true);
   assert.match(copy.text, /^Checking the balance took too long\. 15,962\u00a0sats stays in Shop\.$/);
+  // Stuck without a connection: nothing was wrong with the balance.
+  const offline = { ...rule, events: [{ ...rule.events[0], reason: 'offline' }] };
+  assert.equal(statusText(offline, ctx).text, "Couldn't send");
+  assert.match(attentionCopy(offline, { walletName: 'Shop', balanceSats: 15_962 }, ctx).text, /^There was no connection\. /);
 });
 
 test('Home and Recent describe an unknown run without promising a balance or inviting a retry', () => {
@@ -291,4 +302,18 @@ test('Home and Recent describe an unknown run without promising a balance or inv
   assert.doesNotMatch(JSON.stringify(copy), /failed|stays|15,962|couldn.t/i);
   assert.equal(statusText(rule, ctx).text, 'Transfer not confirmed');
   assert.equal(eventRow(event, ctx).value, 'Not confirmed');
+});
+
+test('a silent payment address is a destination for a Spark wallet\'s rule, and for no other', () => {
+  const destination = { kind: 'silent_payment', address: SILENT_ADDRESS };
+  assert.deepEqual(readDestination(SILENT_ADDRESS.toUpperCase(), 'spark'), destination);
+  assert.deepEqual(readDestination(`bitcoin:${BTC}?sp=${SILENT_ADDRESS}`, 'spark'), destination, 'over the plain address next to it');
+  assert.deepEqual(readDestination(`bitcoin:${BTC}?sp=${SILENT_ADDRESS}`, 'arkade'), { kind: 'bitcoin', address: BTC });
+  assert.equal(routeFor('spark', destination), ROUTE.BITCOIN);
+  assert.equal(destinationProblem({ source: shop, destination }), null);
+  for (const type of ['nwc', 'lnbits', 'arkade']) {
+    assert.equal(destinationProblem({ source: { id: 'x', type, name: 'X' }, destination }), DESTINATION_PROBLEM.CANNOT_PAY, type);
+  }
+  assert.deepEqual(onchainLimits(destination), { minSats: 330, maxSats: Infinity });
+  assert.equal(onchainLimits({ kind: 'lightning', address: LN }), null);
 });

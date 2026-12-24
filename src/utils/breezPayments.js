@@ -111,6 +111,9 @@ export function mapBreezPaymentToTx(payment) {
     preimage: preimageOf(payment),
     bolt11,
     onchainTxId: (d?.type === 'deposit' || d?.type === 'withdraw') ? d.txId : null,
+    // Where an on-chain payment went, as the person entered it. For a silent
+    // payment address the transaction itself shows another one.
+    destinationAddress: (d?.type === 'withdraw' && d.destinationAddress) || null,
   };
 }
 
