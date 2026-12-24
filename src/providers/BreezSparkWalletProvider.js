@@ -33,7 +33,7 @@ import { AUTO_CLAIM_THRESHOLDS } from '../stores/bitcoinPreferences.js';
 import { Invoice } from '@getalby/lightning-tools';
 import { fetchAddressPayRequest, lightningAddressUrl, requestPayInvoice } from '../utils/lnurlPay.js';
 import { fiatRatesService } from '../utils/fiatRates.js';
-import { isBitcoinAddress } from '../utils/addressUtils.js';
+import { isBitcoinAddress, payableSilentPaymentAddress } from '../utils/addressUtils.js';
 import { invoiceSats } from '../utils/lightningInvoice.js';
 import { decodeSparkDestination, identityPublicKeyFromSparkAddress } from '../utils/sparkPayment.js';
 import { registerRandomLightningAddress } from '../utils/lightningAddressNames.js';
@@ -2012,7 +2012,8 @@ export class BreezSparkWalletProvider extends WalletProvider {
   // ==========================================
 
   /**
-   * The fee, per speed, for a Bitcoin-address payment of `amountSats`.
+   * The fee, per speed, for a payment of `amountSats` to a Bitcoin address or
+   * a silent payment address. The SDK quotes and sends both the same way.
    *
    * With `wholeBalance`, `amountSats` is all the wallet holds and the quote
    * is the SDK's own for sending all of it, the fee taken out of the amount
@@ -2023,7 +2024,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
   async getWithdrawalFeeQuote(amountSats, destinationAddress, { wholeBalance = false } = {}) {
     this._ensureConnected();
 
-    if (!this._isValidBitcoinAddress(destinationAddress)) {
+    if (!this._isPayableOnchain(destinationAddress)) {
       throw new Error('Invalid Bitcoin address');
     }
 
@@ -2085,7 +2086,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
   }) {
     this._ensureConnected();
 
-    if (!this._isValidBitcoinAddress(destinationAddress)) {
+    if (!this._isPayableOnchain(destinationAddress)) {
       throw new Error('Invalid Bitcoin address');
     }
     if (!feeQuoteId) {
@@ -2234,8 +2235,14 @@ export class BreezSparkWalletProvider extends WalletProvider {
   // Mempool helpers (engine-independent)
   // ==========================================
 
+  /** A plain Bitcoin address: the only kind a deposit refund can go to. */
   _isValidBitcoinAddress(address) {
     return isBitcoinAddress(address);
+  }
+
+  /** An address a payment can go to: a plain one or a silent payment address. */
+  _isPayableOnchain(address) {
+    return this._isValidBitcoinAddress(address) || !!payableSilentPaymentAddress(address);
   }
 
   getMempoolExplorerUrl() {

@@ -5,14 +5,16 @@
  * payment, the shared contacts doc another app wrote) goes through here, so
  * a contact always holds one lasting address in one stored form:
  *
- *   - Recognition: Lightning address, LNURL pay link, Spark, Arkade or
- *     Bitcoin address. A Lightning invoice or a Spark invoice pays once and
+ *   - Recognition: Lightning address, LNURL pay link, Spark, Arkade,
+ *     Bitcoin or silent payment address. A Lightning invoice or a Spark invoice pays once and
  *     expires, so it is never a contact; the reader says so instead.
  *   - Unwrapping: a payment link (BIP21 `bitcoin:`) gives its lasting part,
  *     the Spark address first, then Arkade, then a reusable Lightning link,
- *     then the Bitcoin address when the link does not name one order.
+ *     then the silent payment address, which is made to be reused, then the
+ *     Bitcoin address when the link does not name one order.
  *     `lightning:` / `lnurl:` wrappers are dropped.
- *   - Stored form: bech32 strings (Spark, Arkade, segwit Bitcoin, LNURL) are
+ *   - Stored form: bech32 strings (Spark, Arkade, segwit Bitcoin, silent
+ *     payment, LNURL) are
  *     case-insensitive by spec and stored lowercase, so "Bc1q…" from a phone
  *     keyboard or "BC1Q…" from an upper-case QR becomes the address it
  *     means. Base58 Bitcoin addresses keep their case: there it is part of
@@ -35,6 +37,7 @@ import {
   isLightningInvoice,
   isLnurl,
   isSparkAddress,
+  payableSilentPaymentAddress,
   stripWrapperScheme,
 } from './addressUtils.js'
 
@@ -51,10 +54,11 @@ const INVALID = Object.freeze({ problem: 'invalid' })
 /**
  * The kind of a bare identifier, by format alone. No unwrapping.
  * @param {unknown} value
- * @returns {'spark'|'arkade'|'bitcoin'|'lnurl'|'lightning'|null}
+ * @returns {'silent_payment'|'spark'|'arkade'|'bitcoin'|'lnurl'|'lightning'|null}
  */
 export function contactAddressType(value) {
   if (typeof value !== 'string' || !value.trim() || isAddressRequest(value)) return null
+  if (payableSilentPaymentAddress(value)) return 'silent_payment'
   if (isSparkAddress(value)) return 'spark'
   if (isArkadeAddress(value)) return 'arkade'
   if (isBitcoinAddress(value)) return 'bitcoin'
@@ -74,6 +78,7 @@ export function canonicalContactAddress(value, type) {
   const text = typeof value === 'string' ? value.trim() : ''
   if (!text || isAddressRequest(text)) return ''
   switch (type) {
+    case 'silent_payment': return payableSilentPaymentAddress(text)
     case 'spark': return sparkAddress(text)
     case 'arkade': return arkadeAddress(text)
     case 'bitcoin': return bitcoinAddress(text)
@@ -128,7 +133,7 @@ function readBare(value) {
 function fromPaymentLink(link) {
   if (!link) return null
   const params = link.params || {}
-  const candidates = [params.spark, params.ark, link.lightning]
+  const candidates = [params.spark, params.ark, link.lightning, params.sp]
   // The Bitcoin address of a checkout is that order's address.
   if (!namesOneOrder(link)) candidates.push(link.address)
   for (const candidate of candidates) {

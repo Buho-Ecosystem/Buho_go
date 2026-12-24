@@ -330,7 +330,7 @@ console.log('✓ dark: list, rule page, edit sheet');
     store.providers.shop = {
       getBalance: async () => ({ balance }),
       transferToSparkAddress: async (address, amount) => {
-        if (window.__failNext) throw new Error('Request timed out');
+        if (window.__failNext) throw new Error('Transfer failed');
         window.__sent.push([address, amount]);
         return { id: `sp-${window.__sent.length}` };
       },
@@ -377,7 +377,7 @@ console.log('✓ dark: list, rule page, edit sheet');
     return JSON.parse(JSON.stringify(aw.configs.shop));
   });
   state = await tryNow();
-  assert.deepEqual([state.events[0].outcome, state.events[0].reason, state.enabled], ['failed', 'offline', true]);
+  assert.deepEqual([state.events[0].outcome, state.events[0].reason, state.enabled], ['failed', 'other', true]);
   await pause(500);
   assert.equal(await page.locator('.q-dialog').count(), 0, 'no alert opened over Home');
   assert.equal(await page.locator('[data-audit="auto-transfer-line"]').innerText(), 'Auto-Transfer failed · Shop');

@@ -82,7 +82,7 @@ const WEB_ADDRESS = /\b(https?|wss?):\/\/(?!\[host\])[^\s"'<>)\]]+/gi;
 
 // Payment requests, addresses and Nostr names, by their human-readable part.
 // After the kind comes an amount, a separator and the data: any run of letters and digits long enough is one.
-const BECH32 = /\b(lnbcrt|lnbc|lntbs|lntb|lnurl|lno|bcrt|bc|tb|sparkrt|sprt|spark|sp|tark|ark|npub|nprofile|nevent|naddr|note|cashu)[0-9a-z]{16,}\b/gi;
+const BECH32 = /\b(lnbcrt|lnbc|lntbs|lntb|lnurl|lno|bcrt|bc|tb|sparkrt|sprt|spark|tsp|sp|tark|ark|npub|nprofile|nevent|naddr|note|cashu)[0-9a-z]{16,}\b/gi;
 const NOSTR_SECRET = /\b(?:nsec|ncryptsec)1[02-9ac-hj-np-z]{20,}\b/gi;
 const EXTENDED_KEY = /\b[xyzYZtuvUV](?:pub|prv)[1-9A-HJ-NP-Za-km-z]{40,}\b/g;
 const BASE58_ADDRESS = /\b[123mn][1-9A-HJ-NP-Za-km-z]{25,39}\b/g;

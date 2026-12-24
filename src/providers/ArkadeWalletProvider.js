@@ -61,6 +61,7 @@ import {
   arkadeIdentityFromMnemonic,
 } from '../utils/arkadeKeys';
 
+import { isSilentPaymentAddress } from '../utils/addressUtils.js';
 import { assertOnline, beforePaymentLeaves, isUnconfirmedPayment, unconfirmedPayment, withinPaymentDeadline } from '../utils/paymentOutcome.js';
 
 /**
@@ -568,6 +569,10 @@ export class ArkadeWalletProvider extends WalletProvider {
     const sats = Number(amount);
     if (!Number.isSafeInteger(sats) || sats <= 0) {
       throw new Error('Amount must be a positive whole number of sats');
+    }
+    // Screens never offer this wallet for one; a caller that does is stopped here.
+    if (isSilentPaymentAddress(bitcoinAddress)) {
+      throw new Error('This wallet cannot pay silent payment addresses');
     }
     const info = await this.wallet.arkProvider.getInfo();
     // A collaborative exit is subject to the server's dust / output minimums.

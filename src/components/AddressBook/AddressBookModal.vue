@@ -346,10 +346,10 @@ export default {
      * Visual type for the pill. LNURL is stored as its own `addressType`
      * (so the send flow routes it through LNURL resolution) but folds into
      * the Lightning badge here, since to the user it is just another way to
-     * pay over Lightning.
+     * pay over Lightning. A silent payment address folds into Bitcoin alike.
      */
     detectedDisplayType() {
-      return this.detectedType === 'lnurl' ? 'lightning' : this.detectedType
+      return { lnurl: 'lightning', silent_payment: 'bitcoin' }[this.detectedType] || this.detectedType
     },
 
     detectedLabel() {

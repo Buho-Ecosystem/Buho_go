@@ -383,6 +383,7 @@ import { isTelUri } from '../utils/telUri.js';
 import { convertToLightningAddress, getMerchantInfo, lightningAddressCase, SA_RETAIL_SOURCE } from '../utils/merchantQR';
 import { parseBip21, extractLnFallbackParam } from '../utils/bip21';
 import {
+  isSilentPaymentAddress,
   isSparkAddress,
   isArkadeAddress,
   isBolt12Offer,
@@ -529,6 +530,8 @@ export default {
       const cleaned = lnFallback ? lnFallback : stripWrapperScheme(raw);
 
       if (isAddressRequest(cleaned)) return 'address_request';
+      // Before Spark, whose legacy prefix it shares.
+      if (isSilentPaymentAddress(cleaned)) return 'silent_payment';
       if (isSparkAddress(cleaned)) return 'spark';
       if (isArkadeAddress(cleaned)) return 'arkade';
       if (isBolt12Offer(cleaned)) return 'bolt12_offer';
@@ -577,7 +580,7 @@ export default {
         wallet_connection: this.$t('Wallet connection'),
         spark: this.$t('Bitcoin'),
         bolt12_offer: this.$t('BOLT12 offer'),
-        silent_payment: this.$t('Silent payment'),
+        silent_payment: this.$t('Bitcoin'),
         lightning_invoice: this.$t('Bitcoin'),
         lightning_address: this.$t('Bitcoin'),
         lnurl: this.$t('Bitcoin'),
@@ -598,7 +601,7 @@ export default {
         address_request: 'tabler:address-book',
         wallet_connection: 'tabler:plug-connected',
         bolt12_offer: 'tabler:bolt',
-        silent_payment: 'tabler:eye-off',
+        silent_payment: 'tabler:currency-bitcoin',
         lightning_invoice: 'tabler:currency-bitcoin',
         lightning_address: 'tabler:currency-bitcoin',
         lnurl: 'tabler:link',
@@ -1705,7 +1708,6 @@ export default {
 
 .detected-pill--spark,
 .detected-pill--arkade,
-.detected-pill--silent_payment,
 .detected-pill--bolt12_offer {
   background: rgba(120, 120, 120, 0.12);
   color: var(--text-primary);
@@ -1713,6 +1715,7 @@ export default {
 }
 
 .detected-pill--bitcoin_address,
+.detected-pill--silent_payment,
 .detected-pill--bip21 {
   background: rgba(247, 147, 26, 0.14);
   color: #C97A0F;
@@ -1720,6 +1723,7 @@ export default {
 }
 
 .body--dark .detected-pill--bitcoin_address,
+.body--dark .detected-pill--silent_payment,
 .body--dark .detected-pill--bip21 {
   color: #F7931A;
   box-shadow: inset 0 0 0 1px rgba(247, 147, 26, 0.36);

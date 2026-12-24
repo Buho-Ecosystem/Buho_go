@@ -1,6 +1,6 @@
 import {
   isArkadeAddress, isBitcoinAddress, isBolt12Offer, isLightningAddress,
-  isLightningInvoice, isLnurl, isSparkAddress, lnurlDomain, stripWrapperScheme,
+  isLightningInvoice, isLnurl, isSilentPaymentAddress, isSparkAddress, lnurlDomain, stripWrapperScheme,
 } from './addressUtils.js'
 
 // Presentation only. Never resolve a recipient, match a payment or build a
@@ -18,7 +18,7 @@ export function isRawPaymentIdentifier(value) {
 }
 
 export function isDirectDestination(value) {
-  return isBitcoinAddress(value) || isSparkAddress(value) || isArkadeAddress(value)
+  return isBitcoinAddress(value) || isSilentPaymentAddress(value) || isSparkAddress(value) || isArkadeAddress(value)
 }
 
 export function compactDestination(value) {
@@ -30,7 +30,7 @@ export function paymentDestinationLabel(value, t) {
   const text = stripWrapperScheme(value)
   if (isLightningAddress(text)) return text
   if (isLnurl(text)) return lnurlDomain(text) || t('Payment link')
-  if (isBitcoinAddress(text) || /^(?:bc1|tb1|bcrt1|bitcoin:)/i.test(text)) return t('Bitcoin address')
+  if (isBitcoinAddress(text) || isSilentPaymentAddress(text) || /^(?:bc1|tb1|bcrt1|bitcoin:)/i.test(text)) return t('Bitcoin address')
   if (isSparkAddress(text) || isArkadeAddress(text)) return t('Saved Bitcoin address')
   return t('Bitcoin payment')
 }

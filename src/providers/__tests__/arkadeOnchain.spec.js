@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ArkAddress } from '@arkade-os/sdk';
 import { connectedArkade } from './arkadeHarness.js';
+import { SILENT_ADDRESS } from '../../../scripts/fixtures/silentPayments.mjs';
 
 // Public test-vector addresses and coins; settle only records an unsigned plan.
 const bitcoinAddress = '1BoatSLRHtKNngkdXEeobR76b53LETtpyT';
@@ -47,6 +48,13 @@ test('a higher fee is refused before settlement and a lower fee stays within app
   fees.intentFee.onchainOutput = '50.0';
   await provider.offboardToBitcoin({ bitcoinAddress, amount: 10000, maxFee: quote.fee });
   assert.equal(plans[0].outputs[0].amount, 10000n);
+});
+
+test('a silent payment address is refused by name, before anything is asked or planned', async () => {
+  const { provider, plans } = harness();
+  await assert.rejects(provider.getBitcoinSendFeeEstimate({ bitcoinAddress: SILENT_ADDRESS, amount: 10000 }), /silent payment/);
+  await assert.rejects(provider.offboardToBitcoin({ bitcoinAddress: SILENT_ADDRESS, amount: 10000, maxFee: 1000 }));
+  assert.equal(plans.length, 0);
 });
 
 test('insufficient funds, dust change and a missing fee approval never reduce the payout', async () => {

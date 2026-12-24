@@ -98,9 +98,9 @@ try {
   await page.keyboard.press('Enter');
   await form.waitFor();
   assert.equal(await picker.count(), 0, 'the picker must close before the Address Book form opens');
-  assert.equal(await form.locator('input').nth(1).inputValue(), 'lee@example.com');
+  assert.equal(await form.locator('input').first().inputValue(), 'lee@example.com');
   assert.ok(page.url().includes('/address-book?'));
-  await form.locator('input').first().fill('Lee');
+  await form.locator('input').nth(1).fill('Lee');
   // The active wallet can change while the user is creating a contact.
   await page.evaluate(() => { window.__audit.app.config.globalProperties.$pinia._s.get('wallet').activeWalletId = 'other'; });
   await form.locator('.save-btn').click();
@@ -123,7 +123,7 @@ try {
   await form.waitFor({ state: 'hidden' });
   await page.locator('.add-contact-btn').click();
   await form.waitFor();
-  assert.equal(await form.locator('input').nth(1).inputValue(), '');
+  assert.equal(await form.locator('input').first().inputValue(), '');
   await form.locator('.cancel-btn').click();
   await form.waitFor({ state: 'hidden' });
 
@@ -131,9 +131,9 @@ try {
   await openPicker();
   await picker.getByRole('button', { name: 'Create contact', exact: true }).click();
   await form.waitFor();
-  assert.equal(await form.locator('input').nth(1).inputValue(), '', 'our receiving address must not become a sender contact');
-  await form.locator('input').first().fill('Sender');
-  await form.locator('input').nth(1).fill('sender@example.com');
+  assert.equal(await form.locator('input').first().inputValue(), '', 'our receiving address must not become a sender contact');
+  await form.locator('input').nth(1).fill('Sender');
+  await form.locator('input').first().fill('sender@example.com');
   await form.locator('.save-btn').click();
   await form.waitFor({ state: 'hidden' });
   await page.waitForFunction(() => window.contactMetadata.getContactForTransaction('incoming', 'original')?.name === 'Sender');

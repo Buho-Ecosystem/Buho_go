@@ -27,6 +27,14 @@ export function describeL1WithdrawError(error, t) {
   const errorStr = error?.message || error?.toString() || ''
   const errorLower = errorStr.toLowerCase()
 
+  // An address of another Bitcoin network. Before the word "network" below
+  // reads it as a lost connection.
+  if (errorLower.includes('invalid network')) {
+    return {
+      title: t('Invalid address'),
+      description: t('This address belongs to another network.')
+    }
+  }
   if (errorLower.includes('exceeds available balance') ||
       errorLower.includes('insufficient') ||
       errorLower.includes('not enough')) {

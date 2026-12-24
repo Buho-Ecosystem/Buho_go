@@ -12,11 +12,14 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { OPEN_SPARK_INVOICE, SPARK_RECEIVER } from '../../../scripts/fixtures/sparkRequests.mjs';
+import { SILENT_ADDRESS, SILENT_ADDRESS_LATER, SILENT_ADDRESS_REGTEST } from '../../../scripts/fixtures/silentPayments.mjs';
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
 globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
 const { ensureWasmInit, walletConfig, addressLookupConfig } = await import('../breezSdk.js');
 const { BreezSparkWalletProvider, sparkRefusedPayment } = await import('../../providers/BreezSparkWalletProvider.js');
 const { buildPaymentError, classifyTransportFailure, unreachableReason } = await import('../../utils/userErrors.js');
+const { describeL1WithdrawError } = await import('../../utils/l1WithdrawErrors.js');
+const { bitcoinDustLimit } = await import('../../utils/bitcoinDust.js');
 
 const SEED = { type: 'mnemonic', mnemonic: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', passphrase: undefined };
 const BITCOIN_ADDRESS = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
@@ -122,6 +125,9 @@ test('every way of sending is read, and one the network cut off is unconfirmed, 
       .fulfillSparkInvoice(OPEN_SPARK_INVOICE, { amountSats: 50 }),
     Bitcoin: () => afterPreparing({ type: 'bitcoinAddress', address: { address: BITCOIN_ADDRESS, network: 'bitcoin', source: {} }, feeQuote }, 5000n)
       .withdrawToL1({ amountSats: 5000, destinationAddress: BITCOIN_ADDRESS, feeQuoteId: 'quote', feeAmountSats: 200 }),
+    // The SDK prepares a silent payment address as a Bitcoin payment that keeps the address.
+    'silent payment address': () => afterPreparing({ type: 'bitcoinAddress', address: { address: SILENT_ADDRESS_REGTEST, network: 'regtest', source: {} }, feeQuote }, 5000n)
+      .withdrawToL1({ amountSats: 5000, destinationAddress: SILENT_ADDRESS_REGTEST, feeQuoteId: 'quote', feeAmountSats: 200 }),
   });
   for (const [name, error] of Object.entries(errors)) {
     assert.deepEqual([error.code, error.cause?.kind], ['PAYMENT_UNCONFIRMED', 'networkError'], `${name}: ${error.message}`);
@@ -146,6 +152,29 @@ test('requests that end before the network are read too', async () => {
   // Both end on their own: a sync resolves without a network, the setting is fire and forget.
   await answered(() => sdk.syncWallet({}));
   await answered(() => sdk.updateUserSettings({ sparkPrivateModeEnabled: true }).catch(() => {}));
+});
+
+test('a silent payment address: what the SDK reads, its least amount and the wrong network', async () => {
+  const kind = async (input) => (await answered(() => sdk.parse(input))).type;
+  assert.deepEqual([await kind(SILENT_ADDRESS), await kind(SILENT_ADDRESS_REGTEST)], ['silentPaymentAddress', 'silentPaymentAddress']);
+
+  const least = bitcoinDustLimit(SILENT_ADDRESS_REGTEST);
+  const quote = (amount, address = SILENT_ADDRESS_REGTEST) => refusal(() => connected().getWithdrawalFeeQuote(amount, address));
+  const say = (error) => describeL1WithdrawError(error, (key) => key);
+  assert.match((await quote(least - 1)).message, new RegExp(`minimum of ${least} sats`), 'the figure the screens go by');
+  assert.doesNotMatch((await quote(least)).message, /minimum/);
+  assert.equal(say(await quote(5000, SILENT_ADDRESS)).description, 'This address belongs to another network.');
+});
+
+test('a silent payment address is only for paying: a refund, an exit and a later version refuse it', async () => {
+  const refund = await refusal(() => connected().refundDeposit({ txId: TXID, destinationAddress: SILENT_ADDRESS_REGTEST, satsPerVbyteFee: 2 }));
+  assert.match(refund.message, /Bitcoin address/);
+  const exit = await refusal(() => connected().prepareUnilateralExit({ feeRateSatPerVbyte: 2, destination: SILENT_ADDRESS_REGTEST }));
+  assert.notEqual(exit.name, 'AssertionError', exit.message);
+  for (const call of [
+    () => connected().getWithdrawalFeeQuote(5000, SILENT_ADDRESS_LATER),
+    () => connected().withdrawToL1({ amountSats: 5000, destinationAddress: SILENT_ADDRESS_LATER, feeQuoteId: 'quote', feeAmountSats: 200 }),
+  ]) assert.match((await refusal(call)).message, /Bitcoin address/);
 });
 
 test('an exit kit goes out and comes back', async () => {

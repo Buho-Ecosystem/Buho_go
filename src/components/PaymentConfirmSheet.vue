@@ -616,7 +616,7 @@ import balanceUpdating from '../directives/balanceUpdating.js'
 // Below this, a tap "Send" button; above it, slide-to-confirm. Both morph into
 // the same filling ProgressCta once committed.
 const SLIDE_THRESHOLD_SATS = 10000
-const ADDRESS_NETWORKS = { bitcoin: 'Bitcoin', spark: 'Spark', arkade: 'Arkade' }
+const ADDRESS_NETWORKS = { bitcoin: 'Bitcoin', silent_payment: 'Bitcoin', spark: 'Spark', arkade: 'Arkade' }
 
 // Only the presentation groups and denominates. displayAmount remains a plain
 // decimal draft and amountInSats remains the executor value.
@@ -856,7 +856,7 @@ export default {
       if (this.payment?.details) return this.payment.details
       const type = this.payment?.recipient?.addressType
       const network = ADDRESS_NETWORKS[type]
-      const label = { lightning: 'Payment address', invoice: 'Payment request', lnurl: 'Payment link' }[type]
+      const label = { lightning: 'Payment address', invoice: 'Payment request', lnurl: 'Payment link', silent_payment: 'Silent payment address' }[type]
       return {
         networkLabel: network ? this.$t(network) : '',
         addressLabel: this.$t(label || 'Address'),

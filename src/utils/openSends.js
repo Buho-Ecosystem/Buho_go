@@ -14,7 +14,7 @@
  * services/trackedSend.js. Pure and free of stores: tested on its own.
  */
 
-import { canonicalLnurl, isLightningAddress, lnurlDomain, lnurlToUrl } from './addressUtils.js';
+import { canonicalLnurl, isLightningAddress, lnurlDomain, lnurlToUrl, payableSilentPaymentAddress } from './addressUtils.js';
 
 /** Only a refusal is safe to forget by time alone. */
 export const OPEN_SEND_WINDOW_MS = 60 * 60 * 1000;
@@ -79,7 +79,13 @@ export function sendTargetOf(payment) {
     if (isLightningAddress(address) && address.split('@')[1] === lnurlDomain(value)) target.alias = address;
     return target;
   }
-  return { kind, value: kind === 'bitcoin' ? value : value.toLowerCase() };
+  if (kind === 'bitcoin') {
+    // One code can carry two addresses of the same recipient. Which one is
+    // paid depends on the wallet, so a second try may name the other.
+    const plain = text(payment.bip21?.address);
+    return { kind, value, ...(plain && plain !== value ? { alias: plain } : {}) };
+  }
+  return { kind, value: value.toLowerCase() };
 }
 
 // Only for deciding whether to warn. Never use an alias to reuse a payment key.
@@ -100,13 +106,18 @@ export function recipientOf(target) {
       return 'link:' + (canonicalLnurl(url) || url);
     }
   }
-  if (kind === 'bitcoin' && /^(bc1|tb1|bcrt1)/i.test(value)) return kind + ':' + value.toLowerCase();
+  if (kind === 'bitcoin') {
+    const bech32 = /^(bc1|tb1|bcrt1)/i.test(value) ? value.toLowerCase() : value;
+    return kind + ':' + (payableSilentPaymentAddress(value) || bech32);
+  }
   return kind + ':' + value;
 }
 
 /** All unresolved sends to this destination, including sends from other wallets. */
 export function recipientSends(records, send) {
-  const keys = target => [recipientOf(target), target?.alias && 'address:' + target.alias].filter(Boolean);
+  // A pay link's alias is a Lightning address, a Bitcoin payment's another address.
+  const aliasOf = ({ kind, alias }) => recipientOf({ kind: kind === 'link' ? 'address' : kind, value: alias });
+  const keys = target => [recipientOf(target), target?.alias && aliasOf(target)].filter(Boolean);
   const recipients = new Set(keys(send.target));
   return records.filter(record => record.state !== OPEN_SEND_STATE.REFUSED && (
     keys(record.target).some(key => recipients.has(key))
