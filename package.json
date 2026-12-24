@@ -46,7 +46,7 @@
     "@quasar/extras": "^1.16.4",
     "@scure/bip32": "^2.2.0",
     "@scure/bip39": "^1.2.1",
-    "axios": "1.20.0",
+    "axios": "1.22.0",
     "bech32": "^2.0.0",
     "maplibre-gl": "^6.10.0",
     "nostr-core": "^1.0.3",
