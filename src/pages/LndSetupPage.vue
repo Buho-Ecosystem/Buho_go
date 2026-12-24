@@ -47,9 +47,9 @@
         </template>
         <template v-else-if="step === 'fingerprint'">
           <template v-if="previousFingerprint && previousFingerprint !== fingerprint"><p class="iform-seclabel">{{ $t('Previous certificate fingerprint') }}</p>
-            <code class="node-command">{{ previousFingerprint.match(/../g)?.join(':').toUpperCase() }}</code></template>
+            <code class="node-command">{{ fingerprintLines(previousFingerprint) }}</code></template>
           <p class="iform-seclabel">{{ $t('Certificate fingerprint') }}</p>
-          <code class="node-command">{{ fingerprint?.match(/../g)?.join(':').toUpperCase() }}</code>
+          <code class="node-command">{{ fingerprintLines(fingerprint) }}</code>
           <p class="iform-hint">{{ $t('This command shows it on your node.') }}</p>
           <div class="iform-group"><code class="node-command">{{ fingerprintCommand }}</code>
             <button class="iform-secondary" type="button" @click="copyCommand(fingerprintCommand)">{{ $t(copied ? 'Copied' : 'Copy command') }}</button>
@@ -119,6 +119,8 @@ const parsed = shallowRef(null), fingerprint = ref(''), approvedPin = ref(null),
 const scanning = ref(false), busy = ref(false), error = ref(''), copied = ref(false);
 const keyCommand = 'lncli bakemacaroon info:read offchain:read offchain:write invoices:read invoices:write';
 const fingerprintCommand = 'openssl x509 -noout -fingerprint -sha256 -in ~/.lnd/tls.cert';
+// Eight pairs to a line, written as the command on the node prints them, so two can be compared line by line.
+const fingerprintLines = (sha256) => (sha256 || '').toUpperCase().match(/../g)?.join(':').match(/.{1,24}/g).join('\n');
 let generation = 0, probe;
 const isConnect = computed(() => ['code', 'manual'].includes(step.value));
 // Beta belongs to connecting a node, not to changing the key of one already in use.
@@ -263,7 +265,8 @@ async function next() {
 
 <style scoped>
 .node-download, .node-badges { display: flex; justify-content: center; margin: 16px 0; }
-.node-command { display: block; padding: 14px; overflow-wrap: anywhere; font-size: .9rem; }
+.node-command { display: block; padding: 14px; overflow-wrap: anywhere; white-space: pre-line; font-size: .9rem; }
+.iform-hint:has(+ .iform-group) { margin-bottom: 8px; }
 .iform-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .iform-row input, .iform-row textarea { flex: 1 1 130px; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; }
 .iform-row input[type=file] { max-width: 100%; }

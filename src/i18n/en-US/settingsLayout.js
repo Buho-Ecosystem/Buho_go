@@ -23,7 +23,7 @@ export default {
   "Quick access opens Scan QR, Send, Receive or Contacts in one tap.": "Quick access opens Scan QR, Send, Receive or Contacts in one tap.",
   "Saved today": "Saved today",
   "Saved {date}": "Saved {date}",
-  "Spark and Arkade wallets live on this phone, and their recovery words bring them back. NWC and LNbits wallets are connected: they live with their provider.": "Spark and Arkade wallets live on this phone, and their recovery words bring them back. NWC and LNbits wallets are connected: they live with their provider.",
+  "Spark and Arkade wallets live on this phone, and their recovery words bring them back. NWC, LNbits and LND wallets are connected: they live with their provider or on your own node.": "Spark and Arkade wallets live on this phone, and their recovery words bring them back. NWC, LNbits and LND wallets are connected: they live with their provider or on your own node.",
   "Spark wallets": "Spark wallets",
   "{count} wallets, all online": "{count} wallets, all online",
   "{count} wallets, {online} online": "{count} wallets, {online} online",

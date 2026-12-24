@@ -84,7 +84,7 @@
 
         <SettingsRow accent :label="$t('Add wallet')" data-audit="settings-add-wallet" @click="showAddWalletDialog = true" />
         <template #footer>
-          {{ $t('Spark and Arkade wallets live on this phone, and their recovery words bring them back. NWC and LNbits wallets are connected: they live with their provider.') }}
+          {{ $t('Spark and Arkade wallets live on this phone, and their recovery words bring them back. NWC, LNbits and LND wallets are connected: they live with their provider or on your own node.') }}
         </template>
       </SettingsSection>
 

@@ -92,6 +92,15 @@ export function readMacaroon(encoded) {
   }
 }
 
+/** What a key allows, as the lines setup and Settings show it. */
+export function lndAccessLines(permissions) {
+  const access = lndAccess(permissions);
+  return [
+    ['see', 'See balance and history'], ['receive', 'Receive payments'],
+    ['send', 'Send payments'], ['manage', 'Manage the node'],
+  ].map(([key, label]) => ({ key, label, answer: access[key] ? 'Yes' : 'No' }));
+}
+
 export function lndAccess(permissions = []) {
   const grants = Array.isArray(permissions) ? permissions.filter((p) => typeof p === 'string') : [];
   const has = (rule) => grants.includes(rule);
