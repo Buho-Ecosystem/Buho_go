@@ -224,6 +224,7 @@ import { createClaimedDepositRegistry } from '../utils/claimedDeposits.js';
 import { exitKitService, clearExitData } from '../services/exitKit.js';
 import { useExitKitStore } from './exitKit';
 import { useEmergencyExitStore } from './emergencyExit';
+import { useMovedFundsStore } from './movedFunds';
 import { useOpenSendsStore } from './openSends';
 import { normalizeScheduledDiscount } from '../utils/kioskDiscount.js';
 import { isAppLocked } from '../utils/appLock.js';
@@ -3552,6 +3553,7 @@ export const useWalletStore = defineStore('wallet', {
       delete this.connectionEnded[walletId];
       delete this.nwcStatus[walletId];
       try { useExitKitStore().remove(walletId); } catch { /* metadata only */ }
+      useMovedFundsStore().forgetWallet(walletId);
       await useAutoWithdrawStore().forgetWallet(walletId);
       useOpenSendsStore().forget(walletId);
       if (this.kioskWalletId === walletId) this.kioskWalletId = null;

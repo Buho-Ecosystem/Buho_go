@@ -48,6 +48,7 @@ function load({ createProvider, extraDeps = {} }) {
     './autoWithdraw': { useAutoWithdrawStore: () => ({ checkAndExecute() {}, forgetWallet: async () => {} }) },
     './paymentPreferences.js': { usePaymentPreferencesStore: () => ({ forgetMissing() {} }) },
     './exitKit': { useExitKitStore: () => ({ remove() {} }) },
+    './movedFunds': { useMovedFundsStore: () => ({ forgetWallet() {} }) },
     '../services/exitKit.js': { exitKitService: () => ({ onSparkConnected() {}, onSparkDisconnected() {}, preserveBeforeRemoval: async () => {} }), clearExitData: async () => {} },
     '../services/breezSdk': { deleteWalletStorage: async () => {}, deleteAllStorage: async () => {} },
     '../boot/i18n': { i18n: { global: { t: (k) => k } } },

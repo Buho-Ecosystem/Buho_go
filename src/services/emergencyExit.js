@@ -12,6 +12,7 @@ import { deriveExitAddresses, deriveAllFundingAddresses, deriveFundingKey, class
 import { toExitNetwork } from '../utils/exitKit.js';
 import { sparkAccountNumberOf } from '../utils/sparkAccounts.js';
 import { packageFor } from '../utils/exitPlan.js';
+import { createExclusive } from '../utils/exclusive.js';
 import {
   newExit, withQuote, withDestination, withFunding, withBuild, withChain, withError, withoutError, canCancel, canChangeDestination, isActive, selectFundingInputs,
 } from '../utils/exitLedger.js';
@@ -33,15 +34,8 @@ export function createExitDriver({
   reminders = { schedule: async () => false, cancel: async () => {} },
   now = () => Date.now(),
 }) {
-  const inFlight = new Map();
-
-  /** One operation per wallet at a time, in call order: a cancel queued behind a poll sees the poll's result, never the other way round. */
-  function exclusive(walletId, task) {
-    const previous = inFlight.get(walletId) || Promise.resolve();
-    const run = previous.catch(() => {}).then(task).finally(() => { if (inFlight.get(walletId) === run) inFlight.delete(walletId); });
-    inFlight.set(walletId, run);
-    return run;
-  }
+  // One operation per wallet at a time.
+  const exclusive = createExclusive();
 
   function requireProvider(walletId) {
     const provider = getProvider(walletId);
@@ -344,7 +338,7 @@ export function exitDriver() {
 }
 
 /** One Esplora client, created on first use so tests never touch the network. */
-function lazyEsplora() {
+export function lazyEsplora() {
   let client = null;
   const get = async () => client || (client = await (await import('./esplora.js')).appEsploraClient());
   return {
@@ -358,14 +352,16 @@ function lazyEsplora() {
 }
 
 /**
- * Keep every active exit moving while the app is open. Safe to call
- * repeatedly. Spark reachability has its own checks
+ * Keep every active exit moving while the app is open, and `also` whatever
+ * else waits for the chain. Safe to call repeatedly. Spark reachability has its own checks
  * (services/sparkReachabilityCheck), started from the same boot file.
  */
-export function startExitMonitor({ intervalMs = 5 * 60 * 1000 } = {}) {
+export function startExitMonitor({ intervalMs = 5 * 60 * 1000, also = async () => {} } = {}) {
   if (monitor) return monitor;
   const run = async () => {
-    await exitDriver().tickAll().catch(error => console.warn('exit monitor pass failed:', error?.message || error));
+    for (const pass of [exitDriver().tickAll, also]) {
+      await pass().catch(error => console.warn('exit monitor pass failed:', error?.message || error));
+    }
   };
   const timer = setInterval(run, intervalMs);
   const onVisible = () => { if (document.visibilityState === 'visible') run(); };

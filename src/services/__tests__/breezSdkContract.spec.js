@@ -169,6 +169,19 @@ test('an exit quote and its signing are read', async () => {
   assert.ok(signed.kind === 'invalidInput' || Array.isArray(signed.transactions), signed.message);
 });
 
+test('money the operators moved on-chain is read, quoted, signed and followed', async () => {
+  assert.equal(await answered(() => connected().getMovedFundsSatsLocal()), 0);
+  assert.deepEqual(await answered(() => connected().quoteMovedFunds({ feeRateSatPerVbyte: 2, destination: ADDRESS })), []);
+  const prepared = await sdk.prepareRecoverFunds({ feeRateSatPerVbyte: 2, destination: ADDRESS, selection: { type: 'recoverableOnly' } });
+  assert.equal(await answered(() => connected().signMovedFunds(prepared)), null, 'nothing to sign for');
+  // A piece this wallet does not have: the SDK read the request and refused it.
+  const strange = await refusal(() => connected().signMovedFunds({ ...prepared, leaves: [{ leafId: 'leaf', valueSats: 4096, method: 'cooperative' }] }));
+  assert.equal(strange.kind, 'invalidInput', strange.message);
+  // Kept as text in between, and still what the SDK takes.
+  const kept = JSON.stringify(await sdk.recoverFunds({ prepared }));
+  assert.equal(await answered(() => connected().isMovedFundsReturnDone(kept)), false, 'nothing of it is in a block');
+});
+
 test('Spark out of reach is recognised, named, and never a refused payment', async () => {
   const error = await refusal(() => sdk.receivePayment({ paymentMethod: { type: 'bitcoinAddress' } }));
   assert.equal(BreezSparkWalletProvider.isTransientTransportError(error), true);

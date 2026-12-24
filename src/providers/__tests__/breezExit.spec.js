@@ -87,6 +87,40 @@ test('money only the operators can move, or none at all, is an empty quote', asy
   }
 });
 
+test('money the operators moved is quoted piece by piece, each with its own fee', async () => {
+  // The last piece can no longer pay for itself by the time it is quoted alone.
+  const worth = { c: 4096, d: 8192, sent: 1024, gone: 2048 };
+  const { provider, asked } = harness((selection) => {
+    const ids = selection.leafIds || Object.keys(worth);
+    const kept = ids.filter(id => !(selection.leafIds && id === 'gone'));
+    return { ...QUOTE, leaves: [...(selection.leafIds ? [] : QUOTE.leaves), ...kept.map(id => operators(id, worth[id]))], recoverableValueSats: worth[ids[0]] || 0, cooperativeFeeSats: 1177, funding: undefined };
+  });
+  const quotes = await provider.quoteMovedFunds({ ...ask, exceptLeafIds: ['sent'] });
+  assert.deepEqual(asked.map(r => r.selection), [{ type: 'recoverableOnly' }, { type: 'specific', leafIds: ['c'] }, { type: 'specific', leafIds: ['d'] }, { type: 'specific', leafIds: ['gone'] }]);
+  assert.deepEqual(quotes.map(({ prepared, ...figures }) => figures), [
+    { leafId: 'c', amountSat: 4096, feeSat: 1177, arrivesSat: 2919 },
+    { leafId: 'd', amountSat: 8192, feeSat: 1177, arrivesSat: 7015 },
+  ]);
+});
+
+test('signing one piece says when it is already on its way, when Spark is away, and gives the SDK its own answer back', async () => {
+  const provider = new BreezSparkWalletProvider('moved-test', { name: 'Test' });
+  let answer;
+  provider.sdk = { recoverFunds: async () => answer, checkRecoverFunds: async ({ recovery }) => ({ recovery, verdict: { type: recovery.transactions.length ? 'valid' : 'done' } }) };
+  provider.isConnected = true;
+  const failed = (type) => { answer = { failed: [{ leafId: 'c', error: { type } }], transactions: [] }; };
+  for (const [type, code] of [['replacementFeeTooLow', 'ALREADY_SENT'], ['operatorsUnavailable', 'SPARK_UNAVAILABLE'], ['generic', 'NOT_SIGNED']]) {
+    failed(type);
+    await assert.rejects(provider.signMovedFunds(QUOTE), { code });
+  }
+  answer = { failed: [], transactions: [{ kind: 'cooperative', txid: 'T', txHex: '02', dependsOn: [], status: { type: 'unverified' } }] };
+  const signed = await provider.signMovedFunds(QUOTE);
+  assert.deepEqual([signed.txid, signed.txHex, JSON.parse(signed.recovery)], ['T', '02', answer]);
+  assert.equal(await provider.isMovedFundsReturnDone(signed.recovery), false);
+  answer = { failed: [], transactions: [] };
+  assert.equal(await provider.signMovedFunds(QUOTE), null, 'it already arrived');
+});
+
 test('the same leaves are named again before signing', async () => {
   const { provider, asked } = harness(() => QUOTE);
   await provider.prepareUnilateralExit({ ...ask, leafIds: ['a', 'b'] });
