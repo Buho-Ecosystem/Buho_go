@@ -20,9 +20,7 @@ import {
   createTokenEvent,
   createWalletEvent,
   generateSecretKey,
-  getPublicKey,
   getWalletFilters,
-  nip44,
   parseTokenEvent,
   parseWalletEvent,
   TOKEN_KIND,
@@ -43,43 +41,10 @@ function toHex(bytes) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/**
- * One token event, with its proofs made plain (utils/cashuProofs).
- *
- * Backups written while proofs were still cashu-ts `Amount` objects hold
- * each amount as text ("8"). nostr-core's reader rejects that, so such an
- * event is read here instead; the next backup replaces it with numbers.
- * readTextAmountToken goes once nostr-core reads text amounts itself
- * (nostr-core-org/nostr-core#87).
- */
+/** One token event, with its proofs made plain (utils/cashuProofs). */
 function readTokenEvent(event, secretKey) {
-  let token;
-  try {
-    token = parseTokenEvent(event, secretKey);
-  } catch (err) {
-    token = readTextAmountToken(event, secretKey);
-    if (!token) throw err;
-  }
+  const token = parseTokenEvent(event, secretKey);
   return { ...token, proofs: plainProofs(token.proofs) };
-}
-
-function readTextAmountToken(event, secretKey) {
-  try {
-    const selfKey = nip44.getConversationKey(secretKey, getPublicKey(secretKey));
-    const data = JSON.parse(nip44.decrypt(event.content, selfKey));
-    if (typeof data?.mint !== 'string' || !data.mint || !Array.isArray(data.proofs)) return null;
-    const proofs = plainProofs(data.proofs);
-    // As strict as nostr-core about everything except how an amount is written.
-    if (proofs.length !== data.proofs.length) return null;
-    return {
-      mint: data.mint,
-      proofs,
-      unit: data.unit || undefined,
-      del: Array.isArray(data.del) ? data.del : undefined,
-    };
-  } catch {
-    return null;
-  }
 }
 
 function normalizeRelays(relays) {
