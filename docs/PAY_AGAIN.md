@@ -86,7 +86,7 @@ swipe leaves out because that link can be stamped by time alone.
 ## Checks
 
 - Unit: `payAgain`, `transactionMetadata` (proof only), `usePayContact`, `paymentFlow`, `recipientPayments`, `walletFlow` (record, exclusions, sheet).
-- Browser: `node scripts/check-pay-again.mjs` against `pnpm dev --port 9036` (or `PAY_AGAIN_BASE_URL`): which rows slide, a short swipe springs back, a full swipe and the Details row open the sheet in place with the last amount and the slide, and closing it leaves the screen where it was, light, dark and German. A first run right after the dev server starts can time out waiting for History; run it again.
+- Browser: `node scripts/check-pay-again.mjs` against `npx quasar dev --port 9036` (or `PAY_AGAIN_BASE_URL`): which rows slide, a short swipe springs back, a full swipe and the Details row open the sheet in place with the last amount and the slide, and closing it leaves the screen where it was, light, dark and German. A first run right after the dev server starts can time out waiting for History; run it again.
 - Device: that each wallet type's payments get the record (the ids line up; Arkade's on-chain id is unverified), Android's back-gesture edge.
 
 Screens: `docs/images/pay-again/`, from `scripts/check-pay-again.mjs`.

@@ -2,7 +2,7 @@
  * the launch frame is replaced by the identical first frame, the mark travels
  * into the toolbar, home never replays it, a returning person never sees the
  * welcome screen, and the mark breathes while the wallets are slow.
- * Start `pnpm dev --port 9031` first (or set LAUNCH_BASE_URL). Screenshots go
+ * Start `npx quasar dev --port 9031` first (or set LAUNCH_BASE_URL). Screenshots go
  * to output/launch-check/. */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';

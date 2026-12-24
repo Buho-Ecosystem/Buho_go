@@ -1,5 +1,5 @@
 // End-to-end check of the contact chat: two real app instances (Alice and Bob, two browser
-// contexts) talk NIP-17 through one simulated relay. Run against `pnpm dev --port 9012`
+// contexts) talk NIP-17 through one simulated relay. Run against `npx quasar dev --port 9012`
 // (or set CONTACT_CHAT_BASE_URL). Never touches a real relay, wallet or network:
 //   - every wss:// connection goes to SimRelay (scripts/fixtures/contactChat.mjs); the
 //     `auth.nostr1.com` URL demands NIP-42 AUTH for kind 1059 like the real relay

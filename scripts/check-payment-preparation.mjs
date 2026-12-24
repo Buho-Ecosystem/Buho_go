@@ -1,6 +1,6 @@
 // Contact payment preparation and wallet preferences in the real Vue app.
 // All relays, Lightning endpoints and wallet providers are simulated. No funds or external messages.
-// Run against pnpm dev --port 9012 (or PAYMENT_PREPARATION_BASE_URL).
+// Run against npx quasar dev --port 9012 (or PAYMENT_PREPARATION_BASE_URL).
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';

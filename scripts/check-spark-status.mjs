@@ -1,5 +1,5 @@
 /** Controlled browser check for the Spark status line and its help sheet (#381).
- * Start `pnpm dev --port 9031` first (or set SPARK_STATUS_BASE_URL). Every
+ * Start `npx quasar dev --port 9031` first (or set SPARK_STATUS_BASE_URL). Every
  * external request is blocked; reachability verdicts are fed straight into
  * the app's own record, so each level renders exactly as a user sees it. */
 import { chromium } from '@playwright/test';

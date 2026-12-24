@@ -1,5 +1,5 @@
 /** Controlled UI check for Pay again: History's swipe, Transaction Details' row, and the send sheet they open.
- * Start `pnpm dev --port 9036` first (or set PAY_AGAIN_BASE_URL). External requests are blocked; no wallet
+ * Start `npx quasar dev --port 9036` first (or set PAY_AGAIN_BASE_URL). External requests are blocked; no wallet
  * keys, invoices or payments are used. Screenshots go to PAY_AGAIN_OUTPUT. */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';

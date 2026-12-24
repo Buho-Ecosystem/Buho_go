@@ -1,4 +1,4 @@
-/** Controlled browser checks. Start `pnpm dev --port 9002` first.
+/** Controlled browser checks. Start `npx quasar dev --port 9002` first.
  * Uses public test identity metadata only; all external traffic is blocked. */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';

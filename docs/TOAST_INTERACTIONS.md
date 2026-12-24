@@ -70,7 +70,7 @@ for gestures, action isolation, themes, keyboard focus, modals and reduced motio
 Checked on September 23, 2026:
 
 - `npm test`: full existing suite and 12 new controlled-clock tests passed.
-- `pnpm build`: production SPA build passed.
+- `npx quasar build`: production SPA build passed.
 - `node scripts/check-toast-interactions.mjs`: Chromium touch input passed.
 - `node scripts/check-toast-interactions.mjs --desktop`: real mouse dragging,
   hover timers and keyboard input passed.
@@ -87,7 +87,7 @@ Checked on September 23, 2026:
   Message contrast is 15.98:1 in light mode and 13.58:1 in dark mode; all four
   semantic action colours exceed 4.5:1 against their surface.
 
-Run browser checks against `pnpm dev --port 9012`. They use an isolated empty
+Run browser checks against `npx quasar dev --port 9012`. They use an isolated empty
 wallet and synthetic notices, with outbound wallet requests blocked. Screenshots
 are written to the ignored `output/toast-interactions/` directory.
 

@@ -1,7 +1,7 @@
 /** Browser check for receiving from a Bolt Card in the wallet, driven through
  * the running app against a stand-in card service (LNURL-withdraw with a
  * 10,000 sat pinLimit, PIN 1234, "Card blocked" after three wrong PINs).
- * Start `pnpm dev --port 9031` first (or set BOLTCARD_BASE_URL). Every other
+ * Start `npx quasar dev --port 9031` first (or set BOLTCARD_BASE_URL). Every other
  * external request is blocked; wallets are seeded into the store.
  *
  * The tap opens the sheet at once, the slide (with its lock when a PIN

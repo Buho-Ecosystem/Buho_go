@@ -8,7 +8,7 @@
  * One NWC wallet should hold one connection while the app runs, reconnect
  * once after a drop, and hold none once removed.
  *
- * Start `pnpm dev --port 9034` first (or set CONNECTIONS_BASE_URL). Every
+ * Start `npx quasar dev --port 9034` first (or set CONNECTIONS_BASE_URL). Every
  * other external request is blocked. */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
