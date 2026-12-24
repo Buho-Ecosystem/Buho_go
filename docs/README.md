@@ -11,6 +11,7 @@ How each feature works and the rules that keep it right, written for developers 
 | [Spark wallets](SPARK_WALLETS.md) | One recovery phrase, up to six Spark wallets |
 | [Lightning address changes](LIGHTNING_ADDRESS_CHANGES.md) | Reviewing receiving consequences and recovering uncertain renames and moves |
 | [Nostr Wallet Connect](NWC.md) | Connecting a wallet over NWC (NIP-47), and the rules that keep it honest |
+| [Your own node (LND)](LND.md) | Connecting a person's own LND node: the key, the certificate, paying safely when an answer is lost |
 | [Taking a wallet off this phone](WALLET_REMOVAL.md) | "Remove from this phone" and "Disconnect", never "delete" |
 | [Emergency exit](EMERGENCY_EXIT.md) | Leaving Spark to plain Bitcoin without Spark's help |
 | [Money that took a detour](MOVED_FUNDS.md) | Bringing back what Spark's operators moved to the Bitcoin network |
