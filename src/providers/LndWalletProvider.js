@@ -33,7 +33,8 @@ const CONNECTION_SIGNALS = new Set([...KEY_OR_CERTIFICATE, 'NODE_TIMEOUT', 'NODE
 function rpcFailure(status, detail) {
   const message = String(detail?.message ?? detail?.error ?? '').toLowerCase();
   if (status === 404 && /payment (?:isn't|is not) initiated/.test(message)) return failure('NODE_NEVER_SENT');
-  if (status === 404 && /unable to locate invoice|invoice not found/.test(message))
+  // A node that never created an invoice words it differently.
+  if (status === 404 && /unable to locate invoice|invoice not found|no existing invoices/.test(message))
     return failure('NODE_INVOICE_MISSING');
   if (status === 409 || /already paid|already exists|in transition|already in flight/.test(message))
     return failure('NODE_ALREADY_SENT');

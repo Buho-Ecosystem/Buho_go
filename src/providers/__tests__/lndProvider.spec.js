@@ -77,6 +77,25 @@ test('an unreadable invoice stays unknown to strict callers', async () => {
   });
   await assert.rejects(p.lookupInvoice('11'.repeat(32), { strict: true }), /NODE_RECONNECT/);
 });
+test('a payment opens on a node that knows no such invoice, or never created one', async () => {
+  const paymentHash = 'ab'.repeat(32);
+  for (const message of ['unable to locate invoice', 'there are no existing invoices']) {
+    const provider = new LndWalletProvider('node', { host: '127.0.0.1', port: 8080, permissions: ['invoices:read', 'offchain:read'] }, {
+      credentials: async () => ({ macaroon: 'aa', trust: { mode: 'system' } }),
+      request: async ({ url }) => {
+        const path = new URL(url).pathname;
+        if (path === '/v1/state') return { status: 200, body: '{"state":"SERVER_ACTIVE"}' };
+        if (path.startsWith('/v1/invoice/')) return { status: 404, body: JSON.stringify({ code: 5, message }) };
+        if (path.startsWith('/v2/router/track/')) return { status: 404, body: JSON.stringify({ error: { code: 5, message: "payment isn't initiated" } }) };
+        return { status: 200, body: '{}' };
+      },
+    });
+    await provider.connect();
+    assert.deepEqual(await provider.lookupInvoice(paymentHash, { strict: true }), { paid: false }, message);
+    assert.equal(await provider.getPayment(paymentHash), null, message);
+  }
+});
+
 test('history consumes each source with its own cursor across interleaved pages', async () => {
   const fake = (n, inc) =>
     inc

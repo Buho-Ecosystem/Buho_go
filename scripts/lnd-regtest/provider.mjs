@@ -13,6 +13,7 @@ for (const { name, port } of nodes) {
   const sha256 = cert.fingerprint256.replaceAll(':', '').toLowerCase();
   const keyDir = '/root/.lnd/data/chain/bitcoin/regtest/';
   const keyFor = (file) => cmd('base64', keyDir + file + '.macaroon').replace(/\s/g, '');
+  // Reports what the phone's transport does (NodeHttpPlugin.java, NodeHttp.swift).
   const request = ({ url, method, headers, body, timeoutMs, trust }) =>
     new Promise((resolve, reject) => {
       const req = https.request(
@@ -28,7 +29,7 @@ for (const { name, port } of nodes) {
               trust.mode !== 'pin' ||
               peer.fingerprint256.replaceAll(':', '').toLowerCase() !== trust.sha256
             )
-              return new Error('NODE_CERT_CHANGED');
+              return Object.assign(new Error('certificate refused'), { code: 'NODE_TLS_ERROR' });
           },
         },
         (res) => {
