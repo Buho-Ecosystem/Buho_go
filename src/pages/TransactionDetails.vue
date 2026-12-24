@@ -747,6 +747,7 @@ import { compactDestination, isRawPaymentIdentifier, paymentDestinationLabel } f
 import PaymentAddressCheck from '../components/PaymentAddressCheck.vue';
 import { isLnurl } from '../utils/addressUtils.js';
 import { payAgainTarget as resolvePayAgain } from '../utils/payAgain.js';
+import { isPaidOnchain } from '../utils/walletCapabilities.js';
 import { usePayContact } from '../composables/usePayContact.js';
 import { serviceAddressLine } from '../utils/lnurlMetadata.js';
 import { pollVerify } from '../utils/lnurlVerify.js';
@@ -1063,16 +1064,18 @@ export default {
       const address = this.paidAddress;
       if (!address) return '';
       if (isLnurl(address)) return serviceAddressLine(address, this.$t);
-      if (!this.counterpartyCheck) return address;
-      // Nothing to read in the address itself: the person it belongs to, when known.
-      const name = this.assignedContact?.name;
-      return name && !isRawPaymentIdentifier(name) ? name : this.$t('Bitcoin payment');
+      // Nothing to read in the address itself: who it belongs to, when known.
+      return this.counterpartyCheck ? this.recipientKnownAs || this.$t('Bitcoin payment') : address;
+    },
+
+    /** The verified business or the contact this payment went to, '' when neither is known. */
+    recipientKnownAs() {
+      const name = this.merchantVerification?.name || this.assignedContact?.name;
+      return name && !isRawPaymentIdentifier(name) ? name : '';
     },
 
     recipientPaymentsName() {
-      const name = this.merchantVerification?.name || this.assignedContact?.name;
-      if (name && !isRawPaymentIdentifier(name)) return name;
-      return this.recipientAddressLine || this.$t('Payments to this address');
+      return this.recipientKnownAs || this.recipientAddressLine || this.$t('Payments to this address');
     },
 
     recipientAddressLine() {
@@ -1335,8 +1338,9 @@ export default {
       const wallet = this.$route.query.wallet || this.metadataWalletId;
       const query = { action: 'create-contact', transaction: this.transaction.id, wallet };
       // On a receive, lnaddress is our own receiving address, not the sender.
-      // What Pay again may pay is a lasting address, so it can be saved too.
-      const address = this.transaction.type === 'outgoing' ? this.getCounterpartyAddress() || this.payAgainTarget?.address : null;
+      // An on-chain one can be saved when Pay again may pay it: then it is lasting.
+      const lasting = this.payAgainTarget && isPaidOnchain(this.payAgainTarget.addressType) ? this.payAgainTarget.address : null;
+      const address = this.transaction.type === 'outgoing' ? this.getCounterpartyAddress() || lasting : null;
       if (address) query.address = address;
       this.showContactPicker = false;
       this.$router.push({ path: '/address-book', query });

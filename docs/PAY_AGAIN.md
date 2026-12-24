@@ -44,9 +44,11 @@ transfers between own wallets, Auto-Transfer and purchases.
 An on-chain send has no address stamp to be matched by, so its record is
 queued on its own with the id the send returned (Spark: the withdrawal id;
 Arkade: the transaction id) and waits for exactly that payment; the History
-row keeps its "Bitcoin sent" title. The receipt reads where the money went
-from the wallet's own record (`paidAddress` in `TransactionDetails.vue`): that
-is shown to check, and never paid again or saved unless a record above exists.
+row keeps its "Bitcoin sent" title unless the address belongs to a saved
+contact, whose name the same record then brings. The receipt reads where the
+money went from the wallet's own record (`paidAddress` in
+`TransactionDetails.vue`): that is shown to check, and never paid again or
+saved unless a record above exists.
 
 The amount is the amount the user entered: what the recipient was sent, not
 the fee-inclusive total. Every on-chain send, Arkade's included, now adds its

@@ -11,6 +11,7 @@ import * as contactAddress from '../../utils/contactAddress.js';
 import * as contactDisplay from '../../utils/contactDisplay.js';
 import * as paymentDestination from '../../utils/paymentDestination.js';
 import * as lnurlMetadata from '../../utils/lnurlMetadata.js';
+import * as walletCapabilities from '../../utils/walletCapabilities.js';
 import * as contactErrors from '../../utils/contactErrors.js';
 import { SILENT_ADDRESS } from '../../../scripts/fixtures/silentPayments.mjs';
 
@@ -43,6 +44,7 @@ const details = component('../TransactionDetails.vue', {
   '../utils/contactDisplay.js': contactDisplay,
   '../utils/paymentDestination.js': paymentDestination,
   '../utils/lnurlMetadata.js': lnurlMetadata,
+  '../utils/walletCapabilities.js': walletCapabilities,
 });
 const book = component('../AddressBook.vue', { '../stores/transactionMetadata': { useTransactionMetadataStore }, '../services/dm/routes.js': dmRoutes });
 const modal = component('../../components/AddressBook/AddressBookModal.vue', {
@@ -178,20 +180,23 @@ for (const name of ['AddContactScan', 'AddContactSearch']) {
 }
 
 test('an on-chain receipt says where the money went, and saves only a lasting address', () => {
-  const read = ({ transaction, payAgainTarget = null, noted = null, contact = null }) => {
+  const read = ({ transaction, payAgainTarget = null, noted = null, contact = null, business = null }) => {
     const pushed = [];
-    const vm = { transaction, payAgainTarget, assignedContact: contact, $t: key => key, metadataWalletId: 'w', $route: { query: {} }, $router: { push: to => pushed.push(to) },
+    const vm = { transaction, payAgainTarget, assignedContact: contact, merchantVerification: business, $t: key => key, metadataWalletId: 'w', $route: { query: {} }, $router: { push: to => pushed.push(to) },
       metadataStore: { getMetadataForTransaction: () => (noted ? { recipientAddress: noted } : null) },
       getCounterpartyAddress: details.methods.getCounterpartyAddress };
     vm.paidAddress = details.computed.paidAddress.call(vm);
     vm.counterpartyCheck = details.computed.counterpartyCheck.call(vm);
+    vm.recipientKnownAs = details.computed.recipientKnownAs.call(vm);
     details.methods.createContact.call(vm);
     return { to: details.computed.counterpartyAddressDisplay.call(vm), check: vm.counterpartyCheck, saved: pushed[0].query.address };
   };
   const paid = { id: 'p1', type: 'outgoing', destinationAddress: SILENT_ADDRESS };
-  assert.deepEqual(read({ transaction: paid, payAgainTarget: { address: SILENT_ADDRESS } }), { to: 'Bitcoin payment', check: SILENT_ADDRESS, saved: SILENT_ADDRESS });
+  assert.deepEqual(read({ transaction: paid, payAgainTarget: { address: SILENT_ADDRESS, addressType: 'silent_payment' } }), { to: 'Bitcoin payment', check: SILENT_ADDRESS, saved: SILENT_ADDRESS });
   assert.equal(read({ transaction: paid }).saved, undefined, 'it may have been one order\'s address');
+  assert.equal(read({ transaction: { id: 'p2', type: 'outgoing' }, payAgainTarget: { address: 'lnurl1shop', addressType: 'lnurl' } }).saved, undefined, 'a pay link may be matched by time alone');
   assert.equal(read({ transaction: paid, contact: { name: 'Maria' } }).to, 'Maria');
+  assert.equal(read({ transaction: paid, business: { name: 'Coffee shop' } }).to, 'Coffee shop');
   assert.equal(read({ transaction: { ...paid, type: 'incoming' } }).check, '');
 });
 
@@ -199,7 +204,7 @@ test('receipt and Pay again disclose the exact value for their own action, never
   const historical = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu';
   const repeat = 'spark1pgssy7d7vel0nh9m4326qc54e6rskpczn07dktww9rv4nu5ptvt0s9uc489gg2';
   const vm = { $t: key => key, getCounterpartyAddress: () => historical, payAgainTarget: { address: repeat } };
-  for (const name of ['paidAddress', 'counterpartyCheck', 'counterpartyAddressDisplay', 'recipientPaymentsName', 'recipientAddressLine']) {
+  for (const name of ['paidAddress', 'recipientKnownAs', 'counterpartyCheck', 'counterpartyAddressDisplay', 'recipientPaymentsName', 'recipientAddressLine']) {
     Object.defineProperty(vm, name, { get: details.computed[name].bind(vm) });
   }
   assert.equal(vm.counterpartyAddressDisplay, 'Bitcoin payment');
