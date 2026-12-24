@@ -17,6 +17,7 @@ import * as payingWallets from '../../utils/payingWallets.js';
 import { settleRulesForWallets } from '../../utils/autoWithdrawKeys.js';
 import { PAY_REQUEST, invoiceFor, lnurlPayWith } from '../../utils/__tests__/lnurlPayFixtures.js';
 import * as openSendRules from '../../utils/openSends.js';
+import * as paymentDestination from '../../utils/paymentDestination.js';
 import * as nwcWalletUtils from '../../utils/nwcWallet.js';
 import { loadOpenSends, trackedSendsFor } from './openSendsHarness.js';
 import { SILENT_ADDRESS } from '../../../scripts/fixtures/silentPayments.mjs';
@@ -50,6 +51,7 @@ function load({ rates = { USD: 50_000 }, rateAge = 2, deps: extra = {}, openSend
     // The real ledger of payments whose answer is still out (stores/openSends.js).
     './openSends': { useOpenSendsStore: () => openSends },
     '../utils/openSends.js': openSendRules,
+    '../utils/paymentDestination.js': paymentDestination,
     '../utils/nwcWallet.js': nwcWalletUtils,
     '../utils/fiatRates.js': {
       fiatRatesService: {
@@ -609,6 +611,16 @@ test('a balance that is not ready yet is a wait: the rule stays on, and the next
   await aw.tryNow(id, { ...walletStore, balances: { [id]: 20_000 } });
   assert.equal(sent.length, 1);
   assert.equal(events(aw, id)[0][0], 'sent');
+});
+
+test('a run confirmed later is listed under the id its wallet gives the history row', () => {
+  const hash = 'ab'.repeat(32);
+  for (const [walletType, txId] of [['spark', 'send-1'], ['lnbits', hash], ['nwc', hash], ['lnd', 'out-' + hash]]) {
+    const { aw, id } = setup();
+    aw.configs[id].events = [{ at: 1, amount: 1000, outcome: 'unknown', sendId: 'send-1' }];
+    aw.settleRun({ walletId: id, id: 'send-1', walletType, paymentHash: hash }, 'settled');
+    assert.deepEqual([aw.configs[id].events[0].outcome, aw.configs[id].events[0].txId], ['sent', txId], walletType);
+  }
 });
 
 test('restart links a legacy unconfirmed event to the saved run without replaying it', async () => {

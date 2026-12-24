@@ -2886,6 +2886,8 @@ test('the receipt is scoped to the payer and the outgoing leg, pending always op
       path: '/transactions', query: { wallet: walletId, payment: hashBased ? 'abc' : 'tx/1' },
     });
   }
+  const node = paymentFollowup({ walletId, walletType: 'lnd', result: { status: 'pending' }, invoiceHash: 'ab'.repeat(32) });
+  assert.equal(node.transactionId, 'out-' + 'ab'.repeat(32), 'a node lists what it sent under its own id');
   for (const result of [{}, { preimage: 'abc', id: 'ABC' }, { id: 'lightning:LNURL1DP68GURN8GHJ7' }]) {
     const followup = paymentFollowup({ walletId, walletType: 'spark', result });
     assert.deepEqual(followupLocation(followup, false), { path: '/transactions', query: { wallet: walletId } });

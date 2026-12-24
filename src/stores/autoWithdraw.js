@@ -20,6 +20,7 @@ import { migratePocketConfigKeys, settleRulesForWallets } from '../utils/autoWit
 import { payWithNwc } from '../services/nwcPayment.js'
 import { useOpenSendsStore } from './openSends'
 import { describeSend } from '../utils/openSends.js'
+import { sentHistoryId } from '../utils/paymentDestination.js'
 import { openSendFactsOf } from '../utils/nwcWallet.js'
 import { isUnconfirmedPayment, PAYMENT_BALANCE_NOT_READY, PAYMENT_FAILED } from '../utils/paymentOutcome.js'
 import { fiatRatesService } from '../utils/fiatRates.js'
@@ -670,7 +671,7 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
       const event = rule?.events.find(item => item.sendId === id && item.outcome === OUTCOME.UNKNOWN)
       if (!event || !['settled', 'failed'].includes(state)) return
       const success = state === 'settled'
-      const txId = walletType === 'spark' ? id : paymentHash
+      const txId = sentHistoryId(walletType, { id, paymentHash })
       const final = success
         ? { ...event, outcome: OUTCOME.SENT, txId }
         : { ...event, outcome: OUTCOME.FAILED, reason: 'other' }
