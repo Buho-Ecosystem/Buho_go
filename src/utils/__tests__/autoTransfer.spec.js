@@ -1,4 +1,4 @@
-import { FIXED_SPARK_INVOICE } from '../../../scripts/fixtures/sparkRequests.mjs';
+import { FIXED_SPARK_INVOICE, SPARK_RECEIVER } from '../../../scripts/fixtures/sparkRequests.mjs';
 import { SILENT_ADDRESS } from '../../../scripts/fixtures/silentPayments.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -65,6 +65,10 @@ test('pasted or scanned text becomes a destination only when a rule can send to 
   assert.equal(readDestination('lnbc10u1pj0example', 'spark'), null, 'an invoice expires: not a destination');
   assert.equal(readDestination(FIXED_SPARK_INVOICE, 'spark'), null, 'a one-time Spark invoice cannot become a recurring payout');
   assert.equal(readDestination('hello', 'spark'), null);
+  // A mistyped address is refused while it is typed, not by every run of the rule.
+  const typo = address => address.slice(0, -1) + (address.endsWith('q') ? 'p' : 'q');
+  assert.deepEqual(readDestination(SPARK_RECEIVER, 'spark'), { kind: 'spark', address: SPARK_RECEIVER });
+  for (const address of [SPARK_RECEIVER, SILENT_ADDRESS, BTC]) assert.equal(readDestination(typo(address), 'spark'), null, address);
 });
 
 test('the route follows from both ends: Spark to Spark free, an address its own way', () => {

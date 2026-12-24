@@ -23,7 +23,8 @@
 import { canWalletPay, canWalletReceiveLightning, isPaidOnchain } from './walletCapabilities.js';
 import { bitcoinDustLimit } from './bitcoinDust.js';
 import { FEE_LIMIT_HOLDER, feeLimitHolder } from './payingWallets.js';
-import { classifyDestination, normalizeDestination } from './clipboardSuggestion.js';
+import { classifyDestination, normalizeDestination, silentPaymentInstead } from './clipboardSuggestion.js';
+import { canonicalContactAddress } from './contactAddress.js';
 import { isCounterpartyError } from './errorOrigin.js';
 
 export const DESTINATION_KIND = Object.freeze({
@@ -166,6 +167,8 @@ export function normalizeRule(raw = {}) {
 
 /**
  * Read pasted or scanned text as a destination for a wallet of `walletType`.
+ * The address is a lasting one in its stored form, the same as a contact's:
+ * a mistyped one is refused here, not by every run of the rule.
  * @returns {{ kind: string, address: string }|null} null when it is none of
  *   the kinds a rule can send to (invoices expire, so they are not one)
  */
@@ -173,8 +176,11 @@ export function readDestination(text, walletType) {
   const type = classifyDestination(text, walletType);
   const kind = KIND_BY_PAYMENT_TYPE[type];
   if (!kind) return null;
-  const { cleaned } = normalizeDestination(text, walletType);
-  return cleaned ? { kind, address: cleaned } : null;
+  const { cleaned, bip21 } = normalizeDestination(text, walletType);
+  const silent = silentPaymentInstead(bip21, type, walletType);
+  if (silent) return { kind: DESTINATION_KIND.SILENT_PAYMENT, address: silent };
+  const address = canonicalContactAddress(cleaned, kind);
+  return address ? { kind, address } : null;
 }
 
 /** How a transfer from a wallet of `sourceType` to `destination` travels. */

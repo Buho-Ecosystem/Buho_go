@@ -12,6 +12,7 @@ import * as lnurlPay from '../../utils/lnurlPay.js';
 import { PAY_REQUEST, failed, fakeService, invoiceFor, lnurlPayWith, ok } from '../../utils/__tests__/lnurlPayFixtures.js';
 import * as lnurlWithdraw from '../../utils/lnurlWithdraw.js';
 import * as payingWallets from '../../utils/payingWallets.js';
+import * as clipboardSuggestion from '../../utils/clipboardSuggestion.js';
 import * as walletCapabilities from '../../utils/walletCapabilities.js';
 import * as errorOrigin from '../../utils/errorOrigin.js';
 import * as branta from '../../utils/branta.js';
@@ -67,6 +68,7 @@ const component = (dependencies = {}) => evaluate('../Wallet.vue', {
   '../utils/contactAddress.js': contactAddress,
   '../utils/payingWallets.js': payingWallets,
   '../utils/walletCapabilities.js': walletCapabilities,
+  '../utils/clipboardSuggestion.js': clipboardSuggestion,
   '../utils/refundAddress.js': refundAddress,
   '../utils/lud18.js': lud18,
   '../utils/merchantQR.js': merchantQR,
@@ -1580,7 +1582,8 @@ test('a silent payment address is paid on-chain by a Spark wallet, and History n
 
 test('a code with a plain and a silent address: the wallet that pays decides, and its amount stays fixed', async () => {
   const BTC = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
-  const bip21 = bip21Helpers.parseBip21(`bitcoin:${BTC}?amount=0.0004&sp=${SILENT_ADDRESS}`);
+  const code = `bitcoin:${BTC}?amount=0.0004&sp=${SILENT_ADDRESS}`;
+  const bip21 = bip21Helpers.parseBip21(code);
   for (const [active, paid] of [['biz', SILENT_ADDRESS], ['ark', BTC]]) {
     const { vm } = payingHarness({ active, funds: { ...PAY_FUNDS, ark: 90_000 }, deps: { '../utils/bip21.js': bip21Helpers } });
     await vm.onPaymentDetected({ type: 'bitcoin_address', data: BTC, bip21 });
@@ -1588,8 +1591,17 @@ test('a code with a plain and a silent address: the wallet that pays decides, an
     assert.equal(vm.pendingPayment.bitcoinAddress, paid, active);
     assert.equal(vm.pendingPayment.fixedAmountSats, 40_000);
   }
-  // A Lightning invoice in the same code still comes first.
+  // Spark is open but short of the amount: another wallet can still pay the plain address.
+  const short = payingHarness({ active: 'biz', funds: { ...PAY_FUNDS, biz: 100, personal: 100, ark: 90_000 }, deps: { '../utils/bip21.js': bip21Helpers } });
+  const read = clipboardSuggestion.normalizeDestination(code, 'spark');
+  await short.vm.onPaymentDetected({ type: clipboardSuggestion.classifyDestination(code, 'spark'), data: read.cleaned, bip21: read.bip21 });
+  assert.deepEqual([short.vm.sendingWalletId, short.vm.pendingPayment.bitcoinAddress], ['ark', BTC]);
   const { vm } = payingHarness({ deps: { '../utils/bip21.js': bip21Helpers } });
+  // Without a plain address, a wallet still takes its own free way when the code has one.
+  const native = bip21Helpers.parseBip21(`bitcoin:?sp=${SILENT_ADDRESS}&spark=${SPARK_RECEIVER}&ark=ark1qqelabc`);
+  const alone = { type: 'silent_payment', data: SILENT_ADDRESS, bip21: native };
+  assert.deepEqual(['spark', 'arkade', 'nwc'].map(type => vm.preferNativeBip21Rail(alone, type).type), ['spark_address', 'arkade_address', 'silent_payment']);
+  // A Lightning invoice in the same code still comes first.
   const lightning = { type: 'lightning_invoice', data: 'inv-1000', bip21 };
   assert.equal(vm.preferNativeBip21Rail(lightning, 'spark'), lightning);
 });

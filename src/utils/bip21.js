@@ -102,9 +102,9 @@ export function parseBip21(input) {
  * then to the on-chain address. The offer is deliberately returned as its own
  * kind so callers can explain that BuhoGO does not pay offers yet; routing to
  * the on-chain fallback would risk sending to the wrong destination.
- * A silent payment address (`sp=`) next to an on-chain address is a choice for
- * the wallet that pays (addressUtils.nativeRailsFromBip21); alone, it is the
- * destination.
+ * A silent payment address (`sp=`) is the destination alone and over an offer.
+ * Next to an on-chain address it is a choice for the wallet that pays
+ * (clipboardSuggestion.silentPaymentInstead).
  * Returns `null` if the URI carries no usable destination.
  *
  * @param {ReturnType<typeof parseBip21>} parsed
@@ -120,7 +120,9 @@ export function selectBip21Destination(parsed) {
   if (parsed.lightning && looksLikeBolt11(parsed.lightning)) {
     return { kind: 'lightning_invoice', value: parsed.lightning, bip21: parsed };
   }
+  const silent = payableSilentPaymentAddress(parsed.params?.sp);
   if (parsed.lno && isValidBolt12Offer(parsed.lno)) {
+    if (silent) return { kind: 'silent_payment', value: silent, bip21: parsed };
     return { kind: 'bolt12_offer', value: parsed.lno, bip21: parsed };
   }
   // A Spark-only request has no on-chain fallback. Keep the existing
@@ -132,7 +134,7 @@ export function selectBip21Destination(parsed) {
     return { kind: 'bitcoin_address', value: parsed.address, bip21: parsed };
   }
   if (isSilentPaymentAddress(parsed.params?.sp)) {
-    return { kind: 'silent_payment', value: payableSilentPaymentAddress(parsed.params.sp) || parsed.params.sp.trim(), bip21: parsed };
+    return { kind: 'silent_payment', value: silent || parsed.params.sp.trim(), bip21: parsed };
   }
   return null;
 }

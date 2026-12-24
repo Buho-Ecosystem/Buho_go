@@ -37,11 +37,13 @@ export const MAX_CLIPBOARD_LENGTH = 4096;
  * can actually pay before falling back to the generic preference order.
  * Without this, an Arkade wallet reading bitcoin:?lightning=..&ark=..
  * classifies as a (blocked) Lightning invoice and never reaches the ark
- * leg it pays natively. A Spark wallet takes the silent payment address of a
- * code over the plain one next to it, but an embedded Lightning invoice
- * first, like every wallet. An http(s) "fallback URL" carrying the LNURL in a
- * `lightning=` query param (LNbits / Fossa ATMs) is reduced to that LNURL,
- * and a `lightning:` / `lnurl:` wrapper is stripped.
+ * leg it pays natively. A plain address stays the answer when the code also
+ * carries a silent payment address: which of the two is paid is up to the
+ * wallet that pays, once it is known (silentPaymentInstead).
+ *
+ * An http(s) "fallback URL" carrying the LNURL in a `lightning=` query param
+ * (LNbits / Fossa ATMs) is reduced to that LNURL, and a `lightning:` /
+ * `lnurl:` wrapper is stripped.
  *
  * @param {string} input
  * @param {string|null} walletType  active wallet type ('spark', 'arkade', 'nwc', 'lnbits') or null
@@ -61,9 +63,6 @@ export function normalizeDestination(input, walletType) {
       if (bip21.address) return { cleaned: bip21.address, bip21 };
     }
     const destination = selectBip21Destination(bip21);
-    if (walletType === 'spark' && rails.silentPayment && destination?.kind !== 'lightning_invoice') {
-      return { cleaned: rails.silentPayment, bip21 };
-    }
     return { cleaned: asPaid(destination ? destination.value : ''), bip21 };
   }
 
@@ -71,6 +70,22 @@ export function normalizeDestination(input, walletType) {
   if (lnFallback) return { cleaned: lnFallback, bip21: null };
 
   return { cleaned: asPaid(stripWrapperScheme(trimmed)), bip21: null };
+}
+
+/**
+ * The silent payment address (`sp=`) of a payment code that a wallet of
+ * `walletType` pays instead of the plain address next to it. '' when there is
+ * none, the wallet cannot pay it, or the code came to anything else, such as
+ * a Lightning invoice.
+ *
+ * @param {object|null} bip21  parseBip21() result
+ * @param {string} type  payment type of the destination the code came to
+ * @param {string|null} walletType  the wallet that pays
+ * @returns {string}
+ */
+export function silentPaymentInstead(bip21, type, walletType) {
+  if (type !== 'bitcoin_address' || !canWalletPay(walletType, 'silent_payment')) return '';
+  return nativeRailsFromBip21(bip21).silentPayment || '';
 }
 
 /** A silent payment address in its one written form; anything else as it is. */

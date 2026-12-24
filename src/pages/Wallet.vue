@@ -691,7 +691,7 @@ import {parsePayRequestMetadata, serviceTitle, normalizeServiceImage, serviceIde
 import {isLightningInvoice as isLightningInvoiceShared, isLightningAddress as isLightningAddressShared, stripWrapperScheme, nativeRailsFromBip21, canonicalLnurl, lnurlDomain, lnurlToUrl, onchainAddressType} from '../utils/addressUtils.js';
 // One rule for "what is this string", shared with the Send field and the
 // home clipboard strip, so resolving from Home can't disagree with the sheet.
-import {classifyDestination, normalizeDestination} from '../utils/clipboardSuggestion.js';
+import {classifyDestination, normalizeDestination, silentPaymentInstead} from '../utils/clipboardSuggestion.js';
 import {classifyIdentifier} from '../utils/nostrLookup.js';
 import { AMOUNTLESS_INVOICE, canWalletPay, isPaidOnchain, walletSwitchHint } from '../utils/walletCapabilities.js';
 import {
@@ -3174,7 +3174,7 @@ export default {
         networkLabel = this.$t('Arkade'); address = p.arkadeAddress;
       } else if (p.bitcoinAddress) {
         networkLabel = this.$t('Bitcoin'); address = p.bitcoinAddress;
-        // The one place the kind is named: everywhere else it is a Bitcoin payment.
+        // Only the details name the kind: everywhere else it is a Bitcoin payment.
         if (onchainAddressType(address) === 'silent_payment') addressLabel = this.$t('Silent payment address');
       } else if (p.lightningAddress) {
         address = p.lightningAddress; addressLabel = this.$t('Payment address');
@@ -3504,7 +3504,7 @@ export default {
         // Written down before the wallet is asked: a retry of this payment
         // never pays twice (services/trackedSend).
         const openSend = describeSend({
-          payment: { bitcoinAddress: destinationAddress }, walletId: walletId || this.walletStore.activeWalletId, walletType: 'spark', amountSats,
+          payment: { bitcoinAddress: destinationAddress, bip21: payment?.bip21 }, walletId: walletId || this.walletStore.activeWalletId, walletType: 'spark', amountSats,
           context: this.paymentIntent?.context || 'send',
         });
         if (openSend) openSend.fee = { sats: fee.totalFeeSats };
@@ -4899,22 +4899,25 @@ export default {
      * `payerType` is that wallet's type (the active wallet's when omitted).
      *
      * A silent payment address (`sp=`) takes the place of the plain address
-     * next to it for a wallet that can pay it, never of a Lightning invoice.
+     * next to it for a wallet that can pay it (silentPaymentInstead).
      *
      * Only destinations that came out of the URI itself are re-routed
-     * (lightning_invoice / bitcoin_address / bolt12_offer); a payload that is
-     * already on a native rail, or that never was a BIP21 URI, passes through
-     * untouched. The rail values are pre-validated by nativeRailsFromBip21 —
-     * a malformed spark=/ark= param can never hijack the destination.
+     * (lightning_invoice / bitcoin_address / silent_payment / bolt12_offer);
+     * a payload that is already on a native rail, or that never was a BIP21
+     * URI, passes through untouched. The rail values are pre-validated by
+     * nativeRailsFromBip21 — a malformed spark=/ark= param can never hijack
+     * the destination.
      *
-     * Main send flow only, on purpose: batch send, auto-withdraw, internal
-     * transfer and kiosk keep their existing rails.
+     * For the send flow, which the kiosk's withdraw opens too. Batch send and
+     * internal transfers read no codes, and an Auto-Transfer rule reads one
+     * for its own wallet (utils/autoTransfer readDestination).
      */
     preferNativeBip21Rail(paymentData, payerType = this.walletStore.activeWalletType) {
       const bip21 = paymentData?.bip21;
       if (!bip21) return paymentData;
       const reroutable = paymentData.type === 'lightning_invoice'
         || paymentData.type === 'bitcoin_address'
+        || paymentData.type === 'silent_payment'
         || paymentData.type === 'bolt12_offer';
       if (!reroutable) return paymentData;
 
@@ -4925,9 +4928,8 @@ export default {
       if (payerType === 'spark' && rails.spark) {
         return { ...paymentData, type: 'spark_address', data: rails.spark, ...withAmount };
       }
-      if (rails.silentPayment && paymentData.type !== 'lightning_invoice' && canWalletPay(payerType, 'silent_payment')) {
-        return { ...paymentData, type: 'silent_payment', data: rails.silentPayment };
-      }
+      const silent = silentPaymentInstead(bip21, paymentData.type, payerType);
+      if (silent) return { ...paymentData, type: 'silent_payment', data: silent };
       if (payerType === 'arkade' && rails.ark) {
         return { ...paymentData, type: 'arkade_address', data: rails.ark, ...withAmount };
       }
