@@ -797,6 +797,7 @@ import { getTxDescription, getTxMessage as resolveTxMessage, isPlaceholderDescri
 import { readCachedTransactions, mergeCachedTransactions } from '../utils/txCache.js';
 import { payAgainTarget } from '../utils/payAgain.js';
 import { nwcPaymentHash } from '../utils/nwcWallet.js';
+import { inferWalletType } from '../utils/walletKinds.js';
 import { listNwcTransactions } from '../services/nwcReceive.js';
 import { usePayContact } from '../composables/usePayContact.js';
 import { haptics } from '../utils/haptics.js';
@@ -1878,16 +1879,13 @@ export default {
     },
 
     async loadWalletBatch() {
-      const owner = this.historyWallet;
-      if (!owner) {
-        this.hasMoreTransactions = false;
-        return;
-      }
-      switch (owner.type) {
+      switch (inferWalletType(this.historyWallet)) {
         case 'spark': return this.loadSparkTransactionsBatch();
         case 'arkade': return this.loadArkadeTransactionsBatch();
-        case 'lnbits': return this.loadLNBitsTransactionsBatch();
-        default: return this.loadNWCTransactionsBatch();
+        case 'lnbits':
+        case 'lnd': return this.loadLNBitsTransactionsBatch();
+        case 'nwc': return this.loadNWCTransactionsBatch();
+        default: this.hasMoreTransactions = false;
       }
     },
 
@@ -2108,7 +2106,8 @@ export default {
       let provider = this.walletStore.providers[activeWallet.id];
       if (!provider) {
         // Try to connect
-        await this.walletStore.connectLNBitsWallet(activeWallet.id);
+        if (activeWallet.type === 'lnd') await this.walletStore.ensureLndConnected(activeWallet.id);
+        else await this.walletStore.connectLNBitsWallet(activeWallet.id);
         provider = this.walletStore.providers[activeWallet.id];
       }
 
@@ -2128,7 +2127,7 @@ export default {
       }
 
       // Normalize and append to transactions array
-      const normalizedTransactions = lnbitsTransactions.map(tx => this.normalizeForList(tx, 'lnbits'));
+      const normalizedTransactions = lnbitsTransactions.map(tx => this.normalizeForList(tx, activeWallet.type));
 
       console.log(`LNbits batch loaded: ${normalizedTransactions.length} transactions`);
 

@@ -69,5 +69,12 @@ test('surrounding whitespace does not distort scheme or length', () => {
   assert.equal(redactPaymentInput(raw), `lightning:…(${raw.trim().length} chars)`);
 });
 
+test('node credentials never contribute even a short prefix to a log label', () => {
+  const key = 'a1b2c3'.repeat(16);
+  for (const raw of [key, 'Grpc-Metadata-macaroon: ' + key, 'macaroon=' + key, 'lndconnect://node?macaroon=' + key]) {
+    assert.equal(redactPaymentInput(raw), `credential:…(${raw.length} chars)`);
+  }
+});
+
 console.log(`\n  ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

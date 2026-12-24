@@ -144,8 +144,8 @@ test('empty, missing and malformed input degrade to an empty list', () => {
   assert.deepEqual(listPayingWallets({ wallets: [null, {}, { name: 'no id' }] }), [])
 })
 
-test('a wallet saved before the type field existed is an NWC wallet', () => {
-  const [entry] = listPayingWallets({ wallets: [{ id: 'old', name: 'Old' }], activeWalletId: 'old' })
+test('a sealed NWC connection saved before the type field existed remains payable', () => {
+  const [entry] = listPayingWallets({ wallets: [{ id: 'old', name: 'Old', sealedNwcUrl: 'envelope' }], activeWalletId: 'old' })
   assert.equal(entry.type, 'nwc')
   assert.equal(entry.usable, true)
 })

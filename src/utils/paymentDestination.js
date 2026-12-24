@@ -2,6 +2,7 @@ import {
   isArkadeAddress, isBitcoinAddress, isBolt12Offer, isLightningAddress,
   isLightningInvoice, isLnurl, isSilentPaymentAddress, isSparkAddress, lnurlDomain, stripWrapperScheme,
 } from './addressUtils.js'
+import { nodeRowId } from './lndHistory.js'
 
 // Presentation only. Never resolve a recipient, match a payment or build a
 // clipboard payload from a label or fragment. Older records can contain
@@ -46,12 +47,18 @@ export function activityTitle({ address, message, incoming }, t) {
   return { full: t(incoming ? 'Bitcoin received' : 'Bitcoin sent'), kind: 'generic' }
 }
 
+/** The id a wallet's own history lists a sent payment under, or null while it is not known. */
+export function sentHistoryId(walletType, { id, paymentHash } = {}) {
+  if (walletType === 'lnd') return paymentHash ? nodeRowId('send', paymentHash) : null
+  return (walletType === 'nwc' || walletType === 'lnbits' ? paymentHash : id) || null
+}
+
 // Keep the owner captured at send time. An invoice hash can identify a
-// Lightning payment on LNbits/NWC, but a preimage must never enter a URL.
+// Lightning payment on LNbits, LND and NWC, but a preimage must never enter a URL.
 export function paymentFollowup({ walletId, walletType, result, invoiceHash }) {
   if (!walletId) return null
   const hash = result?.paymentHash || result?.payment_hash || invoiceHash
-  const id = walletType === 'nwc' || walletType === 'lnbits' ? hash : result?.id
+  const id = sentHistoryId(walletType, { id: result?.id, paymentHash: hash })
   const sensitive = typeof id === 'string' && [result?.preimage, result?.payment_preimage, result?.paymentPreimage]
     .some(secret => typeof secret === 'string' && secret.toLowerCase() === id.toLowerCase())
   const transactionId = typeof id === 'string' && id.trim() && !sensitive && !isRawPaymentIdentifier(id) ? id : null

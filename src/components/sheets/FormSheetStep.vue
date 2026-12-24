@@ -32,7 +32,7 @@
             <Icon :icon="badge === 'good' ? 'tabler:check' : 'tabler:exclamation-mark'" width="11" height="11" />
           </span>
         </div>
-        <h2 :id="titleId" class="iform-hero-title form-sheet-step__title">{{ title }}</h2>
+        <h2 :id="titleId" class="iform-hero-title form-sheet-step__title">{{ title }} <slot name="title-extra" /></h2>
         <p v-if="subtitle" class="iform-hero-sub form-sheet-step__sub">{{ subtitle }}</p>
       </div>
       <slot />

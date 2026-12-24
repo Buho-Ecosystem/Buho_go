@@ -25,6 +25,10 @@
  *            repeat does. A pay request carries no expiry, so a wallet that
  *            was unreachable can still act on it later. A payment is looked
  *            up by its hash.
+ *   LND      No key. An invoice is written down with its hash before it is
+ *            paid, and the node is asked by that hash. "Not started" counts
+ *            as not made only once the first request can no longer start it
+ *            (openSendLookup).
  *   Arkade   No key and no id before the send: nothing to look up by.
  *
  * So, for a payment an earlier try left open:
@@ -33,18 +37,29 @@
  *   - a wallet that knows none is asked how that try ended. Made: this try
  *     ends with that payment, and nothing is sent. Failed: this try pays.
  *     Anything else: nothing is sent, and the outcome stays unknown;
- *   - "failed" is only ever the wallet's own word. Not found is not failed;
+ *   - "failed" is only ever the wallet's own word. Not found is not failed
+ *     (a node's "not started" is its word too, see above);
+ *   - a node payment found paid in the background still meets a repeat of it
+ *     for a while: the person may not know yet that it went through. The same
+ *     invoice ends with that payment. Paying an address again stops once at
+ *     the receipt, and never passes the old payment off as a new one;
  *   - a payment a wallet with keys turned down keeps its key for the next
  *     try: nothing is lost by it, and a refusal read wrongly cannot pay twice.
  *
  * Nothing here sends on its own: a payment is only handed over inside the
  * `pay` a caller passes, which runs because a person or a rule asked for it.
  */
-import { OPEN_SEND_STATE, recipientSends, sendFingerprint } from '../utils/openSends.js';
+import { OPEN_SEND_STATE, isUnresolvedSend, recipientSends, sendFingerprint } from '../utils/openSends.js';
 import { PAYMENT_FAILED, PAYMENT_OUTCOME, isUnconfirmedPayment, outcomeOfResult, unconfirmedPayment } from '../utils/paymentOutcome.js';
 
 /** How an earlier try ended, as its wallet says. */
 export const SEEN = Object.freeze({ SETTLED: 'settled', FAILED: 'failed', PENDING: 'pending', UNKNOWN: 'unknown' });
+
+/**
+ * Whether a payment that settled in the background still meets a repeat of it.
+ * A rule's next run is a new payment, never a repeat.
+ */
+const answersRetry = (record, state) => record.walletType === 'lnd' && state === SEEN.SETTLED && record.context !== 'auto-transfer';
 
 /** Wallets that take a payment key and return the first payment for it. */
 export const knowsPaymentKeys = (walletType) => walletType === 'spark';
@@ -64,9 +79,10 @@ export function createTrackedSend({ ledger, lookup, review, canProceed, onResolv
   // Records being paid by this running app: a second hand-over of the same
   // payment while the first is still out is refused, not raced.
   const inFlight = new Set();
+  const resolving = new Set();
 
-  function resolve(record, state) {
-    if (!ledger.close(record.id, state)) return false;
+  function resolve(record, state, { keepForRetry = false } = {}) {
+    if (!(keepForRetry ? ledger.acknowledgeOnRetry(record.id) : ledger.close(record.id, state))) return false;
     try { onResolved?.(record, state); } catch { /* a refresh cannot change the payment */ }
     return true;
   }
@@ -98,7 +114,28 @@ export function createTrackedSend({ ledger, lookup, review, canProceed, onResolv
    * @returns {Promise<object>} the wallet's result
    */
   async function trackedSend(send, pay) {
+    const key = sendFingerprint(send);
+    if (resolving.has(key))
+      throw Object.assign(new Error('This payment is already being sent'), { code: 'PAYMENT_ALREADY_SENDING', neverSent: true });
+    resolving.add(key);
+    try { return await resolveAndPay(send, pay); }
+    finally { resolving.delete(key); }
+  }
+
+  async function resolveAndPay(send, pay) {
+    // A ledger that could not be read at launch may be readable by now. Only a
+    // node payment insists on it: it never leaves without a saved record.
+    try { ledger.restoreUnreadLedger(); }
+    catch (error) { if (send.walletType === 'lnd') throw error; }
     let record = ledger.find(send);
+    if (record?.state === OPEN_SEND_STATE.SETTLED && record.target.kind !== 'invoice') {
+      ledger.close(record.id, SEEN.SETTLED);
+      if (send.context !== 'auto-transfer') {
+        ledger.showReceipt(record.id);
+        throw stopped(record);
+      }
+      record = null;
+    }
     let earlier = recipientSends(ledger.live, send);
     if (send.context === 'auto-transfer' && earlier.length) throw stopped(earlier[0]);
     if (earlier.some(item => inFlight.has(item.id))) {
@@ -110,6 +147,10 @@ export function createTrackedSend({ ledger, lookup, review, canProceed, onResolv
       const seen = await lookup(record);
       // A parallel lookup or a background settlement may already have won.
       if (ledger.find(send)?.id !== record.id || inFlight.has(record.id)) throw stopped(record);
+      // Known to be paid: only the wallet's own proof of it can end this try.
+      if (record.state === OPEN_SEND_STATE.SETTLED && seen.state !== SEEN.SETTLED) {
+        throw unconfirmedPayment('Cannot verify the earlier settlement', { sendId: record.id, paymentHash: record.paymentHash });
+      }
       if (seen.state === SEEN.FAILED) {
         // The earlier try was not made: this one is a new payment.
         resolve(record, SEEN.FAILED);
@@ -149,7 +190,18 @@ export function createTrackedSend({ ledger, lookup, review, canProceed, onResolv
     try {
       const result = await pay({
         key: knowsPaymentKeys(send.walletType) ? record.id : null,
-        noteInvoice: (facts) => ledger.note(record.id, facts || {}),
+        noteInvoice: (facts) => {
+          if (record.walletType === 'lnd') {
+            const hash = facts?.paymentHash || record.paymentHash;
+            if (record.paymentHash && record.paymentHash !== hash) {
+              throw unconfirmedPayment('Conflicting invoice for this payment', { paymentHash: record.paymentHash });
+            }
+            if (!/^[0-9a-f]{64}$/.test(hash || '')) {
+              throw Object.assign(new Error('NODE_INVALID_INVOICE'), { code: 'NODE_INVALID_INVOICE', neverSent: true });
+            }
+          }
+          ledger.note(record.id, facts || {});
+        },
       });
       const outcome = outcomeOfResult(result);
       if (outcome === PAYMENT_OUTCOME.PENDING) {
@@ -201,10 +253,11 @@ export function createTrackedSend({ ledger, lookup, review, canProceed, onResolv
    */
   async function settle(onSeen = () => {}) {
     for (const record of [...ledger.live]) {
-      if (inFlight.has(record.id) || record.state === OPEN_SEND_STATE.REFUSED) continue;
+      if (inFlight.has(record.id) || resolving.has(record.fingerprint) || !isUnresolvedSend(record)) continue;
       const seen = await lookup(record);
       if (seen.state !== SEEN.SETTLED && seen.state !== SEEN.FAILED) continue;
-      if (inFlight.has(record.id) || !resolve(record, seen.state)) continue;
+      if (inFlight.has(record.id) || resolving.has(record.fingerprint)) continue;
+      if (!resolve(record, seen.state, { keepForRetry: answersRetry(record, seen.state) })) continue;
       try { onSeen(record, seen.state); } catch { /* the outcome stands */ }
     }
   }

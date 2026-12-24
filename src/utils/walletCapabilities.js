@@ -35,6 +35,7 @@
  * or the wallet — so it stays unit-testable under plain Node.
  */
 
+import { inferWalletType, supportsWalletType } from './walletKinds.js'
 import { capabilitiesOf } from './nwcWallet.js'
 
 const KIND_BY_TYPE = {
@@ -85,9 +86,10 @@ export function isPaidOnchain(type) {
  * @returns {boolean}
  */
 export function canWalletPay(walletType, type) {
+  if (!supportsWalletType(walletType)) return false
   // Before the rails: of the wallets on the Lightning rail, only Spark
   // takes the amount for an invoice that names none.
-  if (type === AMOUNTLESS_INVOICE) return walletType === 'spark'
+  if (type === AMOUNTLESS_INVOICE) return walletType === 'spark' || walletType === 'lnd'
   const kind = destinationKind(type)
   if (kind === 'spark' || kind === 'silent_payment') return walletType === 'spark'
   if (kind === 'arkade') return walletType === 'arkade'
@@ -127,16 +129,15 @@ export function walletSwitchHint(type, t) {
  * asks a wallet to receive (Social Bucket, internal transfer destinations)
  * answers through here. Arkade's Lightning rail is out of service (see
  * canWalletPay); an NWC connection may only create invoices when its
- * wallet granted make_invoice (utils/nwcWallet). Wallets saved without a
- * type are NWC connections, as everywhere else.
+ * wallet granted make_invoice (utils/nwcWallet).
  * @param {{ type?: string, metadata?: object }|null} wallet
  * @returns {boolean}
  */
 export function canWalletReceiveLightning(wallet) {
   if (!wallet) return false
-  const type = wallet.type || 'nwc'
+  const type = inferWalletType(wallet)
   if (type === 'arkade') return false
-  return capabilitiesOf({ ...wallet, type }).receive
+  return capabilitiesOf(wallet).receive
 }
 
 /** Why a wallet cannot take kiosk payments (kioskWalletBlocker). */
@@ -155,7 +156,7 @@ export const KIOSK_BLOCKER = Object.freeze({
  */
 export function kioskWalletBlocker(wallet) {
   if (!canWalletReceiveLightning(wallet)) return KIOSK_BLOCKER.CANNOT_RECEIVE
-  const may = capabilitiesOf({ ...wallet, type: wallet.type || 'nwc' })
+  const may = capabilitiesOf(wallet)
   if (!may.lookup && !may.history) return KIOSK_BLOCKER.CANNOT_CONFIRM
   return null
 }

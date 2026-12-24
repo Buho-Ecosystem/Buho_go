@@ -149,3 +149,27 @@ export function cancelPendingSensitiveClear() {
     active = null;
   }
 }
+
+// Import only on the explicit paste gesture. Keep both the read and wipe on
+// the same pasteboard and avoid exposing its contents through error messages.
+export async function importSensitive(parse) {
+  const native = Capacitor.isNativePlatform();
+  const clipboard = native ? (await import('@capacitor/clipboard')).Clipboard : navigator.clipboard;
+  const text = native ? (await clipboard.read()).value : await clipboard.readText();
+  let imported = false;
+  try {
+    const value = await parse(text);
+    imported = true;
+    return value;
+  } finally {
+    if (imported || /^\s*lndconnect:\/\//i.test(text)) {
+      try {
+        const current = native ? (await clipboard.read()).value : await clipboard.readText();
+        if (current === text) {
+          if (native) await clipboard.write({ string: '' });
+          else await clipboard.writeText('');
+        }
+      } catch { /* The phone may have revoked clipboard access. */ }
+    }
+  }
+}

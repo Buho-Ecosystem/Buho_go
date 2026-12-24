@@ -15,9 +15,18 @@
  */
 
 import { canonicalLnurl, isLightningAddress, lnurlDomain, lnurlToUrl, payableSilentPaymentAddress } from './addressUtils.js';
+import { supportsWalletType } from './walletKinds.js';
 
-/** Only a refusal is safe to forget by time alone. */
+/** How long a record whose outcome is known still stands, when its request names no expiry. */
 export const OPEN_SEND_WINDOW_MS = 60 * 60 * 1000;
+
+// How long the app waits for a node to answer a payment (LndWalletProvider).
+export const NODE_SEND_DEADLINE_MS = 75 * 1000;
+// A node that has not started a payment may still start it: a request on its
+// way, or queued on a busy node, outlives the app's wait. "Not started" means
+// not made only once this long has passed since the app stopped waiting
+// (`unknownSince`), so slow steps before the handover never use it up.
+export const NODE_NOT_STARTED_AFTER_MS = 2 * NODE_SEND_DEADLINE_MS;
 
 /**
  * How a record stands:
@@ -28,8 +37,13 @@ export const OPEN_SEND_WINDOW_MS = 60 * 60 * 1000;
  *             knows payment keys, so the same payment keeps its key: a
  *             refusal is recognised by the wallet's wording, and the same
  *             key costs nothing when nothing left.
+ *   settled   a node payment found paid after its answer was lost: a repeat
+ *             of it is told so once, before anything is paid again
  */
-export const OPEN_SEND_STATE = Object.freeze({ SENDING: 'sending', UNKNOWN: 'unknown', REFUSED: 'refused' });
+export const OPEN_SEND_STATE = Object.freeze({ SENDING: 'sending', UNKNOWN: 'unknown', SETTLED: 'settled', REFUSED: 'refused' });
+
+/** Whether nobody has said yet how the payment ended. */
+export const isUnresolvedSend = (record) => ![OPEN_SEND_STATE.REFUSED, OPEN_SEND_STATE.SETTLED].includes(record.state);
 
 const text = (value) => String(value ?? '').trim();
 
@@ -119,7 +133,7 @@ export function recipientSends(records, send) {
   const aliasOf = ({ kind, alias }) => recipientOf({ kind: kind === 'link' ? 'address' : kind, value: alias });
   const keys = target => [recipientOf(target), target?.alias && aliasOf(target)].filter(Boolean);
   const recipients = new Set(keys(send.target));
-  return records.filter(record => record.state !== OPEN_SEND_STATE.REFUSED && (
+  return records.filter(record => isUnresolvedSend(record) && (
     keys(record.target).some(key => recipients.has(key))
     || (send.paymentHash && record.paymentHash === send.paymentHash)
   ));
@@ -147,7 +161,7 @@ export function sendFingerprint({ walletId, target, amountSats, payoutKey = '' }
  * @param {object} input
  * @param {object} input.payment the payment on the screen
  * @param {string} input.walletId the wallet that pays
- * @param {string} input.walletType its kind; anything unknown is a connected wallet
+ * @param {string} input.walletType its kind
  * @param {number} input.amountSats
  * @param {{ code: string, amount: number }|null} [input.payout] the recipient's own currency
  * @param {{ paymentHash?: string|null, expiresAt?: number|null }|null} [input.invoice]
@@ -156,10 +170,14 @@ export function sendFingerprint({ walletId, target, amountSats, payoutKey = '' }
  */
 export function describeSend({ payment, walletId, walletType, amountSats, payout = null, invoice = null, context = 'send' }) {
   const target = sendTargetOf(payment);
-  if (!target || !walletId) return null;
+  if (!target || !walletId) {
+    if (walletType === 'lnd') throw Object.assign(new Error('NODE_INVALID_INVOICE'), { code: 'NODE_INVALID_INVOICE', neverSent: true });
+    return null;
+  }
+  if (!supportsWalletType(walletType)) throw new Error('Unsupported wallet type');
   return {
     walletId,
-    walletType: ['spark', 'lnbits', 'arkade'].includes(walletType) ? walletType : 'nwc',
+    walletType,
     target,
     amountSats,
     payoutKey: payoutKeyOf(payout),
@@ -174,7 +192,7 @@ export function describeSend({ payment, walletId, walletType, amountSats, payout
  *
  * @param {object} send
  * @param {string} send.walletId
- * @param {string} send.walletType 'spark' | 'lnbits' | 'nwc' | 'arkade'
+ * @param {string} send.walletType 'spark' | 'lnbits' | 'nwc' | 'arkade' | 'lnd'
  * @param {{ kind: string, value: string }} send.target see sendTargetOf
  * @param {number} send.amountSats
  * @param {string} [send.payoutKey]
@@ -201,12 +219,17 @@ export function newOpenSend(send, { id, now = Date.now() }) {
 }
 
 /**
- * Expiry prevents paying an old invoice. It cannot prove the wallet did
- * not pay it earlier. An unresolved send survives time and restarts.
+ * Whether a record still stands for its payment. An unresolved send survives
+ * time and restarts: expiry prevents paying an old invoice, it cannot prove
+ * the wallet did not pay it earlier. One whose outcome is known stands until
+ * its request expires, or for a while after it was found paid, so only a
+ * repeat within that time is taken for the same payment.
  */
 export function isOpenSendLive(record, now = Date.now()) {
   if (!record || !record.createdAt) return false;
-  return record.state !== OPEN_SEND_STATE.REFUSED || now < (record.expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
+  if (isUnresolvedSend(record)) return true;
+  const expiresAt = record.state === OPEN_SEND_STATE.REFUSED && record.expiresAt;
+  return now < (expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
 }
 
 /** The live record of exactly this payment, if an earlier try left one. */

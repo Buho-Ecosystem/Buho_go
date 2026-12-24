@@ -28,7 +28,7 @@ export function consoleSource(prefix) {
   return COMPONENTS.has(name) ? name : 'app';
 }
 
-const KINDS = new Set(['spark', 'lnbits', 'nwc', 'arkade']);
+const KINDS = new Set(['spark', 'lnbits', 'nwc', 'arkade', 'lnd']);
 /** A wallet's kind as the log names it; anything unknown is 'wallet'. */
 export const walletKind = (type) => (KINDS.has(String(type || '').toLowerCase()) ? String(type).toLowerCase() : 'wallet');
 

@@ -384,7 +384,7 @@ export default {
       return isPaidOnchain(this.draft.destination?.kind);
     },
     route() {
-      return this.wallet ? routeFor(this.wallet.type || 'nwc', this.draft.destination, this.destinationWallet) : null;
+      return this.wallet ? routeFor(this.wallet.type, this.draft.destination, this.destinationWallet) : null;
     },
     /** What happens right now, in one sentence. */
     preview() {
@@ -459,7 +459,7 @@ export default {
           return {
             wallet: w,
             problem: destinationProblem({ source: this.wallet, destination, wallets: this.walletStore.wallets, rules: this.otherRules }),
-            free: routeFor(this.wallet.type || 'nwc', destination, w) === ROUTE.SPARK,
+            free: routeFor(this.wallet.type, destination, w) === ROUTE.SPARK,
           };
         });
     },
@@ -569,7 +569,7 @@ export default {
     },
     destinationDetail(destination) {
       if (destination.kind === DESTINATION_KIND.WALLET) {
-        return this.wallet && routeFor(this.wallet.type || 'nwc', destination, this.walletStore.wallets.find((w) => w.id === destination.walletId)) === ROUTE.SPARK
+        return this.wallet && routeFor(this.wallet.type, destination, this.walletStore.wallets.find((w) => w.id === destination.walletId)) === ROUTE.SPARK
           ? this.$t('My wallet · free')
           : this.$t('My wallet');
       }

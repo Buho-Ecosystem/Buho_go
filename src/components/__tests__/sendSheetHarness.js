@@ -18,6 +18,7 @@ import * as nostrLookup from '../../utils/nostrLookup.js';
 import * as walletCapabilities from '../../utils/walletCapabilities.js';
 import * as clipboardSuggestion from '../../utils/clipboardSuggestion.js';
 import * as nwcConnection from '../../utils/nwcConnection.js';
+import * as lndConnect from '../../utils/lndConnect.js';
 
 /** What the clipboard holds when the sheet's Paste button reads it. */
 let clipboardText = '';
@@ -64,6 +65,7 @@ function loadSheet() {
     '../utils/walletCapabilities': walletCapabilities,
     '../utils/clipboardSuggestion.js': clipboardSuggestion,
     '../utils/nwcConnection.js': nwcConnection,
+    '../utils/lndConnect.js': lndConnect,
     // The shared facade is tested with its real flow separately. Here its
     // accepted/rejected synchronous handoff is the Send sheet's boundary.
     '../composables/usePayContact.js': { usePayContact: ctx => ({ payContact: contact => ctx.contactPayment(contact) }) },
@@ -75,6 +77,7 @@ function loadSheet() {
     },
     '../services/addressRequestIntake.js': { offerAddressRequest: () => false },
     '../services/nwcConnectionIntake.js': { offerNwcConnection: () => false },
+    '../services/nodeConnectionIntake.js': { offerNodeConnection: () => false },
     '../services/nostrPaymentTarget': {
       resolveNostrLightningTarget: async () => ({ address: 'resolved@example.com', kind: 'lightning_address' }),
     },

@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		66CA39DD28F042A9B6DE1101 /* NodeHttp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66CA39DD28F042A9B6DE1103 /* NodeHttp.swift */; };
+		66CA39DD28F042A9B6DE1102 /* NodeSecrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66CA39DD28F042A9B6DE1104 /* NodeSecrets.swift */; };
 		06D0BDB6C2E2105DDD7B77F2 /* OpenWalletControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FD9DB5ACF9C9E5744A45F1A /* OpenWalletControl.swift */; };
 		0DBE15BCA0E840317C3BA0AB /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AAE673D612F751F38A34ED9A /* Localizable.strings */; };
 		2ED22A0C04B5ACD1A2E887C0 /* OpenWalletControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FD9DB5ACF9C9E5744A45F1A /* OpenWalletControl.swift */; };
@@ -59,6 +61,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		66CA39DD28F042A9B6DE1103 /* NodeHttp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeHttp.swift; sourceTree = "<group>"; };
+		66CA39DD28F042A9B6DE1104 /* NodeSecrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeSecrets.swift; sourceTree = "<group>"; };
 		02A4F3CBAB9A15C818F27B6A /* BuhoBridgeViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuhoBridgeViewController.swift; sourceTree = "<group>"; };
 		0CFE95D1C0717BA862BB526A /* SceneDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		2D5989D0E73F11A26DD02F9F /* WalletShortcuts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalletShortcuts.swift; sourceTree = "<group>"; };
@@ -157,6 +161,8 @@
 				02A4F3CBAB9A15C818F27B6A /* BuhoBridgeViewController.swift */,
 				D1698E251AC98CE1CECD0A04 /* FileExportPlugin.swift */,
 				877FB6A37B65ECD26F1E7313 /* WalletAppsPlugin.swift */,
+				66CA39DD28F042A9B6DE1103 /* NodeHttp.swift */,
+				66CA39DD28F042A9B6DE1104 /* NodeSecrets.swift */,
 				0CFE95D1C0717BA862BB526A /* SceneDelegate.swift */,
 				BCD3EBC58E4ACDC504948FEB /* QuickAccessPlugin.swift */,
 				2D5989D0E73F11A26DD02F9F /* WalletShortcuts.swift */,
@@ -356,6 +362,8 @@
 				ECDC304636B09C53434872A4 /* BuhoBridgeViewController.swift in Sources */,
 				36167E05352B23DCDF876BEA /* FileExportPlugin.swift in Sources */,
 				58034EAA70A9959ED87B02D5 /* WalletAppsPlugin.swift in Sources */,
+				66CA39DD28F042A9B6DE1101 /* NodeHttp.swift in Sources */,
+				66CA39DD28F042A9B6DE1102 /* NodeSecrets.swift in Sources */,
 				9D97EB593876394D9666E716 /* SceneDelegate.swift in Sources */,
 				5D2BF5EF5000CC8F1788E7E5 /* QuickAccessPlugin.swift in Sources */,
 				9590487C95EEEC02AA40A22E /* WalletShortcuts.swift in Sources */,

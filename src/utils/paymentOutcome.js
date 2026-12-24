@@ -129,6 +129,8 @@ export const PAYMENT_BALANCE_NOT_READY = 'PAYMENT_BALANCE_NOT_READY';
 
 /** A step a payment needs before it can be handed to a wallet gave no answer in time. */
 export const PAYMENT_NOT_STARTED = 'PAYMENT_NOT_STARTED';
+/** The phone could not save the record a payment needs before it leaves (stores/openSends). */
+export const PAYMENT_RECORD_UNAVAILABLE = 'PAYMENT_RECORD_UNAVAILABLE';
 
 /**
  * `work`, or a plain failure once `ms` have passed: for what has to answer

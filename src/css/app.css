@@ -1522,3 +1522,14 @@ body.body--light .delete-confirm-card .cancel-btn {
 .info-sheet-hero { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0 12px; text-align: center; }
 .info-sheet-hero h2 { margin: 0; font-size: 22px; font-weight: 800; line-height: 1.25; text-wrap: balance; }
 .info-sheet-hero p { margin: 0; font-size: 15px; line-height: 1.45; color: var(--text-secondary); text-wrap: balance; }
+
+.iform-beta {
+  display: inline-block;
+  vertical-align: middle;
+  padding: 1px 6px;
+  margin-inline-start: 2px;
+  border: 1px solid currentColor;
+  border-radius: 1em;
+  color: var(--text-secondary);
+  font: 600 11px/1.35 'Manrope', sans-serif;
+}

@@ -1,9 +1,10 @@
 import { Invoice } from '@getalby/lightning-tools';
 
-// Spark IDs identify SDK payments; Lightning wallets identify the payment
-// by its hash. A preimage is a proof, never a transaction ID.
+// Spark and node wallets list a payment under the id their result carries;
+// other Lightning wallets list it by its hash. A preimage is a proof, never a
+// transaction ID.
 export function internalTransferTransactionId(walletType, paymentResult, invoice) {
-  if (walletType === 'spark') return paymentResult?.id || null;
+  if (walletType === 'spark' || walletType === 'lnd') return paymentResult?.id || null;
   const hash = paymentResult?.paymentHash || paymentResult?.payment_hash;
   if (hash) return hash;
   if (invoice) {

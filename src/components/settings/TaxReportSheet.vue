@@ -329,6 +329,7 @@ import {
 import { createReportConnector } from '../../services/taxReport/connect.js';
 import { saveFile, shareFile, canShareFile } from '../../services/fileExport.js';
 import { fiatRatesService } from '../../utils/fiatRates.js';
+import { walletTypeLabel } from '../../utils/walletNames.js';
 
 /**
  * "Transaction report" — the tax-record export.
@@ -666,13 +667,7 @@ export default {
     },
 
     walletKind(w) {
-      switch (w?.type) {
-        case 'spark': return this.$t('Spark');
-        case 'lnbits': return this.$t('LNbits');
-        case 'nwc': return this.$t('Nostr Wallet Connect');
-        case 'arkade': return this.$t('Arkade');
-        default: return '';
-      }
+      return w?.type === 'nwc' ? this.$t('Nostr Wallet Connect') : walletTypeLabel(w);
     },
 
     toggleWallet(id) {

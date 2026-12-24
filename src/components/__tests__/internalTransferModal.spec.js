@@ -37,6 +37,8 @@ function harness(ctx, { transfer = async (_from, _to, amount) => ({ amount, tran
   const store = Vue.reactive({
     useBip177Format: true, activeWalletId: null, wallets: [], connectionStates: {},
     getTransferableWallets: () => [],
+    // No node limit unless a spec gives one (stores/wallet nodePaymentLimits).
+    nodePaymentLimits: async () => null,
     transferBetweenWallets: async (...args) => { transfers.push(args); return transfer(...args) },
     showPaymentError() {},
   })

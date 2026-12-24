@@ -59,6 +59,7 @@ function decode(invoice) {
  *   also one it keeps to itself
  * @param {(invoice: string) => void} [options.onInvoice] told the invoice
  *   right before the wallet is asked to pay it
+ * @param {() => void} [options.beforeSend] synchronous check that may throw to stop dispatch
  * @param {number[]} [options.lookupDelays]
  * @param {number} [options.lookupWait] longest wait for one lookup's answer
  * @param {(ms: number) => Promise<void>} [options.sleep]
@@ -71,6 +72,7 @@ export async function payWithNwc(nwc, invoice, {
   onSpent = null,
   onLimitRefused = null,
   onInvoice = null,
+  beforeSend = null,
   lookupDelays = LOOKUP_DELAYS_MS,
   lookupWait = LOOKUP_WAIT_MS,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -92,6 +94,7 @@ export async function payWithNwc(nwc, invoice, {
   tell(onInvoice, invoice);
 
   let answer = null;
+  beforeSend?.();
   try {
     answer = await nwc.sendPayment(invoice);
   } catch (error) {

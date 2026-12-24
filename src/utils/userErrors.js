@@ -22,10 +22,11 @@
  * "Reported by ...".
  */
 
+import { lndProblem } from './lndAttention.js';
 import { isCounterpartyError } from './errorOrigin.js';
 import { formatAmount, formatNumber } from './amountFormatting.js';
 import { nwcErrorText } from './nwcErrors.js';
-import { PAYMENT_BALANCE_NOT_READY, PAYMENT_NOT_STARTED, PAYMENT_UNCONFIRMED, isUnconfirmedPayment } from './paymentOutcome.js';
+import { PAYMENT_BALANCE_NOT_READY, PAYMENT_NOT_STARTED, PAYMENT_RECORD_UNAVAILABLE, PAYMENT_UNCONFIRMED, isUnconfirmedPayment } from './paymentOutcome.js';
 
 const REASON_MAX_LENGTH = 280;
 
@@ -424,10 +425,28 @@ export function translateErrorCode(error, t, { walletName = '', useBip177Format 
   const nwc = error && typeof error === 'object' ? nwcErrorText(error, t, { walletName, useBip177Format }) : null;
   if (nwc) return nwc;
 
+  // A node's own refusals (utils/lndAttention): named, never a bare "failed".
+  const nodeLine = lndProblem(error);
+  if (nodeLine) return t(nodeLine);
+
   const code = error && typeof error === 'object' ? error.code : null;
   if (!code || typeof code !== 'string') return null;
 
   switch (code) {
+    case 'NODE_SEND_LIMIT':
+    case 'NODE_RECEIVE_LIMIT':
+      return t(code === 'NODE_SEND_LIMIT' ? 'Your node can send up to {amount}' : 'Your node can receive up to {amount}',
+        { amount: formatAmount(error.limitSats, useBip177Format) });
+    case 'PAYMENT_FAILED': {
+      const message = {
+        FAILURE_REASON_NO_ROUTE: 'Your node could not find a payment route.',
+        FAILURE_REASON_TIMEOUT: 'Payment timed out',
+        FAILURE_REASON_INCORRECT_PAYMENT_DETAILS: 'The recipient refused the payment details.',
+        FAILURE_REASON_INSUFFICIENT_BALANCE: 'Not enough balance',
+        FAILURE_REASON_CANCELED: 'The payment was cancelled.',
+      }[error.reason];
+      return message ? t(message) : null;
+    }
     // Handed to the wallet, outcome unknown (utils/paymentOutcome.js): never
     // "failed", and never an invitation to pay again unseen.
     case PAYMENT_UNCONFIRMED:
@@ -436,6 +455,9 @@ export function translateErrorCode(error, t, { walletName = '', useBip177Format 
     // handed over: nothing left, so trying again is safe.
     case PAYMENT_NOT_STARTED:
       return t("The wallet didn't answer in time. Nothing was sent.");
+    // A node payment needs a saved record before it leaves (stores/openSends).
+    case PAYMENT_RECORD_UNAVAILABLE:
+      return t("This phone couldn't save the payment, so nothing was sent. Free up some storage, then try again.");
     case PAYMENT_BALANCE_NOT_READY:
       return t("Some of your Bitcoin isn't ready to send yet. Nothing was sent. Try again in a few minutes.");
     // The same payment was handed over a moment ago and is still out

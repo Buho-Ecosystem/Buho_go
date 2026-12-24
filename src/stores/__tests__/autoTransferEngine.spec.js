@@ -13,9 +13,11 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
 import * as rules from '../../utils/autoTransfer.js';
+import * as payingWallets from '../../utils/payingWallets.js';
 import { settleRulesForWallets } from '../../utils/autoWithdrawKeys.js';
 import { PAY_REQUEST, invoiceFor, lnurlPayWith } from '../../utils/__tests__/lnurlPayFixtures.js';
 import * as openSendRules from '../../utils/openSends.js';
+import * as paymentDestination from '../../utils/paymentDestination.js';
 import * as nwcWalletUtils from '../../utils/nwcWallet.js';
 import { loadOpenSends, trackedSendsFor } from './openSendsHarness.js';
 import { SILENT_ADDRESS } from '../../../scripts/fixtures/silentPayments.mjs';
@@ -43,12 +45,13 @@ function load({ rates = { USD: 50_000 }, rateAge = 2, deps: extra = {}, openSend
         setLabelForTransaction: async (...args) => stamps.push(['label', ...args]),
       }),
     },
-    '../providers/WalletFactory': { WALLET_TYPES: { SPARK: 'spark', ARKADE: 'arkade', NWC: 'nwc', LNBITS: 'lnbits' } },
+    '../providers/WalletFactory': { WALLET_TYPES: { SPARK: 'spark', ARKADE: 'arkade', NWC: 'nwc', LNBITS: 'lnbits', LND: 'lnd' } },
     '../utils/autoWithdrawKeys.js': { migratePocketConfigKeys: (configs) => ({ configs, moved: [], dropped: [] }), settleRulesForWallets },
     '../utils/paymentOutcome.js': paymentOutcome,
     // The real ledger of payments whose answer is still out (stores/openSends.js).
     './openSends': { useOpenSendsStore: () => openSends },
     '../utils/openSends.js': openSendRules,
+    '../utils/paymentDestination.js': paymentDestination,
     '../utils/nwcWallet.js': nwcWalletUtils,
     '../utils/fiatRates.js': {
       fiatRatesService: {
@@ -59,6 +62,7 @@ function load({ rates = { USD: 50_000 }, rateAge = 2, deps: extra = {}, openSend
     },
     '../utils/connectivity.js': { diagnoseConnection: async () => 'service' },
     '../utils/autoTransfer.js': rules,
+    '../utils/payingWallets.js': payingWallets,
     // The address answers with a typical pay request: the engine reads its limits before a transfer.
     '../utils/lnurlPay.js': lnurlPayWith(async () => ({ ok: true, status: 200, data: PAY_REQUEST })),
     ...extra,
@@ -553,6 +557,19 @@ test('an amount outside what the address takes: below its minimum the rule waits
   }
 });
 
+
+test('an automatic node payment forwards the rule amount to the invoice check', async () => {
+  const aw = load();
+  const invoice = invoiceFor(310);
+  const payments = [];
+  const walletStore = {ensureLndConnected: async () => ({
+    payInvoice: async values => { payments.push(values); return {id: 'out-' + 'ab'.repeat(32), paymentHash: 'ab'.repeat(32)}; },
+  })};
+  const receipt = await aw._payLightningAddress(walletStore, 'node', 'lnd', invoice, 310);
+  assert.deepEqual(payments, [{invoice, amountSats: 310, feeLimitSats: 4}]);
+  assert.equal(receipt.id, 'out-' + 'ab'.repeat(32), 'stamped under the id its history row has');
+});
+
 test('a missing answer at four failures does not pause a rule and a late answer updates that run once', async () => {
   for (const state of ['settled', 'failed']) {
     const { aw, id, provider, walletStore } = setup({ rule: { failureStreak: 4 } });
@@ -594,6 +611,16 @@ test('a balance that is not ready yet is a wait: the rule stays on, and the next
   await aw.tryNow(id, { ...walletStore, balances: { [id]: 20_000 } });
   assert.equal(sent.length, 1);
   assert.equal(events(aw, id)[0][0], 'sent');
+});
+
+test('a run confirmed later is listed under the id its wallet gives the history row', () => {
+  const hash = 'ab'.repeat(32);
+  for (const [walletType, txId] of [['spark', 'send-1'], ['lnbits', hash], ['nwc', hash], ['lnd', 'out-' + hash]]) {
+    const { aw, id } = setup();
+    aw.configs[id].events = [{ at: 1, amount: 1000, outcome: 'unknown', sendId: 'send-1' }];
+    aw.settleRun({ walletId: id, id: 'send-1', walletType, paymentHash: hash }, 'settled');
+    assert.deepEqual([aw.configs[id].events[0].outcome, aw.configs[id].events[0].txId], ['sent', txId], walletType);
+  }
 });
 
 test('restart links a legacy unconfirmed event to the saved run without replaying it', async () => {

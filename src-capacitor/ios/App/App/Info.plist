@@ -94,6 +94,8 @@
 	<string>BuhoGO uses the camera to scan Lightning, Bitcoin, and Nostr QR codes so you can pay invoices and add contacts without typing them by hand.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>BuhoGO uses Face ID to lock the app and to confirm sensitive actions like revealing your recovery phrase.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>BuhoGO connects to your own Bitcoin node when it is on the same network as this phone.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>BuhoGO uses your location only while the Bitcoin map is open, to show places near you that accept bitcoin. It is never stored or shared.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

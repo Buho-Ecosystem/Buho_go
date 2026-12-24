@@ -160,6 +160,26 @@ test('an internal transfer into an NWC wallet takes the same path', async () => 
   assert.deepEqual(paid, ['lnbc210n1nwc']);
 });
 
+test('an LND transfer passes the approved amount and routing ceiling to its payer', async () => {
+  const {invoiceFor} = await import('../../utils/__tests__/lnurlPayFixtures.js');
+  const hash = 'ab'.repeat(32);
+  const invoice = invoiceFor(21, {paymentHash: hash});
+  const {store, setBalance} = receivingStore();
+  store.connectionStates.hub.nwcInstance.client.makeInvoice = async () => ({invoice, payment_hash: hash});
+  const wallet = store.wallets.find(w => w.id === 'kitty');
+  wallet.type = 'lnd';
+  const posted = [];
+  const payer = {payInvoice: async request => {
+    posted.push(request);
+    return {paymentHash: hash, status: 'completed'};
+  }};
+  setBalance(wallet.id, 5000);
+  store.ensureWalletConnectedForTransfer = async id => id === wallet.id ? payer : store.connectionStates[id].nwcInstance;
+  store.refreshWalletData = async () => {};
+  await store.transferBetweenWallets(wallet.id, 'hub', 21, 'Rent');
+  assert.deepEqual(posted, [{invoice, amountSats: 21, feeLimitSats: 3}]);
+});
+
 test('a transfer that fails keeps its code and says its amounts, so the dialog and Auto-Transfer know why', async () => {
   const { store, setBalance } = receivingStore();
   const lnbits = { payInvoice: async () => {
@@ -315,12 +335,13 @@ test('a connection saved with upper-case hex is stored once in lower case, the o
 
 // ── Connection strings at rest ────────────────────────────────────────────
 
-test('a connection string is saved encrypted and opened again on the next start', async () => {
-  const plainSave = JSON.stringify({ wallets: [{ id: 'hub', type: 'nwc', name: 'Hub', nwcUrl: URL_A, metadata: {} }], activeWalletId: 'hub' });
-  const first = createHarness({ storage: { buhoGO_wallet_store: plainSave } });
+test('a legacy connection with an empty kind is sealed on migration and opens on the next start', async () => {
+  const plainSave = JSON.stringify({ wallets: [{ id: 'hub', type: '', name: 'Hub', nwcUrl: URL_A, metadata: {} }], activeWalletId: 'hub' });
+  const first = createHarness({ validate: true, storage: { buhoGO_wallet_store: plainSave } });
   first.store.connectWallet = async () => null;
   await first.store.initialize();
   assert.equal(first.store.wallets[0].nwcUrl, URL_A, 'plain in memory, for every screen');
+  assert.equal(first.saved().wallets[0].type, 'nwc');
   const written = first.local.getItem('buhoGO_wallet_store');
   // The harness's envelope stand-in stays readable; utils/nwcAtRest.spec proves real encryption.
   assert.equal(first.saved().wallets[0].nwcUrl, withStandInSecret(URL_A), 'the string is saved only with a stand-in for its secret');
@@ -328,7 +349,7 @@ test('a connection string is saved encrypted and opened again on the next start'
   const legacy = JSON.parse(first.local.getItem('buhoGO_wallet_state'));
   assert.equal(legacy.connectedWallets[0].nwcString, undefined, 'nor in the copy for old versions');
 
-  const next = createHarness({ storage: { buhoGO_wallet_store: written } });
+  const next = createHarness({ validate: true, storage: { buhoGO_wallet_store: written } });
   next.store.connectWallet = async () => null;
   await next.store.initialize();
   assert.equal(next.store.wallets[0].nwcUrl, URL_A);

@@ -37,14 +37,15 @@ function sparkWallet() {
 
 const toAnn = (over = {}) => describeSend({ payment: { lightningAddress: 'Ann@Example.com' }, walletId: 'w1', walletType: 'spark', amountSats: 1000, ...over });
 /** A running app: a ledger over `storage`, and the tracked send wired to the real lookups. */
-function app(storage, wallets, review) {
+function app(storage, wallets, { now, review } = {}) {
   const ledger = loadOpenSends(storage);
   const walletStore = {
     ensureSparkConnected: async () => wallets.spark,
     ensureLNBitsConnected: async () => wallets.lnbits,
+    ensureLndConnected: async () => wallets.lnd,
     nwcConnection: async () => wallets.nwc,
   };
-  return { ledger, ...createTrackedSend({ ledger, review, lookup: createOpenSendLookup(walletStore, { waitMs: 200 }) }) };
+  return { ledger, ...createTrackedSend({ ledger, review, lookup: createOpenSendLookup(walletStore, { waitMs: 200, now }) }) };
 }
 
 test('the payment is written down before the wallet is asked, under a key the wallet accepts', async () => {
@@ -94,7 +95,7 @@ test('Spark: the same happens with no relaunch, when the answer simply never cam
 
 test('a key is only ever reused for exactly the same payment', async () => {
   const spark = sparkWallet();
-  const { trackedSend } = app(new Map(), { spark }, async () => true);
+  const { trackedSend } = app(new Map(), { spark }, { review: async () => true });
   // A deliberately different payment is allowed only after confirmation and
   // a last check that the original is still unresolved.
   spark.sendStatusByKey = async () => null;
@@ -299,7 +300,7 @@ test('what names a payment, and the id it is written down under', () => {
   assert.deepEqual(sendTargetOf({ bitcoinAddress: '1BoatSLRHtKNngkdXEeobR76b53LETtpyT' }), { kind: 'bitcoin', value: '1BoatSLRHtKNngkdXEeobR76b53LETtpyT' }, 'a Bitcoin address keeps its capitals');
   assert.equal(sendTargetOf({}), null);
   assert.equal(describeSend({ payment: {}, walletId: 'w1', walletType: 'spark', amountSats: 1 }), null);
-  assert.equal(describeSend({ payment: { lnurl: 'LNURL1' }, walletId: 'w1', walletType: undefined, amountSats: 1 }).walletType, 'nwc', 'a wallet saved without a kind is a connected one');
+  assert.throws(() => describeSend({ payment: { lnurl: 'LNURL1' }, walletId: 'w1', amountSats: 1 }), /Unsupported wallet type/);
   assert.equal(sendFingerprint({ walletId: '', target: { kind: 'x', value: 'y' }, amountSats: 1 }), '');
   // Where the platform has no randomUUID, the id is still one the wallet takes.
   assert.match(newSendId({ getRandomValues: (bytes) => bytes.fill(7) }), UUID);
@@ -307,6 +308,202 @@ test('what names a payment, and the id it is written down under', () => {
   let untracked;
   trackedSendsFor().trackedSend(null, (hand) => { untracked = hand.key; return Promise.resolve(); });
   assert.equal(untracked, null);
+});
+
+test('a node invoice found paid in the background answers a retry with that payment', async () => {
+  const hash = 'ad'.repeat(32);
+  const storage = new Map(), send = {...toAnn(), walletType:'lnd', target:{kind:'invoice', value:'lnbcrt1ann'}, paymentHash:hash};
+  const proof = {status:'completed', paymentHash:hash, amount:send.amountSats};
+  let posted = 0;
+  let ledger = loadOpenSends(storage);
+  let tracker = createTrackedSend({ledger, lookup: async () => ({state:SEEN.SETTLED, result:proof})});
+  await assert.rejects(tracker.trackedSend(send, async hand => {
+    hand.noteInvoice({paymentHash:hash}); posted++;
+    throw unconfirmedPayment('timeout', {paymentHash:hash});
+  }));
+  await tracker.settle();
+  ledger = loadOpenSends(storage);
+  tracker = createTrackedSend({ledger, lookup: async () => ({state:SEEN.SETTLED, result:proof})});
+  assert.deepEqual(await tracker.trackedSend(send, () => { posted++; }), proof);
+  assert.equal(ledger.live.length,0);
+  assert.equal(posted,1);
+});
+
+test('a new payment to an address never passes off an earlier one as its own: it stops once at the receipt', async () => {
+  const storage = new Map(), send = {...toAnn(), walletType:'lnd'};
+  const old = 'ad'.repeat(32), fresh = 'bc'.repeat(32);
+  const lost = async () => {
+    const ledger = loadOpenSends(storage);
+    const tracker = createTrackedSend({ledger, lookup: async () => ({state:SEEN.SETTLED, result:{status:'completed', paymentHash:old}})});
+    await assert.rejects(tracker.trackedSend(send, async hand => {
+      // The invoice's own expiry is long; the reminder is not.
+      hand.noteInvoice({paymentHash:old, expiresAt: Date.now() + 24 * 60 * 60 * 1000});
+      throw unconfirmedPayment('timeout', {paymentHash:old});
+    }));
+    await tracker.settle();
+    return { ledger, ...tracker };
+  };
+  const pay = async hand => { hand.noteInvoice({paymentHash:fresh}); return {status:'completed', paymentHash:fresh}; };
+
+  const { ledger, trackedSend } = await lost();
+  await assert.rejects(trackedSend(send, () => assert.fail('dispatched')), {code:'PAYMENT_REVIEW_CLOSED', neverSent:true});
+  assert.equal(ledger.receipt(ledger.presentation.id).state, 'settled', 'the earlier payment is shown as paid');
+  assert.equal((await trackedSend(send, pay)).paymentHash, fresh, 'the next try is a new payment');
+
+  const rule = await lost();
+  assert.equal((await rule.trackedSend({...send, context:'auto-transfer'}, pay)).paymentHash, fresh, 'a rule has nobody to tell');
+  assert.equal(rule.ledger.presentation, null);
+
+  const later = await lost();
+  later.ledger.sends[0].createdAt -= 2 * 60 * 60 * 1000;
+  assert.equal((await later.trackedSend(send, pay)).paymentHash, fresh, 'two hours later it is simply a new payment');
+});
+
+test('an unread ledger is read again before any wallet is asked, and only a node insists on it', async () => {
+  const storage = new Map();
+  const prior = loadOpenSends(storage).begin(toAnn());
+  const ledger = loadOpenSends(storage);
+  Object.assign(ledger, { sends: [], unreadable: true });
+  const tracked = createTrackedSend({ledger, lookup: async () => ({state:SEEN.UNKNOWN})});
+  await tracked.trackedSend(toAnn(), async hand => { assert.equal(hand.key, prior.id, 'the same payment keeps its key'); return {status:'completed'}; });
+
+  // The phone offers no storage: only a payment that needs its record is held back.
+  const blind = loadOpenSends(new Map());
+  blind.restoreUnreadLedger = () => { throw Object.assign(new Error('PAYMENT_RECORD_UNAVAILABLE'), {neverSent:true}); };
+  const { trackedSend } = createTrackedSend({ledger:blind, lookup: async () => ({state:SEEN.UNKNOWN})});
+  assert.equal((await trackedSend(toAnn(), async () => ({status:'completed'}))).status, 'completed');
+  await assert.rejects(trackedSend({...toAnn(), walletType:'lnd'}, () => assert.fail('dispatched')), /PAYMENT_RECORD_UNAVAILABLE/);
+});
+
+test('a node cannot dispatch after its durable ledger or invoice hash write fails', async () => {
+  const send = {...toAnn(), walletType:'lnd'};
+  for (const failAt of [1,2]) {
+    const storage = new Map();
+    let writes = 0, posts = 0;
+    storage.set = function(key, value) {
+      if (++writes === failAt) throw new Error('device storage unavailable');
+      return Map.prototype.set.call(this,key,value);
+    };
+    const ledger = loadOpenSends(storage);
+    const tracked = createTrackedSend({ledger,lookup:async () => ({state:SEEN.UNKNOWN})});
+    await assert.rejects(tracked.trackedSend(send, async hand => {
+      hand.noteInvoice({paymentHash:'aa'.repeat(32)}); posts++;
+    }), /PAYMENT_RECORD_UNAVAILABLE/);
+    assert.equal(posts,0);
+  }
+});
+
+test('an unreadable saved ledger is set aside, never overwritten, and payments go on', async () => {
+  const storage = new Map([['buhoGO_open_sends_v1', '{truncated']]);
+  const ledger = loadOpenSends(storage);
+  assert.equal(storage.get('buhoGO_open_sends_v1_unreadable'), '{truncated');
+  const tracker = createTrackedSend({ledger,lookup:async () => ({state:SEEN.UNKNOWN})});
+  let posted = 0;
+  await tracker.trackedSend({...toAnn(), walletType:'lnd'}, async hand => {
+    hand.noteInvoice({paymentHash: HASH}); posted++;
+    return {status: 'completed', paymentHash: HASH};
+  });
+  assert.equal(posted, 1);
+  assert.equal(storage.get('buhoGO_open_sends_v1_unreadable'), '{truncated');
+});
+
+test('a node payment settled in the background answers a repeat only within its window', async () => {
+  const storage = new Map(), send = {...toAnn(), walletType:'lnd'};
+  const proof = {status:'completed', paymentHash:HASH, amount:send.amountSats};
+  const ledger = loadOpenSends(storage);
+  const tracker = createTrackedSend({ledger, lookup: async () => ({state:SEEN.SETTLED, result:proof})});
+  await assert.rejects(tracker.trackedSend(send, async hand => {
+    hand.noteInvoice({paymentHash:HASH});
+    throw unconfirmedPayment('timeout', {paymentHash:HASH});
+  }));
+  await tracker.settle();
+  // Two days later the same amount to the same address is a new payment, and it is paid.
+  ledger.sends[0].createdAt -= 2 * 24 * 60 * 60 * 1000;
+  const fresh = 'bc'.repeat(32);
+  let posted = 0;
+  const result = await tracker.trackedSend(send, async hand => {
+    hand.noteInvoice({paymentHash:fresh}); posted++;
+    return {status:'completed', paymentHash:fresh};
+  });
+  assert.equal(posted, 1);
+  assert.equal(result.paymentHash, fresh);
+});
+
+
+test('a node requires a trackable recipient and invoice hash before dispatch', async () => {
+  const send = toAnn({walletType: 'lnd'});
+  assert.throws(() => describeSend({...send, payment: {}}), {neverSent: true});
+  const ledger = loadOpenSends();
+  const tracker = createTrackedSend({ledger, lookup: async () => ({state: SEEN.UNKNOWN})});
+  const fixed = {...send, target: {kind: 'invoice', value: 'lnbcrt1...'}, paymentHash: null};
+  await assert.rejects(tracker.trackedSend(fixed, () => assert.fail('dispatched')), {neverSent: true});
+  await assert.rejects(tracker.trackedSend(send, async hand => {
+    hand.noteInvoice({paymentHash: null});
+    assert.fail('dispatched');
+  }), {neverSent: true});
+  assert.equal(ledger.live.length, 0);
+  for (const payment of [send, {...fixed, paymentHash: HASH}]) {
+    const ledger = loadOpenSends();
+    const tracker = createTrackedSend({ledger, lookup: async () => ({state: SEEN.UNKNOWN})});
+    await assert.rejects(tracker.trackedSend(payment, async hand => {
+      hand.noteInvoice({paymentHash: HASH});
+      hand.noteInvoice(null);
+      hand.noteInvoice({expiresAt: Date.now() + 1000});
+      hand.noteInvoice({paymentHash: 'bb'.repeat(32)});
+      assert.fail('dispatched');
+    }), isUnconfirmedPayment);
+    assert.equal(ledger.find(payment).paymentHash, HASH);
+  }
+});
+
+test('a payment the wallet accepted but reports as pending stays written down until it settles', async () => {
+  const storage = new Map();
+  const { ledger, trackedSend } = app(storage, { spark: sparkWallet() });
+  const send = describeSend({ payment: { invoice: 'lnbc1' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000, invoice: { paymentHash: HASH } });
+  const result = await trackedSend(send, async () => ({ status: 'pending', paymentHash: HASH }));
+  assert.equal(result.status, 'pending');
+  const kept = ledger.find(send);
+  assert.equal(kept?.paymentHash, HASH, 'a repeat of it is checked first, never paid blind');
+  await trackedSend(describeSend({ payment: { invoice: 'lnbc2' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000 }), async () => ({ status: 'completed' }));
+  assert.equal(ledger.find(describeSend({ payment: { invoice: 'lnbc2' }, walletId: 'w1', walletType: 'lnbits', amountSats: 1000 })), null, 'a settled answer closes its record');
+});
+
+test('a node that has not started a payment yet may still start it: a retry pays only once it had every chance', async () => {
+  const { NODE_NOT_STARTED_AFTER_MS } = await import('../../utils/openSends.js');
+  const send = toAnn({ walletType: 'lnd' });
+  const storage = new Map();
+  const lnd = { outgoingPayment: async (hash) => { assert.equal(hash, HASH); return { status: 'never_sent' }; } };
+  const first = app(storage, { lnd });
+  await assert.rejects(first.trackedSend(send, async ({ noteInvoice }) => {
+    noteInvoice({ paymentHash: HASH });
+    throw unconfirmedPayment('no answer');
+  }));
+  // Slow steps before the handover do not count: the wait starts when the app gave up on the answer.
+  const gaveUpAt = first.ledger.live[0].unknownSince;
+  let paid = 0;
+  const pay = async () => { paid += 1; return { status: 'completed', paymentHash: 'new' }; };
+
+  const soon = app(storage, { lnd }, { now: () => gaveUpAt + NODE_NOT_STARTED_AFTER_MS - 1 });
+  const error = await soon.trackedSend(send, pay).then(() => null, (reason) => reason);
+  assert.equal(isUnconfirmedPayment(error), true, 'still unknown: the first request may start on the node');
+  assert.equal(paid, 0);
+
+  const later = app(storage, { lnd }, { now: () => gaveUpAt + NODE_NOT_STARTED_AFTER_MS });
+  assert.equal((await later.trackedSend(send, pay)).paymentHash, 'new');
+  assert.equal(paid, 1);
+});
+
+test('a removed wallet takes its open payments with it: a node payment no one can ask about is not kept forever', async () => {
+  const storage = new Map();
+  const { ledger, trackedSend } = app(storage, { lnd: { outgoingPayment: async () => ({ status: 'pending' }) } });
+  await assert.rejects(trackedSend(toAnn({ walletType: 'lnd' }), async ({ noteInvoice }) => {
+    noteInvoice({ paymentHash: HASH });
+    throw unconfirmedPayment('no answer');
+  }));
+  ledger.begin({ ...toAnn({ walletId: 'other' }), id: 'kept', fingerprint: 'other-fp', createdAt: Date.now(), state: 'sending' });
+  const removed = ledger.live.find((record) => record.walletType === 'lnd').walletId;
+  ledger.forget(removed);
+  assert.deepEqual(loadOpenSends(storage).live.map((record) => record.walletId), ['other'], 'gone after a restart too; other wallets keep theirs');
 });
 
 test('a different attempt asks about the original across wallets, amounts, payouts and equivalent LNURLs', async () => {
@@ -395,6 +592,8 @@ test('an interrupted handover survives relaunch and a simultaneous settlement is
   const prior = loadOpenSends(storage).begin(toAnn());
   const ledger = loadOpenSends(storage);
   assert.equal(ledger.receipt(prior.id).state, 'unknown');
+  // The wait for an answer starts at this launch and not again at the next one.
+  assert.equal(JSON.parse(storage.get('buhoGO_open_sends_v1')).sends[0].unknownSince, ledger.receipt(prior.id).unknownSince);
   let updates = 0;
   const { settle } = createTrackedSend({
     ledger, lookup: async () => ({ state: SEEN.SETTLED }), onResolved: () => { updates++; },

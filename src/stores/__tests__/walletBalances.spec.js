@@ -1,3 +1,4 @@
+import { inferWalletType, WALLET_TYPES } from '../../utils/walletKinds.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -37,7 +38,7 @@ function harness(ctx, type = 'lnbits') {
   globalThis.localStorage = { getItem: key => saved.get(key) || null, setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) };
   const useStore = load('../wallet.js', {
     pinia: Pinia,
-    '../providers/WalletFactory': { WALLET_TYPES: { SPARK: 'spark', LNBITS: 'lnbits', ARKADE: 'arkade', NWC: 'nwc' } },
+    '../providers/WalletFactory': { inferWalletType, WALLET_TYPES },
     '../utils/balanceState.js': balanceState,
     '../utils/kioskPin.js': kioskPin,
     '../utils/kioskDiscount.js': kioskDiscount,

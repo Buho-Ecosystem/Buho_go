@@ -73,6 +73,24 @@
           {{ $t('Back up') }}
         </button>
       </section>
+      <button v-if="wallet.type === 'lnd' && wallet.connectionData?.trust && canReadNodeChannels(wallet.connectionData)"
+        type="button" class="detail-group detail-link" @click="$router.push({name:'lnd-channels', params:{walletId:wallet.id}})">
+        <span class="detail-group-copy"><span class="detail-group-title">{{ $t('Channels') }}</span></span>
+        <Icon icon="tabler:chevron-right" width="18" height="18" class="detail-link-chevron" />
+      </button>
+      <section v-if="wallet.type === 'lnd'" class="detail-group" :aria-label="$t('Access')">
+        <div class="detail-group-row"><span class="detail-group-copy">
+          <span class="detail-group-label">{{ $t('Node') }}</span>
+          <span class="detail-group-value">{{ wallet.connectionData.host }} · {{ wallet.connectionData.port }}</span>
+        </span></div>
+        <div v-for="line in nodeAccess" :key="line.key" class="detail-group-row detail-group-row--split detail-group-row--ruled">
+          <span class="detail-group-label">{{ $t(line.label) }}</span>
+          <span class="detail-group-side">{{ $t(line.answer) }}</span>
+        </div>
+        <button type="button" class="detail-group-action" @click="$router.push({path:'/lnd-setup', query:{wallet:wallet.id}})">
+          {{ $t('Use another key') }}
+        </button>
+      </section>
       <!-- NWC: address, spending limit, what the connection may do, whether it answers. -->
       <NWCWalletDetails
         v-if="isNwc"
@@ -206,6 +224,8 @@
 </template>
 
 <script setup>
+import { canReadNodeChannels } from '../../utils/nodeChannels.js';
+import { lndAccessLines } from '../../utils/lndMacaroon.js';
 import { computed, getCurrentInstance, nextTick, onMounted, ref } from 'vue';
 import { Icon } from '@iconify/vue';
 import WalletLogoTile from './WalletLogoTile.vue';
@@ -264,7 +284,8 @@ const props = defineProps({
   /** Spark only: whether on-chain deposits join the balance by themselves (null hides the switch). */
   autoAddDeposits: { type: Boolean, default: null },
 });
-const isNwc = computed(() => (props.wallet.type || 'nwc') === 'nwc');
+const isNwc = computed(() => props.wallet.type === 'nwc');
+const nodeAccess = computed(() => lndAccessLines(props.wallet.connectionData?.permissions));
 const onPhone = computed(() => walletKind(props.wallet) === WALLET_KIND.ON_PHONE);
 const sharesBalance = computed(() => capabilitiesOf(props.wallet).balance);
 const emit = defineEmits(['back', 'switch', 'reconnect', 'remove', 'backup', 'copy-address', 'change-address', 'move-address', 'auto-transfer', 'copy-arkade', 'share-arkade', 'lnbits-address', 'auto-add', 'auto-add-info']);

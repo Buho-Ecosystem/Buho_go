@@ -16,6 +16,7 @@
 export function isConnectionEnded(walletType, error) {
   if (!error || typeof error !== 'object') return false;
   if (walletType === 'nwc') return error.code === 'UNAUTHORIZED';
+  if (walletType === 'lnd') return error.code === 'NODE_ACCESS_DENIED' || error.message === 'NODE_ACCESS_DENIED';
   if (walletType === 'lnbits') return error.status === 404 && /wallet not found/i.test(String(error.message || ''));
   return false;
 }
