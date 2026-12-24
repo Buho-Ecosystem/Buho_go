@@ -47,7 +47,7 @@ export function createOpenSendLookup(walletStore, { waitMs = PAYMENT_LOOKUP_WAIT
       // Not started yet may still start. Once the node had every chance to,
       // the payment was not made.
       if (payment.status === 'never_sent') {
-        const tooLate = Number.isFinite(record.createdAt) && now() >= record.createdAt + NODE_NOT_STARTED_AFTER_MS;
+        const tooLate = Number.isFinite(record.unknownSince) && now() >= record.unknownSince + NODE_NOT_STARTED_AFTER_MS;
         return tooLate ? { state: SEEN.FAILED } : UNKNOWN;
       }
       const state = STATE_OF_STATUS[payment.status] || SEEN.UNKNOWN;

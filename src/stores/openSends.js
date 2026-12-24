@@ -8,6 +8,7 @@
  * the wallet refreshes its own history.
  */
 import { defineStore } from 'pinia';
+import { PAYMENT_RECORD_UNAVAILABLE } from '../utils/paymentOutcome.js';
 import { OPEN_SEND_STATE, findOpenSend, isUnresolvedSend, liveOpenSends, newOpenSend, newSendId } from '../utils/openSends.js';
 
 export const OPEN_SENDS_STORAGE_KEY = 'buhoGO_open_sends_v1';
@@ -19,6 +20,9 @@ function storage() {
   return candidate && typeof candidate.getItem === 'function' ? candidate : null;
 }
 
+/** The phone cannot keep the record a payment needs: nothing is sent. */
+const recordUnavailable = () => Object.assign(new Error(PAYMENT_RECORD_UNAVAILABLE), { code: PAYMENT_RECORD_UNAVAILABLE, neverSent: true });
+
 /**
  * The saved ledger, or none. A saved copy that cannot be read is set aside,
  * never overwritten, and the ledger starts again: one damaged write must not
@@ -26,15 +30,15 @@ function storage() {
  */
 function load() {
   const disk = storage();
-  if (!disk) throw new Error('PAYMENT_RECORD_UNAVAILABLE');
+  if (!disk) throw recordUnavailable();
   const raw = disk.getItem(OPEN_SENDS_STORAGE_KEY);
   if (raw === null) return [];
   let saved = null;
   try { saved = JSON.parse(raw); } catch { /* set aside below */ }
   // A handover interrupted by shutdown has no known outcome either.
   if (Array.isArray(saved?.sends)) return liveOpenSends(saved.sends).map(record =>
-    record.state === OPEN_SEND_STATE.SENDING ? { ...record, state: OPEN_SEND_STATE.UNKNOWN } : record);
-  disk.setItem(OPEN_SENDS_UNREADABLE_KEY, raw);
+    record.state === OPEN_SEND_STATE.SENDING ? { ...record, state: OPEN_SEND_STATE.UNKNOWN, unknownSince: Date.now() } : record);
+  try { disk.setItem(OPEN_SENDS_UNREADABLE_KEY, raw); } catch { /* no room for the copy; payments still need a ledger */ }
   disk.removeItem(OPEN_SENDS_STORAGE_KEY);
   console.error('[openSends] set aside a saved ledger that could not be read');
   return [];
@@ -61,12 +65,8 @@ export const useOpenSendsStore = defineStore('openSends', {
   actions: {
     restoreUnreadLedger() {
       if (!this.unreadable) return;
-      try {
-        this.sends = [...load(), ...this.sends];
-        this.unreadable = false;
-      } catch {
-        throw Object.assign(new Error('PAYMENT_RECORD_UNAVAILABLE'), {neverSent:true});
-      }
+      this.sends = [...load(), ...this.sends];
+      this.unreadable = false;
     },
 
     showReceipt(id) {
@@ -106,7 +106,7 @@ export const useOpenSendsStore = defineStore('openSends', {
      */
     begin(send) {
       if (send.walletType === 'lnd' && send.target.kind === 'invoice' && !/^[0-9a-f]{64}$/.test(send.paymentHash || '')) {
-        throw Object.assign(new Error('NODE_INVALID_INVOICE'), { neverSent: true });
+        throw Object.assign(new Error('NODE_INVALID_INVOICE'), { code: 'NODE_INVALID_INVOICE', neverSent: true });
       }
       const record = newOpenSend(send, { id: newSendId() });
       this.sends = [...liveOpenSends(this.sends), record];
@@ -130,6 +130,7 @@ export const useOpenSendsStore = defineStore('openSends', {
       const record = this.sends.find((entry) => entry.id === id);
       if (!record) return;
       record.state = OPEN_SEND_STATE.UNKNOWN;
+      record.unknownSince ??= Date.now();
       if (facts.paymentHash) record.paymentHash = facts.paymentHash;
       this._persist();
     },
@@ -143,8 +144,8 @@ export const useOpenSendsStore = defineStore('openSends', {
     },
 
     // A background lookup found a node payment settled after its answer was lost.
-    // A repeat within the payment's window returns it instead of paying again
-    // (utils/openSends isOpenSendLive); after the window a repeat is a new payment.
+    // It stays for a while (utils/openSends isOpenSendLive), so a repeat of it is
+    // told so before anything is paid again (services/trackedSend).
     acknowledgeOnRetry(id) {
       const record = this.sends.find(entry => entry.id === id);
       if (!record || record.state === OPEN_SEND_STATE.SETTLED) return false;
@@ -170,7 +171,7 @@ export const useOpenSendsStore = defineStore('openSends', {
         this.restoreUnreadLedger();
         storage().setItem(OPEN_SENDS_STORAGE_KEY, JSON.stringify({ v: 1, sends: this.sends }));
       } catch (error) {
-        if (required) throw Object.assign(new Error('PAYMENT_RECORD_UNAVAILABLE'), { neverSent: true });
+        if (required) throw recordUnavailable();
         console.error('[openSends] could not save:', error?.name || 'Error');
       }
     },

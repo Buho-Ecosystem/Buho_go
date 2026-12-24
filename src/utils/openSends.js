@@ -24,7 +24,8 @@ export const OPEN_SEND_WINDOW_MS = 60 * 60 * 1000;
 export const NODE_SEND_DEADLINE_MS = 75 * 1000;
 // A node that has not started a payment may still start it: a request on its
 // way, or queued on a busy node, outlives the app's wait. "Not started" means
-// never sent only once this long has passed since the payment was written down.
+// not made only once this long has passed since the app stopped waiting
+// (`unknownSince`), so slow steps before the handover never use it up.
 export const NODE_NOT_STARTED_AFTER_MS = 2 * NODE_SEND_DEADLINE_MS;
 
 /**
@@ -37,7 +38,7 @@ export const NODE_NOT_STARTED_AFTER_MS = 2 * NODE_SEND_DEADLINE_MS;
  *             refusal is recognised by the wallet's wording, and the same
  *             key costs nothing when nothing left.
  *   settled   a node payment found paid after its answer was lost: a repeat
- *             of it ends with that payment instead of paying again
+ *             of it is told so once, before anything is paid again
  */
 export const OPEN_SEND_STATE = Object.freeze({ SENDING: 'sending', UNKNOWN: 'unknown', SETTLED: 'settled', REFUSED: 'refused' });
 
@@ -170,7 +171,7 @@ export function sendFingerprint({ walletId, target, amountSats, payoutKey = '' }
 export function describeSend({ payment, walletId, walletType, amountSats, payout = null, invoice = null, context = 'send' }) {
   const target = sendTargetOf(payment);
   if (!target || !walletId) {
-    if (walletType === 'lnd') throw Object.assign(new Error('NODE_INVALID_INVOICE'), { neverSent: true });
+    if (walletType === 'lnd') throw Object.assign(new Error('NODE_INVALID_INVOICE'), { code: 'NODE_INVALID_INVOICE', neverSent: true });
     return null;
   }
   if (!supportsWalletType(walletType)) throw new Error('Unsupported wallet type');
@@ -221,12 +222,14 @@ export function newOpenSend(send, { id, now = Date.now() }) {
  * Whether a record still stands for its payment. An unresolved send survives
  * time and restarts: expiry prevents paying an old invoice, it cannot prove
  * the wallet did not pay it earlier. One whose outcome is known stands until
- * its request expires, so only a repeat within that time is taken for the
- * same payment; a later one is a new payment.
+ * its request expires, or for a while after it was found paid, so only a
+ * repeat within that time is taken for the same payment.
  */
 export function isOpenSendLive(record, now = Date.now()) {
   if (!record || !record.createdAt) return false;
-  return isUnresolvedSend(record) || now < (record.expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
+  if (isUnresolvedSend(record)) return true;
+  const expiresAt = record.state === OPEN_SEND_STATE.REFUSED && record.expiresAt;
+  return now < (expiresAt || record.createdAt + OPEN_SEND_WINDOW_MS);
 }
 
 /** The live record of exactly this payment, if an earlier try left one. */
