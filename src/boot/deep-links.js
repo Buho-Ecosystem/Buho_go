@@ -74,7 +74,7 @@ function parseDeepLinkURI(url) {
 
   const parsed = parsePaymentDestination(input)
 
-  const EXPLAINED_UNPAYABLE = ['bolt12_offer', 'silent_payment']
+  const EXPLAINED_UNPAYABLE = ['bolt12_offer', 'unsupported_silent_payment']
   if (!parsed || (!parsed.valid && !EXPLAINED_UNPAYABLE.includes(parsed.type)) || parsed.type === 'unknown') {
     return null
   }
@@ -167,7 +167,7 @@ function handleDeepLink(incoming, router, walletStore, receivedAt) {
     walletStore.showUnsupportedBolt12Offer({ route: 'Android deep link' })
     return
   }
-  if (paymentData.type === 'silent_payment') {
+  if (paymentData.type === 'unsupported_silent_payment') {
     walletStore.showUnsupportedSilentPayment({ route: 'Android deep link' })
     return
   }

@@ -120,7 +120,7 @@ test('authentication, withdraw and unsupported links fail in the same payment sh
   for (const payment of [
     { type: 'lnurl', data: 'keyauth://recipient.example' },
     { type: 'lnurl', data: 'lnurl-withdraw', withdraw: true },
-    { type: 'silent_payment', data: 'sp1unsupported' },
+    { type: 'unsupported_silent_payment', data: 'sp1later' },
     { type: 'bolt12_offer', data: 'lno1unsupported' },
   ]) {
     const { vm, settled } = harness();

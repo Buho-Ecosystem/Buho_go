@@ -6,12 +6,14 @@
  * (Send sheet, confirm sheets, contact flows) answers through here, so
  * the app can never warn in one place and dead-end in another.
  *
- * Destinations collapse to four rails:
+ * Destinations collapse to five kinds:
  *   - 'spark'     sp1/spark addresses → Spark wallets only
  *   - 'arkade'    ark1 addresses      → Arkade wallets only (different
  *                                       network than Spark)
  *   - 'bitcoin'   on-chain addresses  → Spark (L1 withdraw) or Arkade
  *                                       (Ramps offboard)
+ *   - 'silent_payment'  sp1 silent payment addresses → Spark wallets only;
+ *                       paid on-chain like 'bitcoin' (isPaidOnchain)
  *   - 'lightning' everything else (BOLT11, Lightning Address, LNURL,
  *                 phone payout, BIP21's lightning leg) → every wallet
  *
@@ -43,6 +45,7 @@ const KIND_BY_TYPE = {
   arkade_address: 'arkade',
   bitcoin: 'bitcoin',
   bitcoin_address: 'bitcoin',
+  silent_payment: 'silent_payment',
 }
 
 /**
@@ -56,10 +59,22 @@ export const AMOUNTLESS_INVOICE = 'amountless_invoice'
 /**
  * Collapse a payment type or address-book addressType to its rail.
  * @param {string} type
- * @returns {'spark'|'arkade'|'bitcoin'|'lightning'}
+ * @returns {'spark'|'arkade'|'bitcoin'|'silent_payment'|'lightning'}
  */
 export function destinationKind(type) {
   return KIND_BY_TYPE[type] || 'lightning'
+}
+
+/**
+ * Is a destination of `type` paid on the Bitcoin network? Then its fee is a
+ * quote per speed and the payment is a withdrawal, whichever kind of address
+ * it is. The one place that says so.
+ * @param {string} type  payment type or addressType
+ * @returns {boolean}
+ */
+export function isPaidOnchain(type) {
+  const kind = destinationKind(type)
+  return kind === 'bitcoin' || kind === 'silent_payment'
 }
 
 /**
@@ -74,7 +89,7 @@ export function canWalletPay(walletType, type) {
   // takes the amount for an invoice that names none.
   if (type === AMOUNTLESS_INVOICE) return walletType === 'spark'
   const kind = destinationKind(type)
-  if (kind === 'spark') return walletType === 'spark'
+  if (kind === 'spark' || kind === 'silent_payment') return walletType === 'spark'
   if (kind === 'arkade') return walletType === 'arkade'
   if (kind === 'bitcoin') return walletType === 'spark' || walletType === 'arkade'
   // Arkade's Lightning rode Boltz swaps; that service is retired and gone.

@@ -100,7 +100,7 @@ export function recipientOf(target) {
       return 'link:' + (canonicalLnurl(url) || url);
     }
   }
-  if (kind === 'bitcoin' && /^(bc1|tb1|bcrt1)/i.test(value)) return kind + ':' + value.toLowerCase();
+  if (kind === 'bitcoin' && /^(bc1|tb1|bcrt1|t?sp1|sprt1)/i.test(value)) return kind + ':' + value.toLowerCase();
   return kind + ':' + value;
 }
 

@@ -10,7 +10,7 @@
  * The logo of how an address is paid, the same in every list, sheet and page:
  *
  *   Lightning address or pay link  the Bitcoin Lightning mark
- *   Bitcoin address                the Bitcoin coin
+ *   Bitcoin or silent payment address  the Bitcoin coin
  *   Spark address                  the Spark asterisk, in the theme's ink
  *   Arkade address                 the Arkade mark (ArkadeLogo owns its colours)
  *

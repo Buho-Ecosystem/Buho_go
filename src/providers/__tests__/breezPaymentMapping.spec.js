@@ -153,8 +153,10 @@ test('deposit and withdraw carry the chain txid and no hash', () => {
   const wd = mapBreezPaymentToTx({
     id: 'pay-4', paymentType: 'send', status: 'pending', amount: 40000n,
     fees: 300n, timestamp: 1757000003, method: 'withdraw',
-    details: { type: 'withdraw', txId: 'e'.repeat(64) },
+    details: { type: 'withdraw', txId: 'e'.repeat(64), vout: 0, destinationAddress: 'sp1address' },
   });
+  assert.equal(wd.destinationAddress, 'sp1address', 'the receipt can say where the money went');
+  assert.equal(dep.destinationAddress, null);
   assert.equal(wd.onchainTxId, 'e'.repeat(64));
   assert.equal(wd.rawType, 'WITHDRAWAL');
   assert.equal(wd.status, 'pending');

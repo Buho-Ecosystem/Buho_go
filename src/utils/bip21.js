@@ -16,6 +16,7 @@
 
 import { isSparkPaymentRequest } from './sparkPayment.js';
 import { isValidBolt12Offer } from './bolt12.js';
+import { isSilentPaymentAddress, payableSilentPaymentAddress } from './silentPayment.js';
 
 const SCHEME = 'bitcoin:';
 
@@ -101,6 +102,9 @@ export function parseBip21(input) {
  * then to the on-chain address. The offer is deliberately returned as its own
  * kind so callers can explain that BuhoGO does not pay offers yet; routing to
  * the on-chain fallback would risk sending to the wrong destination.
+ * A silent payment address (`sp=`) next to an on-chain address is a choice for
+ * the wallet that pays (addressUtils.nativeRailsFromBip21); alone, it is the
+ * destination.
  * Returns `null` if the URI carries no usable destination.
  *
  * @param {ReturnType<typeof parseBip21>} parsed
@@ -108,6 +112,7 @@ export function parseBip21(input) {
  *         | ({ kind: 'spark_invoice',   value: string, bip21: object })
  *         | ({ kind: 'bolt12_offer',      value: string, bip21: object })
  *         | ({ kind: 'bitcoin_address',   value: string, bip21: object })
+ *         | ({ kind: 'silent_payment',    value: string, bip21: object })
  *         | null}
  */
 export function selectBip21Destination(parsed) {
@@ -125,6 +130,9 @@ export function selectBip21Destination(parsed) {
   }
   if (parsed.address) {
     return { kind: 'bitcoin_address', value: parsed.address, bip21: parsed };
+  }
+  if (isSilentPaymentAddress(parsed.params?.sp)) {
+    return { kind: 'silent_payment', value: payableSilentPaymentAddress(parsed.params.sp) || parsed.params.sp.trim(), bip21: parsed };
   }
   return null;
 }
