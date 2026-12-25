@@ -92,9 +92,8 @@ function changeDestination() {
   router.push({ path: `/auto-transfer/${walletId}`, query: { edit: 1 } })
 }
 
-function pause() {
-  autoTransfer.setEnabled(entry.value.walletId, false)
-  open.value = false
+async function pause() {
+  if (await autoTransfer.setEnabled(entry.value.walletId, false, walletStore)) open.value = false
 }
 </script>
 

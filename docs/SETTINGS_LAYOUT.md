@@ -16,7 +16,7 @@ One grouped list per tab, the way the phone's own Settings reads. A group holds 
 | Wallets | Total (2+ wallets), one row per wallet, Add wallet | which kinds live on this phone, which are connected, and what brings them back |
 | Other recovery phrase | Wallets set aside on another phrase (only when there are some) | how to keep their money |
 | (features) | Auto-Transfer, Kiosk Mode | what each does |
-| (this phone) | Notifications, App lock, Screen Privacy | App lock falls back to the phone's PIN, pattern or password |
+| (this phone) | Notifications, Wallet protection, Screen Privacy | choose when to verify and how |
 | (look and feel) | Display, Language, Currency, Haptics, Quick access | what Haptics and Quick access do |
 | (payments) | Default wallet, Transaction report | what each is for |
 | Advanced | one row, opens a sheet: Exchange rates, Business check, Danger Zone | |
@@ -29,6 +29,24 @@ One grouped list per tab, the way the phone's own Settings reads. A group holds 
 - **Links**: `?section=wallets` (Home's Manage) lands on Settings with the wallets on top; `?section=advanced` opens Advanced once and drops the query, so Back does not reopen it; `?section=quick-access` is unchanged.
 - **Kiosk**: the Kiosk row opens the existing Kiosk Mode page; the kiosk boot path does not pass through Settings.
 
+## Wallet protection
+
+Settings and the welcome tour open the same sheet on Android and iOS. An existing App lock becomes **When opening**. An existing unlocked wallet stays **Off**.
+
+| Choice | Open or resume | Send | Show words or secret keys |
+|---|---|---|---|
+| Off | Open | No extra check | No extra check |
+| When sending | Open | Verify once per payment or batch | Verify |
+| When opening | Verify | No extra check | Verify |
+
+With **When sending**, changing an Auto-Transfer rule or running it manually requires approval. Scheduled transfers keep running. Receiving money, including claiming an LNURL-withdraw voucher, stays open. Kiosk cashiers keep their existing access.
+
+Choose the phone screen lock or a six-digit BuhoGO PIN. The PIN works without a phone screen lock and is separate from the kiosk PIN. Changing the method or turning protection off requires the current method. A missing credential leaves the operation locked.
+
+Before creating a PIN, check all outstanding wallet and identity recovery words. Linked wallets, imported keys and wallets set aside need separate backups. **Forgot your PIN?** explains how to restore each wallet on another trusted phone. It cannot reset the PIN or erase data.
+
+This is a local access check. The existing wallet encryption is unchanged. The native credential store holds a salted verifier and retry state. The wallet snapshot holds the mode and a random credential identifier.
+
 ## Security (`pages/SecurityPage.vue`, `components/BackupChoices.vue`)
 
 - No title in the bar: the keyring opens the tab, the same mark as the Home reminder, with "Backup" and a status line in the reminder's words ("Bitcoin not checked yet", "All recovery words are checked"). Both read `pendingBackupLabel` in `utils/backupStatus.js`, so they never disagree.
@@ -37,6 +55,7 @@ One grouped list per tab, the way the phone's own Settings reads. A group holds 
 
 ## Checks
 
+- `node scripts/check-lock-sheet.mjs` (dev server on port 9017) checks both methods, PIN setup and recovery, failed approvals, the lock screen and small phones with simulated device services.
 - `node scripts/check-settings-layout.mjs` (dev server on port 9120) walks Settings, each wallet page, Display, Advanced and Security in light and dark, and writes pictures to `output/settings-layout/`.
 - Wording lives in `i18n/*/settingsLayout.js`.
 - On a 320 px phone a wide balance or state moves under a long label instead of over it (wallet rows, Security rows); any label word too long for its row breaks.

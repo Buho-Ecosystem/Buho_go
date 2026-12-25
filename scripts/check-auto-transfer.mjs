@@ -58,7 +58,9 @@ async function open({ theme = 'light', rules = {} } = {}) {
   await page.evaluate(async ({ wallets, balances, rules }) => {
     const pinia = window.__audit.app.config.globalProperties.$pinia;
     const store = pinia._s.get('wallet');
-    store.$patch({ savedStateLoaded: true, isInitialized: true, useBip177Format: false, preferredFiatCurrency: 'USD' });
+    // Let startup finish reading local storage before installing scripted wallets.
+    await store.initialize();
+    store.$patch({ useBip177Format: false, preferredFiatCurrency: 'USD' });
     store.exchangeRates = { ...store.exchangeRates, usd: 50000, eur: 46000 };
     store.wallets = wallets.map((w, i) => ({ ...w, createdAt: i + 1, lastUsed: 10 - i }));
     store.activeWalletId = wallets[0].id;

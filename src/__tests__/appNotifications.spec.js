@@ -72,7 +72,7 @@ function inert() {
  * App.vue's setup(), called by hand. `native` picks the Capacitor branch,
  * `lockEnabled` makes the biometric lock engage at launch.
  */
-function mountApp({ native = false, lockEnabled = false } = {}) {
+function mountApp({ native = false, lockEnabled = false, available = true } = {}) {
   const hooks = { mounted: [], unmounted: [] };
   const listeners = [];
   const pushes = [];
@@ -95,10 +95,11 @@ function mountApp({ native = false, lockEnabled = false } = {}) {
     '@capacitor/core': { Capacitor: { isNativePlatform: () => native } },
     '@capacitor/app': { App: { addListener: async () => ({ remove() {} }) } },
     quasar: { useQuasar: () => ({ dark: { isActive: false } }) },
-    'src/stores/wallet': { useWalletStore: () => ({ isInitialized: true, biometricsEnabled: lockEnabled, kioskEnabled: false }) },
+    'src/stores/wallet': { useWalletStore: () => ({ isInitialized: true, biometricsEnabled: lockEnabled, kioskEnabled: false, verifyWallet: async () => available }) },
     'src/stores/notifications': { useNotificationsStore: () => ({ initialize: async () => {}, syncPermission: async () => {} }) },
     'src/stores/addressRequest.js': { useAddressRequestStore: () => ({ state: { stage: 'idle' } }) },
-    'src/utils/biometric': { authenticate: async () => true, isBiometricAvailable: async () => ({ available: true }) },
+    'src/composables/useWalletPin.js': { cancelWalletPin() {} },
+    'src/utils/biometric': { devicePromptActive: () => false, isBiometricAvailable: async () => ({ available }) },
     'src/utils/walletHydration': { triggerWalletStoreHydration() {}, readPersistedWalletState: () => null },
     'src/utils/eventBus': { EventBus },
     // Records the state at the moment each event goes out, to prove the order.
@@ -116,6 +117,8 @@ function mountApp({ native = false, lockEnabled = false } = {}) {
   const app = module.exports.default.setup();
   return {
     locked: app.locked,
+    promptUnlock: app.promptUnlock,
+    unlockUnavailable: app.unlockUnavailable,
     listeners,
     pushes,
     lockEvents,
@@ -268,6 +271,18 @@ test('unmounting stops listening for taps', async () => {
     assert.deepEqual(app.pushes, []);
 
     assert.doesNotThrow(() => app.unmount(), 'unmounting twice is harmless');
+  } finally {
+    app.dispose();
+  }
+});
+
+test('losing phone authentication never opens a protected app', async () => {
+  const app = mountApp({ native: true, lockEnabled: true, available: false });
+  try {
+    await app.promptUnlock();
+    assert.equal(app.locked.value, true);
+    assert.equal(app.unlockUnavailable.value, true);
+    assert.deepEqual(app.lockEvents, []);
   } finally {
     app.dispose();
   }

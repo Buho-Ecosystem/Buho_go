@@ -535,6 +535,9 @@ export default {
     async onBackup() {
       this.backupError = '';
       try {
+        // A manual export can put all the recovery words into another account.
+        if (this.wallet.protectSecrets && !await this.wallet.verifyWallet(this.$t('Back up to Drive'))) return;
+        if (!this.open || this.step !== 'backup') return;
         await this.store.backup();
         this.doneTitle = this.$t('Backup uploaded');
         this.doneSubtitle = this.$t('Your backup is now in your Google Drive.');

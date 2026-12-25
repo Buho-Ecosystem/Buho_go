@@ -65,6 +65,7 @@ function harness(flow, type = 'nwc', { available = true, failPayment = false, se
   // check it against, so the answer itself is the outcome (services/nwcPayment).
   const provider = type === 'nwc' ? { sendPayment: async (request) => { await pay(request); return { preimage: 'ab'.repeat(32) }; } } : { payInvoice: pay };
   const walletStore = {
+    authorizeSpending: async () => true,
     wallets: [wallet],
     providers: type !== 'nwc' && available ? { [wallet.id]: provider } : {},
     connectionStates: {
@@ -76,6 +77,7 @@ function harness(flow, type = 'nwc', { available = true, failPayment = false, se
   const vm = {
     walletStore,
     $t: (text) => text,
+    modelValue: true, open: true,
     canPay: true,
     selectedWalletId: wallet.id,
     selectedWallet: wallet,
@@ -94,7 +96,8 @@ function harness(flow, type = 'nwc', { available = true, failPayment = false, se
     runRedeem: () => events.push(['redeem']),
     prepareInvoice: async () => {
       events.push(['prepare']);
-      return { invoice, pubkey: 'buyer', paymentHash: 'hash', handle: 'alice' };
+      vm.invoice = { invoice, pubkey: 'buyer', paymentHash: 'hash', handle: 'alice' };
+      return vm.invoice;
     },
     identity: {
       nostrPubkeyHex: 'buyer',
@@ -114,6 +117,14 @@ function harness(flow, type = 'nwc', { available = true, failPayment = false, se
 }
 
 for (const flow of ['shop', 'username']) {
+  test(flow + ': cancelling verification leaves the order unpaid and retryable', async () => {
+    const h = harness(flow);
+    h.vm.walletStore.authorizeSpending = async () => false;
+    await h.run();
+    assert.deepEqual(h.events, flow === 'shop' ? [] : [['prepare']]);
+    assert.equal(h.vm.busy || h.vm.actionInflight || h.vm.paid, false);
+  });
+
   for (const type of ['nwc', 'spark', 'lnbits']) {
     test(`${flow}: ${type} pays once and records payment before fulfilment`, async () => {
       const h = harness(flow, type);

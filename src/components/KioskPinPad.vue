@@ -4,11 +4,11 @@
     <p v-if="subtitle" class="pin-subtitle">{{ subtitle }}</p>
 
     <div class="pin-dots" :class="{ 'pin-shake': shaking }">
-      <div v-for="i in 4" :key="i" class="pin-dot"
+      <div v-for="i in digits" :key="i" class="pin-dot"
         :class="{ 'pin-dot-filled': pin.length >= i, 'pin-dot-error': hasError }" />
     </div>
 
-    <p v-if="errorMessage" class="pin-error">{{ errorMessage }}</p>
+    <p v-if="errorMessage" role="alert" class="pin-error">{{ errorMessage }}</p>
     <div v-else class="pin-error-spacer" />
 
     <div class="pin-keypad">
@@ -36,6 +36,7 @@ export default defineComponent({
   name: 'KioskPinPad',
   components: { Icon },
   props: {
+    digits: { type: Number, default: 4 },
     title: { type: String, default: 'Enter PIN' },
     subtitle: { type: String, default: '' },
     errorMessage: { type: String, default: '' },
@@ -51,11 +52,11 @@ export default defineComponent({
     function handleKey(val) {
       if (props.disabled) return
       if (val === 'delete') { pin.value = pin.value.slice(0, -1); hasError.value = false; return }
-      if (pin.value.length >= 4) return
+      if (pin.value.length >= props.digits) return
       pin.value += val
     }
 
-    watch(pin, (val) => { if (val.length === 4) emit('complete', val) })
+    watch(pin, (val) => { if (val.length === props.digits) emit('complete', val) })
     /** A wrong entry: shake and clear. The parent calls it on every wrong
      *  entry, since a second wrong PIN leaves the same error message and the
      *  watcher below would not run again (the pad stayed full and dead). */

@@ -493,3 +493,30 @@ test('the only wallet failed to connect: the sheet offers Try again, which conne
   assert.deepEqual(connected, ['home'])
   assert.deepEqual([vm.paymentSheetWalletCanPay, vm.sendingWalletRetryable, vm.walletReconnecting], [true, false, false])
 })
+
+test('a cancelled or stale spending check never reaches either payment executor', async () => {
+  for (const change of ['cancel', 'wallet', 'payment', 'closed', 'approved', 'l1']) {
+    const { vm, walletStore, paymentFlow, resets } = readyToConfirm()
+    const unlock = deferred()
+    let prompts = 0
+    walletStore.walletProtection = 'sending'
+    walletStore.authorizeSpending = () => { prompts++; return unlock.promise }
+    vm.sendSheetCommitGate = true
+    const sends = []
+    vm.confirmPayment = async () => sends.push('approved')
+    vm.executeSparkL1Withdrawal = async () => sends.push('l1')
+    Object.defineProperty(vm, 'isSparkL1Payment', { value: change === 'l1' })
+    const sending = vm.onSendSheetConfirm({ amountSats: 25000 })
+    await vm.onSendSheetConfirm({ amountSats: 25000 })
+    assert.deepEqual(sends, [])
+    assert.equal(prompts, 1)
+    if (change === 'wallet') vm.sendingWalletId = 'travel'
+    if (change === 'payment') vm.pendingPayment = { ...vm.pendingPayment }
+    if (change === 'closed') vm.showSendSheet = false
+    unlock.resolve(change !== 'cancel')
+    await sending
+    assert.deepEqual(sends, ['approved', 'l1'].includes(change) ? [change] : [])
+    assert.equal(paymentFlow.stage, 'ready')
+    if (change === 'cancel') assert.equal(resets.length, 1)
+  }
+})

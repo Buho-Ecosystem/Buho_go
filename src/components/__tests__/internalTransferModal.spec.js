@@ -36,6 +36,7 @@ function harness(ctx, { transfer = async (_from, _to, amount) => ({ amount, tran
   const transfers = []
   const store = Vue.reactive({
     useBip177Format: true, activeWalletId: null, wallets: [], connectionStates: {},
+    authorizeSpending: async () => true,
     getTransferableWallets: () => [],
     transferBetweenWallets: async (...args) => { transfers.push(args); return transfer(...args) },
     showPaymentError() {},
@@ -58,7 +59,7 @@ function harness(ctx, { transfer = async (_from, _to, amount) => ({ amount, tran
     return dependencies[name]
   }, module, module.exports)
   const emitted = []
-  const app = renderer.createApp({ ...module.exports.default, render: () => Vue.h('div') }, { modelValue: false, onTransferComplete: (payload) => emitted.push(payload) })
+  const app = renderer.createApp({ ...module.exports.default, render: () => Vue.h('div') }, { modelValue: true, onTransferComplete: (payload) => emitted.push(payload) })
   app.config.globalProperties.$t = t
   app.config.globalProperties.$i18n = { locale: 'en-US' }
   app.mount({ children: [] })
@@ -98,4 +99,14 @@ test('a transfer says what it can cost before it is confirmed, and what it moved
   await h.state.doTransfer()
   assert.deepEqual(h.transfers, [['Spark', 'Hub', 5000]])
   assert.deepEqual([h.state.state.transferComplete, h.state.state.movedSats, h.state.state.feePaidSats], [true, 5000, 3])
+})
+
+test('cancelling verification preserves the transfer amount without moving money', async ctx => {
+  const h = harness(ctx)
+  h.set(wallet('Main', 'spark', 100_000), wallet('Hub', 'nwc', 0), 5000)
+  h.store.authorizeSpending = async () => false
+  await h.state.doTransfer()
+  assert.deepEqual(h.transfers, [])
+  assert.equal(h.state.state.amount, '5000')
+  assert.equal(h.state.state.isTransferring, false)
 })

@@ -25,7 +25,7 @@
           <template v-if="step === 'prepare'">
             <p class="recovery-intro">{{ $t('wosBackup.intro') }}</p>
             <div class="recovery-notice">
-              <p>{{ $t(wallet.biometricsEnabled ? 'wosBackup.revealWithUnlock' : 'wosBackup.reveal') }}</p>
+              <p>{{ $t(wallet.protectSecrets ? 'wosBackup.revealWithUnlock' : 'wosBackup.reveal') }}</p>
               <p>{{ $t(isIdentity ? 'wosBackup.keepIdentity' : 'wosBackup.keepWallet') }}</p>
               <p>{{ $t('wosBackup.privatePlace') }}</p>
               <p>{{ $t('wosBackup.noPhoto') }} <strong>{{ $t('wosBackup.usePaper') }}</strong></p>
@@ -81,7 +81,6 @@ import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref
 import { Icon } from '@iconify/vue';
 import { useWalletStore } from '../stores/wallet';
 import { useIdentityStore } from '../stores/identity';
-import { isBiometricAvailable, authenticate } from '../utils/biometric';
 import { useRecoveryPhraseFlow } from '../composables/useRecoveryPhraseFlow.js';
 import { walletBackupGroups } from '../utils/backupStatus.js';
 import { translateErrorCode } from '../utils/userErrors';
@@ -121,10 +120,8 @@ const paperLabel = computed(() => (target.value?.type === 'spark' && !isIdentity
 
 const flow = useRecoveryPhraseFlow({
   async authorize() {
-    if (!wallet.biometricsEnabled) return true;
-    const { available } = await isBiometricAvailable();
-    if (!available) return true;
-    return authenticate({ reason: t('Verify it is you to reveal your recovery phrase'), title: 'BuhoGO', subtitle: title.value, useFallback: true });
+    if (!wallet.protectSecrets) return true;
+    return wallet.verifyWallet(t('Verify it is you to reveal your recovery phrase'));
   },
   async load() {
     if (isIdentity.value) {

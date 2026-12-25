@@ -3310,7 +3310,7 @@ export default {
   "Quick access works once you have a wallet.": "Quick access works once you have a wallet.",
   "Swipe down from the top of the screen and tap a tile to open it. To add one yourself, swipe down twice, tap Edit and drag a BuhoGO tile into place.": "Swipe down from the top of the screen and tap a tile to open it. To add one yourself, swipe down twice, tap Edit and drag a BuhoGO tile into place.",
   "To add a tile, swipe down twice from the top of the screen, tap Edit and drag a BuhoGO tile into place.": "To add a tile, swipe down twice from the top of the screen, tap Edit and drag a BuhoGO tile into place.",
-  "Touch and hold the BuhoGO icon for Scan QR, Receive and Send. While App lock is on, the last person you paid stays out of this menu.": "Touch and hold the BuhoGO icon for Scan QR, Receive and Send. While App lock is on, the last person you paid stays out of this menu.",
+  "Touch and hold the BuhoGO icon for Scan QR, Receive and Send. If you verify when opening BuhoGO, the last person you paid stays out of this menu.": "Touch and hold the BuhoGO icon for Scan QR, Receive and Send. If you verify when opening BuhoGO, the last person you paid stays out of this menu.",
   "Touch and hold the BuhoGO icon for Scan QR, Receive, Send and the last person you paid. Drag one onto your Home screen to keep it there.": "Touch and hold the BuhoGO icon for Scan QR, Receive, Send and the last person you paid. Drag one onto your Home screen to keep it there.",
   "Android did not add the tile. Add it from Quick Settings instead.": "Android did not add the tile. Add it from Quick Settings instead.",
   "Your Home screen does not take icons from apps.": "Your Home screen does not take icons from apps.",

@@ -1,14 +1,15 @@
 <template>
-  <!-- Biometric lock overlay -->
+  <WalletPinDialog v-if="pinPrompt" :key="pinPrompt.id || 'create'" :prompt="pinPrompt" />
+  <!-- Keep the app covered until the chosen method succeeds. -->
   <div v-if="locked" class="biometric-lock" :class="isDark ? 'biometric-lock-dark' : 'biometric-lock-light'">
     <div class="biometric-lock-content">
       <div class="biometric-lock-icon" :class="isDark ? 'biometric-lock-icon-dark' : 'biometric-lock-icon-light'">
         <q-icon name="lock" size="32px" />
       </div>
       <p class="biometric-lock-title" :class="isDark ? 'biometric-lock-title-dark' : 'biometric-lock-title-light'">BuhoGO</p>
-      <p class="biometric-lock-hint">{{ $t('Tap to unlock') }}</p>
-      <button class="biometric-lock-btn" @click="promptUnlock">
-        <q-icon name="fingerprint" size="28px" />
+      <p class="biometric-lock-hint">{{ unlockUnavailable ? $t('Check your phone’s screen lock and try again.') : $t('Tap to unlock') }}</p>
+      <button class="biometric-lock-btn" :aria-label="$t('Tap to unlock')" @click="promptUnlock">
+        <q-icon :name="store.walletPinId ? 'dialpad' : 'fingerprint'" size="28px" />
       </button>
     </div>
   </div>
@@ -37,7 +38,9 @@ import { useRouter } from 'vue-router'
 import { Capacitor } from '@capacitor/core'
 import { useQuasar } from 'quasar'
 import { useWalletStore } from 'src/stores/wallet'
-import { authenticate as biometricAuth, isBiometricAvailable } from 'src/utils/biometric'
+import WalletPinDialog from 'src/components/WalletPinDialog.vue'
+import { pinPrompt, cancelWalletPin } from 'src/composables/useWalletPin.js'
+import { isBiometricAvailable, devicePromptActive } from 'src/utils/biometric'
 import { triggerWalletStoreHydration, readPersistedWalletState } from 'src/utils/walletHydration'
 import { useAddressBookSync } from 'src/composables/useAddressBookSync'
 import { useQuickAccessSync } from 'src/composables/useQuickAccessSync'
@@ -58,7 +61,7 @@ import { setAppLocked, leavingForPicker, backFromPickerTooLate } from 'src/utils
 export default defineComponent({
   name: 'App',
 
-  components: { SupportLogSheet, PaymentReceipt, PaymentErrorDialog, UpdateExperience, AddressRequestSheet, ToastHost, IncomingPaymentHost },
+  components: { WalletPinDialog, SupportLogSheet, PaymentReceipt, PaymentErrorDialog, UpdateExperience, AddressRequestSheet, ToastHost, IncomingPaymentHost },
 
   setup () {
     const store = useWalletStore()
@@ -78,6 +81,7 @@ export default defineComponent({
     useContactLastPaid()
 
     const locked = ref(false)
+    const unlockUnavailable = ref(false)
     const supportOpen = ref(false)
     function openSupport () {
       if (!locked.value && !store.isKioskRestricted) supportOpen.value = true
@@ -90,7 +94,6 @@ export default defineComponent({
     let notificationsListener = null
     let stopNotificationTap = null
     let isPrompting = false
-    let lastPromptEnd = 0
 
     // The wallet store hydrates lazily (the first page that needs it calls
     // initialize()), while this component mounts before any route component
@@ -132,27 +135,16 @@ export default defineComponent({
     }
 
     async function promptUnlock () {
-      if (isPrompting) return
+      if (!locked.value || isPrompting) return
       isPrompting = true
       try {
-        const passed = await biometricAuth({
-          reason: 'Unlock BuhoGO',
-          title: 'BuhoGO',
-          subtitle: 'Verify your identity',
-          useFallback: true
-        })
-        if (passed) {
-          locked.value = false
-        } else {
-          // A lock that can never be satisfied must not brick the wallet:
-          // if every device auth method is gone (screen lock removed,
-          // biometric enrollment wiped), there is nothing left to verify
-          // against and the overlay would otherwise be permanent.
-          const { available } = await isBiometricAvailable()
-          if (!available) locked.value = false
-        }
+        // Wait for the credential ID as well as the launch-lock flag.
+        if (!store.isInitialized) await store.whenHydrated()
+        if (!store.biometricsEnabled || !appLockActive()) return
+        const passed = await store.verifyWallet('BuhoGO')
+        unlockUnavailable.value = !passed && !store.walletPinId && !(await isBiometricAvailable()).available
+        if (passed) locked.value = false
       } finally {
-        lastPromptEnd = Date.now()
         isPrompting = false
       }
     }
@@ -221,17 +213,17 @@ export default defineComponent({
       })
 
       // Listen for background -> foreground transitions.
-      // The biometric dialog itself causes a brief inactive->active cycle;
-      // suppress it with isPrompting flag + 1.5s cooldown after last prompt.
+      // Ignore the system prompt's inactive event only while it is showing.
+      // Leaving immediately after approval must still lock the wallet.
       stateListener = await CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (!isActive) cancelWalletPin()
         if (!appLockActive()) return
 
         // Sync dark mode state for the lock overlay
         isDark.value = $q.dark.isActive
 
         if (!isActive) {
-          // Ignore if biometric dialog is showing or just dismissed
-          if (isPrompting || (Date.now() - lastPromptEnd < 1500)) return
+          if (isPrompting || devicePromptActive()) return
           // A photo picker the app opened is not leaving the app
           // (utils/appLock.js, openingSystemPicker).
           if (leavingForPicker()) return
@@ -240,14 +232,14 @@ export default defineComponent({
           // Away in that picker for longer than it takes to choose a photo.
           lockAndPrompt()
         } else if (locked.value) {
-          // Came back — only prompt if not still within the cooldown window
-          if (isPrompting || (Date.now() - lastPromptEnd < 1500)) return
+          if (isPrompting) return
           promptUnlockSoon()
         }
       })
     })
 
     onUnmounted(() => {
+      cancelWalletPin()
       if (stateListener) {
         stateListener.remove()
       }
@@ -260,7 +252,7 @@ export default defineComponent({
       }
     })
 
-    return { supportOpen, openSupport, locked, isDark, promptUnlock, addressRequest }
+    return { store, pinPrompt, supportOpen, openSupport, locked, unlockUnavailable, isDark, promptUnlock, addressRequest }
   }
 })
 </script>
