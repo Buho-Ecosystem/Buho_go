@@ -40,13 +40,13 @@
             <h3>{{ $t('Keep your recovery words safe') }}</h3>
             <p>{{ $t('If you forget your PIN, you’ll need them to restore your wallet.') }}</p>
           </div>
-          <label v-if="!needsBackup && needsConfirmation" class="backup-confirm">
+          <label class="backup-confirm">
             <input v-model="confirmed" type="checkbox" />
             {{ $t('I have separate backups for linked wallets, imported keys and other recovery words.') }}
           </label>
-          <button type="button" class="form-sheet-primary" :disabled="busy || (!needsBackup && needsConfirmation && !confirmed)"
-            @click="needsBackup ? backup = needsBackup : save('pin')">
-            {{ needsBackup ? $t('Check recovery words') : $t('Create a BuhoGO PIN') }}
+          <button type="button" class="form-sheet-primary" :disabled="busy || !confirmed"
+            @click="continuePin">
+            {{ $t('Create a BuhoGO PIN') }}
           </button>
         </template>
 
@@ -67,12 +67,14 @@
       </div>
     </q-card>
   </q-dialog>
-  <RecoveryPhraseDialog v-if="backup" :model-value="true" mode="backup" :kind="backup.kind"
-    :wallet-id="backup.walletId" @update:model-value="backup = null" />
+  <RecoveryPhraseDialog v-if="backup" :key="backup.walletId || backup.kind" :model-value="true"
+    mode="backup" pin-setup :kind="backup.kind" :wallet-id="backup.walletId"
+    :more-backups="!!needsBackup || needsConfirmation"
+    @update:model-value="backup = null" @continue="continuePin" />
 </template>
 
 <script setup>
-import { computed, getCurrentInstance, ref } from 'vue'
+import { computed, getCurrentInstance, nextTick, ref } from 'vue'
 import { Icon } from '@iconify/vue'
 import { useAutoWithdrawStore } from '../../stores/autoWithdraw'
 import { useIdentityStore } from '../../stores/identity'
@@ -141,18 +143,27 @@ async function choose(method) {
     busy.value = true
     try {
       await identity.hydrate()
-      if (needsBackup.value || needsConfirmation.value) {
-        preparingPin.value = true
-        return
-      }
+      confirmed.value = false
     } catch {
       error.value = t('Could not save wallet protection. Your previous setting is still in use.')
       return
     } finally {
       busy.value = false
     }
+    return continuePin()
   }
   await save(method)
+}
+
+// Keep the current phrase mounted through its success screen. Recheck the
+// remaining wallets and identity only when the user chooses to continue.
+async function continuePin() {
+  backup.value = needsBackup.value
+  if (backup.value) return
+  preparingPin.value = needsConfirmation.value && !confirmed.value
+  if (preparingPin.value) return
+  await nextTick()
+  if (open.value && pending.value) await save('pin')
 }
 
 async function save(method, replacePin = false, next = pending.value) {

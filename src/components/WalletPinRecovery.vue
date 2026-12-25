@@ -5,38 +5,38 @@
         @click="view === 'start' ? emit('back') : show('start')">
         <Icon icon="tabler:arrow-left" width="22" />
       </button>
-      <span class="wordmark"><img src="/logo.svg" alt="" width="22" height="24">BuhoGO</span>
+      <BuhoWordmark />
     </header>
 
     <div class="guide-content">
-      <!-- A recognizable example of the paper backup. No wallet data is read here. -->
-      <div class="art" aria-hidden="true">
-        <div v-if="view === 'restore'" class="phone">
-          <img src="/logo.svg" alt="">
-        </div>
-        <div v-else class="paper">
-          <span><img src="/logo.svg" alt="">BuhoGO</span>
-          <div class="lines"><i v-for="n in 12" :key="n">{{ n }}</i></div>
-        </div>
-        <BackupKeyring v-if="view === 'start'" class="keys" />
-        <Icon v-else class="badge" :icon="view === 'restore' ? 'tabler:arrow-down' : 'tabler:search'" width="2.1em" />
-      </div>
-
+      <BackupIllustration v-if="view !== 'restore'" :variant="view" />
       <h2 id="pin-purpose" ref="heading" tabindex="-1">{{ $t(titles[view]) }}</h2>
       <p v-if="view === 'start'" class="intro">
         {{ $t('Find the list you checked before setting your PIN. You can use it to restore your wallet.') }}
       </p>
       <template v-else-if="view === 'restore'">
-        <ol>
-          <li>{{ $t('Keep BuhoGO on this phone. Install and open it on another phone you trust.') }}</li>
-          <li>
-            <div>
-              {{ $t('On its welcome screen, tap') }}
-              <strong>{{ $t('More ways to start') }} → {{ $t('Restore from backup') }}</strong>
-            </div>
-          </li>
-          <li>{{ $t('Choose Spark or Arkade as shown on your backup. Enter your 12 words in order.') }}</li>
-        </ol>
+        <p class="intro">{{ $t('Keep BuhoGO installed. Use a device you trust.') }}</p>
+        <div class="routes">
+          <button type="button" class="route" @click="openInAppBrowser('https://go.mybuho.de/')">
+            <Icon icon="tabler:world" width="23" />
+            <span>{{ $t('BuhoGO web app') }}<small>go.mybuho.de</small></span>
+            <Icon icon="tabler:external-link" width="18" />
+          </button>
+          <div class="route">
+            <Icon icon="tabler:device-mobile" width="23" />
+            <span>{{ $t('BuhoGO on another phone') }}</span>
+          </div>
+          <p>{{ $t('In either app, choose') }}
+            <strong>{{ $t('More ways to start') }} → {{ $t('Restore from backup') }}</strong>
+            {{ $t('Choose Spark or Arkade as shown on your backup. Enter your 12 words in order.') }}
+          </p>
+          <button type="button" class="route" @click="openInAppBrowser('https://recover.mybuho.de/')">
+            <Icon icon="tabler:key" width="23" />
+            <span>Buho Recover<small>recover.mybuho.de</small></span>
+            <Icon icon="tabler:external-link" width="18" />
+          </button>
+          <p>{{ $t('Spark only. Use your 12 words to move funds to another wallet.') }}</p>
+        </div>
         <p class="safety"><Icon icon="tabler:shield-lock" width="20" />{{ $t('Never share your PIN or recovery words, even with support.') }}</p>
       </template>
       <template v-else>
@@ -70,7 +70,9 @@
 <script setup>
 import { nextTick, onMounted, ref } from 'vue'
 import { Icon } from '@iconify/vue'
-import BackupKeyring from './BackupKeyring.vue'
+import BackupIllustration from './BackupIllustration.vue'
+import BuhoWordmark from './BuhoWordmark.vue'
+import { openInAppBrowser } from '../utils/inAppBrowser.js'
 
 const emit = defineEmits(['back'])
 const guide = ref(null)
@@ -78,7 +80,7 @@ const heading = ref(null)
 const view = ref('start')
 const titles = {
   start: 'Do you have your 12 words?',
-  restore: 'Restore on a second phone',
+  restore: 'Restore your wallet',
   missing: 'Keep BuhoGO installed',
 }
 
@@ -109,23 +111,27 @@ onMounted(focusTitle)
 }
 header, .guide-content, footer { width: 100%; max-width: 430px; margin-inline: auto; flex: none; }
 header { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; }
-.wordmark { display: flex; gap: 8px; align-items: center; justify-self: center; font: 800 21px/1 'Manrope', sans-serif; letter-spacing: -.05em; }
 .guide-content { margin-block: auto; padding-block: 20px; text-align: center; }
 h2 {
   margin: 0 auto; max-width: 16ch; outline: none;
   font: 780 clamp(30px, 8.7vw, 40px)/1.13 'Manrope', sans-serif;
   letter-spacing: -.043em; text-wrap: balance; overflow-wrap: anywhere;
 }
-p, ol, details { font-size: 16px; line-height: 1.48; margin: 0; }
+p, details { font-size: 16px; line-height: 1.48; margin: 0; }
 .intro, .tip { margin: 16px auto 0; max-width: 36ch; color: var(--text-secondary); text-wrap: pretty; }
 .tip { color: var(--text-primary); font-weight: 550; }
-ol { list-style: none; padding: 0; counter-reset: step; margin-top: 26px; display: grid; gap: 18px; text-align: left; }
-li { display: flex; align-items: flex-start; gap: 12px; }
-li::before {
-  counter-increment: step; content: counter(step); flex: none;
-  width: 28px; height: 28px; display: grid; place-items: center;
-  font-weight: 750; font-size: 14px; border-radius: 50%; background: var(--brand-accent-soft); color: var(--brand-accent-text);
+.routes { margin-top: 16px; text-align: left; }
+.route {
+  width: 100%; display: flex; align-items: center; gap: 12px; border: 0;
+  background: transparent; color: var(--text-primary); padding: 10px 0;
+  font: 700 16px/1.35 'Manrope', sans-serif; text-align: left;
 }
+.route span { flex: 1; }
+.route svg, small { color: var(--brand-accent-text); }
+.route small { display: block; font-size: 14px; font-weight: 550; }
+button.route { cursor: pointer; }
+.routes p { font-size: 15px; }
+.routes p + button { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-card); }
 strong { display: block; font-weight: 700; }
 .safety { display: flex; gap: 8px; margin-top: 24px; font-size: 14px; text-align: left; color: var(--text-secondary); }
 .safety svg, summary svg { flex: none; }
@@ -137,38 +143,16 @@ details p { margin: 10px 0 0; font-size: 15px; }
 footer { display: grid; gap: 10px; }
 footer button { min-height: 54px; padding: 10px 16px; border-radius: 16px; }
 .secondary { border: 1px solid var(--border-card); background: transparent; color: var(--text-primary); font: 650 16px/1.3 'Manrope', sans-serif; cursor: pointer; }
-.secondary:focus-visible, summary:focus-visible { outline: 2px solid var(--brand-accent-text); outline-offset: 2px; }
+button.route:focus-visible, .secondary:focus-visible, summary:focus-visible { outline: 2px solid var(--brand-accent-text); outline-offset: 2px; }
 
-/* The paper and the phone use the same scale so the diagram can shrink on short displays. */
-.art {
-  position: relative; display: grid; place-items: center;
-  font-size: clamp(12px, min(4.5vw, 2.15dvh), 20px);
-  width: 15em; height: 13em; margin: 0 auto 2.2em;
-}
-.art::before, .art::after { content: ''; position: absolute; width: 13em; height: 13em; border: 1px solid var(--brand-accent); border-radius: 50%; opacity: .2; }
-.art::after { transform: scale(1.16); opacity: .1; }
-.paper, .phone {
-  z-index: 1; background: linear-gradient(140deg, #fffef9, #f8f2de); border-radius: .75em; color: #242d26;
-  box-shadow: inset 0 0 0 1px #fff, 0 1px 3px #402f181f, 0 1em 2em #053d2726;
-}
-.paper { width: 10.3em; padding: 1.1em; transform: rotate(-9deg); }
-.paper span { display: flex; align-items: center; gap: .35em; font-weight: 800; font-size: .82em; letter-spacing: -.05em; }
-.paper img { width: 1.25em; }
-.lines { margin-top: .9em; display: grid; grid-template-rows: repeat(6, 1fr); grid-auto-flow: column; gap: .5em .8em; }
-.lines i { display: flex; gap: .35em; align-items: center; font: 650 .56em/1 'Manrope', sans-serif; color: #827e6f; }
-.lines i::after { content: ''; flex: 1; background: #d7d4c6; height: .42em; border-radius: 1em; }
-.keys { width: 6em; height: 6em; position: absolute; z-index: 2; right: -.15em; bottom: -.2em; transform: rotate(12deg); filter: drop-shadow(0 .4em .32em #46370738); }
-.phone { width: 6.3em; height: 11.6em; border: .4em solid #252b29; border-radius: 1.35em; display: grid; place-items: center; transform: rotate(-8deg); }
-.phone img { width: 2.6em; }
-.badge { position: absolute; z-index: 2; right: 1em; bottom: 1em; box-sizing: content-box; padding: .8em; border-radius: 50%; background: #046b53; color: #fff; box-shadow: 0 .4em .9em #053d2733; }
-[data-view=restore] .art, [data-view=missing] .art { font-size: clamp(9px, 1.45dvh, 14px); }
+[data-view=missing] .art { font-size: clamp(9px, 1.45dvh, 14px); }
 [data-view=restore] h2, [data-view=missing] h2 { font-size: clamp(27px, 7.6vw, 36px); }
 @media (max-height: 730px) {
   .guide-content { padding-block: 14px; }
-  [data-view=restore] .art, [data-view=missing] .art { display: none; }
+  [data-view=missing] .art { display: none; }
   .art { font-size: 11px; margin-bottom: 1.6em; }
-  p, ol { font-size: 15px; line-height: 1.4; }
-  ol { gap: 12px; margin-top: 16px; }
+  p { font-size: 15px; line-height: 1.4; }
+  .routes { margin-top: 8px; }
   .safety { margin-top: 16px; }
 }
 @media (max-height: 550px) { .art { display: none; } }

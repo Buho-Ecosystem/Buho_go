@@ -44,7 +44,9 @@ With **Confirm payments**, changing an Auto-Transfer rule or running it manually
 
 **Choose one method** applies to all enabled checks. The phone lock and the six-digit BuhoGO PIN are mutually exclusive. Changing methods requires the current approval and a successful setup of its replacement. Cancelling either step keeps the original method. A failed PIN check never opens phone authentication. The kiosk PIN remains separate.
 
-Before creating a PIN, check all outstanding wallet and identity recovery words. Linked wallets, imported keys and wallets set aside need separate backups. **Forgot your PIN?** asks whether the person has the 12 words they checked before setup. The guide shows a blank example and never reads or collects recovery words. Someone with the list gets the restore steps for another phone. Someone without it gets help finding their backup and a reminder to leave the app installed. Neither route changes the PIN or authorizes a payment.
+Before creating a PIN, check all outstanding wallet and identity recovery words. The full-screen guide explains why the words matter, asks the user to find a private place, then shows the paper label and numbered words. Every word has to be picked in order. **Create my PIN** appears after the last backup is saved. Linked wallets, imported keys and wallets set aside need separate backups.
+
+**Forgot your PIN?** asks about the words checked during setup. The guide shows a blank example and never reads or collects recovery words. Users can restore Spark or Arkade in the [web app](https://go.mybuho.de/) or on another trusted phone. [Buho Recover](https://recover.mybuho.de/) can move Spark funds to another wallet. Someone without their words gets help finding their backup and a reminder to leave the app installed. Opening help never changes the PIN or authorizes a payment.
 
 This is a local access check. The existing wallet encryption is unchanged. The native credential store holds a salted verifier and retry state. The wallet snapshot holds the switch settings and a random credential identifier.
 

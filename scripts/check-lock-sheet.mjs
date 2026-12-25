@@ -26,6 +26,10 @@ async function openSettings(theme, locale = 'en-US', width = 390, height = 844) 
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
+    if (url.origin === base && url.pathname === '/src/utils/inAppBrowser.js') {
+      return route.fulfill({ contentType: 'application/javascript', body:
+        'export const openInAppBrowser = url => window.opened.push(url);' });
+    }
     if (url.origin === base && url.pathname === '/src/utils/biometric.js') {
       return route.fulfill({ contentType: 'application/javascript', body: DEVICE_AUTH });
     }
@@ -38,6 +42,7 @@ async function openSettings(theme, locale = 'en-US', width = 390, height = 844) 
   await page.addInitScript(({ theme, locale }) => {
     window.__AUDIT__ = { theme, noExitMonitor: true };
     window.requests = [];
+    window.opened = [];
     window.canUnlock = window.approve = true;
     localStorage.setItem('buhoGO_language', locale);
     const wallets = [{ id: 'main', name: 'Main', type: 'spark', connectionData: { accountNumber: 0, network: 'MAINNET', encryptedMnemonic: 'x' }, metadata: { cachedBalance: 412000, hasBackedUp: true } }];
@@ -74,8 +79,55 @@ const close = async page => {
 };
 const shot = async (page, name, theme) => {
   await page.waitForTimeout(380);
-  await page.screenshot({ path: output + '/' + name + '-' + theme + '.png' });
+  await page.screenshot({
+    path: output + '/' + name + '-' + theme + '.png',
+    // Never publish the words, even for these synthetic test wallets.
+    style: '.recovery-word-tile > span:last-child { -webkit-text-security: disc !important; }',
+  });
 };
+
+async function requireBackup(page, multiple = false) {
+  await page.evaluate(multiple => {
+    window.wallet.wallets[0].metadata.hasBackedUp = false;
+    if (multiple) window.wallet.wallets.push({
+      id: 'other', type: 'arkade', name: 'Other',
+      connectionData: { encryptedMnemonic: 'x' }, metadata: { hasBackedUp: false },
+    });
+    window.wallet.getMnemonicForWallet = async () =>
+      Array.from({ length: 12 }, (_, i) => 'demo' + String(i + 1).padStart(2, '0')).join(' ');
+  }, multiple);
+}
+
+async function checkBackup(page, theme, expectedWallet = 'Spark') {
+  const card = page.locator('.pin-backup');
+  const action = card.locator('.recovery-primary');
+  await card.waitFor();
+  assert.ok(await action.isDisabled());
+  await card.locator('.recovery-acknowledgement').click();
+  await shot(page, 'backup', theme);
+  await action.click();
+  await card.locator('.recovery-words').waitFor();
+  assert.equal(await card.locator('.recovery-word-tile').count(), 12);
+  assert.ok((await card.locator('.recovery-paper-label').innerText()).includes(expectedWallet));
+  await shot(page, 'write', theme);
+  await action.click();
+  const word = i => card.getByRole('button', { name: 'demo' + String(i).padStart(2, '0'), exact: true });
+  await word(2).click();
+  await card.locator('.chip-error').waitFor();
+  assert.equal(await card.locator('.chip-selected').count(), 0);
+  for (let i = 1; i <= 12; i++) {
+    assert.ok(await action.isDisabled());
+    await word(i).click();
+    if (i === 4) await shot(page, 'check', theme);
+  }
+  assert.equal(await page.locator('.wallet-pin').count(), 0);
+  await action.click();
+  await card.locator('.recovery-body--done').waitFor();
+  assert.equal(await card.locator('.recovery-word-tile').count(), 0);
+  assert.ok(!(await saved(page)).walletPinId);
+  await shot(page, 'verified', theme);
+  await action.click();
+}
 
 async function checkRecovery(page, label) {
   const guide = page.locator('.pin-recovery');
@@ -95,8 +147,11 @@ async function checkRecovery(page, label) {
   await primary.click();
   await check('restore', 'restore');
   if (['light', 'dark'].includes(label)) {
+    assert.match(await guide.innerText(), /go\.mybuho\.de.*recover\.mybuho\.de.*Spark only/s);
     assert.match(await guide.innerText(), /More ways to start.*Restore from backup/s);
   }
+  for (const route of await guide.locator('button.route').all()) await route.click();
+  assert.deepEqual(await page.evaluate(() => window.opened), ['https://go.mybuho.de/', 'https://recover.mybuho.de/']);
   await back.click();
   await check('start');
   await secondary.click();
@@ -168,22 +223,17 @@ try {
     const enter = async digits => {
       for (const digit of digits) await pin.getByRole('button', { name: digit, exact: true }).click();
     };
-    const save = sheet(page).locator('.form-sheet-primary');
-    await page.evaluate(() => {
-      window.canUnlock = false;
-      window.wallet.wallets[0].metadata.hasBackedUp = false;
-    });
+    await page.evaluate(() => { window.canUnlock = false; });
+    await requireBackup(page);
     await row(page).click();
     await slider(page, 0).click();
-    assert.match(await save.innerText(), /Check recovery words/);
-    await shot(page, 'backup', theme);
-    await save.click();
-    await page.locator('.recovery-card').waitFor();
     await page.locator('.recovery-nav').click();
     await page.locator('.recovery-card').waitFor({ state: 'detached' });
     assert.ok(!(await saved(page)).walletPinId);
-    await page.evaluate(() => { window.wallet.wallets[0].metadata.hasBackedUp = true; });
-    await save.click();
+    assert.equal(await page.evaluate(() => window.wallet.wallets[0].metadata.hasBackedUp), false);
+    await sheet(page).getByRole('radio').nth(1).click();
+    await checkBackup(page, theme);
+    assert.equal((await saved(page)).wallets[0].metadata.hasBackedUp, true);
     await pin.getByText('Choose a 6-digit PIN').waitFor();
     await page.waitForTimeout(400);
     await page.screenshot({ path: output + '/create-' + theme + '.png' });
@@ -260,10 +310,16 @@ try {
     assert.ok(await sheet(page).evaluate(el => el.scrollWidth <= el.clientWidth));
     assert.equal((await saved(page)).spendingCheckEnabled, true);
     await shot(page, 'choose', locale);
-    // Pick the private method even with a working phone lock.
+    // Both independent phrases must be checked before the phone lock can be replaced.
+    await requireBackup(page, true);
     await sheet(page).locator('.settings-row').last().click();
     await sheet(page).locator('.settings-row').nth(1).click();
     const pin = page.locator('.wallet-pin');
+    await checkBackup(page, locale);
+    await page.locator('.pin-backup .recovery-acknowledgement').waitFor();
+    assert.equal(await pin.count(), 0);
+    assert.deepEqual((await saved(page)).wallets.map(w => w.metadata.hasBackedUp), [true, false]);
+    await checkBackup(page, locale + '-arkade', 'Arkade');
     for (const digit of '010203010203') await pin.getByRole('button', { name: digit, exact: true }).click();
     await slider(page, 0).waitFor();
     await sheet(page).locator('.sheet-nav-icon').click();
