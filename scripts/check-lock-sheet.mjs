@@ -77,6 +77,40 @@ const shot = async (page, name, theme) => {
   await page.screenshot({ path: output + '/' + name + '-' + theme + '.png' });
 };
 
+async function checkRecovery(page, label) {
+  const guide = page.locator('.pin-recovery');
+  const help = page.locator('.wallet-pin .form-sheet-cancel');
+  const back = guide.locator('header button');
+  const primary = guide.locator('footer .form-sheet-primary');
+  const secondary = guide.locator('footer .secondary');
+  const check = async (view, shotName) => {
+    await guide.locator('h2:focus').waitFor();
+    assert.equal(await guide.getAttribute('data-view'), view);
+    assert.equal(await guide.locator('input, textarea, .pin-key').count(), 0);
+    assert.ok(await guide.evaluate(el => el.scrollWidth <= el.clientWidth));
+    if (shotName) await shot(page, shotName, label);
+  };
+  await help.click();
+  await check('start', 'help');
+  await primary.click();
+  await check('restore', 'restore');
+  if (['light', 'dark'].includes(label)) {
+    assert.match(await guide.innerText(), /More ways to start.*Restore from backup/s);
+  }
+  await back.click();
+  await check('start');
+  await secondary.click();
+  await check('missing', 'missing');
+  await guide.locator('summary').click();
+  await guide.locator('details[open] p').first().waitFor();
+  await primary.click();
+  await check('restore');
+  await primary.click();
+  await help.waitFor();
+  assert.ok(await help.evaluate(el => document.activeElement === el));
+  assert.equal(await page.locator('.pin-dot-filled').count(), 0);
+}
+
 try {
   for (const theme of ['light', 'dark']) {
     const page = await openSettings(theme);
@@ -86,13 +120,19 @@ try {
     await slider(page, 0).click();
     await sheet(page).getByText('Phone lock').waitFor();
     assert.deepEqual(await page.evaluate(() => window.requests), []);
-    await shot(page, 'method', theme);
-    await sheet(page).getByText('Phone lock').click();
+    const methods = sheet(page).getByRole('radio');
+    assert.equal(await methods.count(), 2);
+    assert.equal(await sheet(page).getByRole('radio', { checked: true }).count(), 0);
+    await methods.first().click();
     await slider(page, 0).waitFor();
     assert.equal(await slider(page, 0).getAttribute('aria-checked'), 'true');
     assert.equal((await saved(page)).spendingCheckEnabled, true);
     assert.equal((await saved(page)).biometricsEnabled, false);
     await shot(page, 'choose', theme);
+    await sheet(page).getByText('Verify with').click();
+    assert.equal(await sheet(page).getByRole('radio', { checked: true }).count(), 1);
+    assert.equal(await methods.first().getAttribute('aria-checked'), 'true');
+    await shot(page, 'method', theme);
     await close(page);
     assert.match(await row(page).innerText(), /When sending/);
     await page.evaluate(() => window.scrollBy(0, 144));
@@ -161,18 +201,17 @@ try {
     await pin.getByText('Confirm payment').waitFor();
     await page.waitForTimeout(400);
     await page.screenshot({ path: output + '/pay-' + theme + '.png' });
-    await pin.getByText('Forgot your PIN?').click();
-    await pin.getByText('Back to PIN').waitFor();
-    await shot(page, 'help', theme);
-    await pin.locator('summary').click();
-    await pin.getByText(/Reconnect linked wallets/).waitFor();
-    await pin.getByText('Back to PIN').click();
+    await enter('08');
+    await checkRecovery(page, theme);
+    assert.equal((await saved(page)).walletPinId, first);
     await pin.getByText('Enter your BuhoGO PIN').waitFor();
     assert.equal(await pin.locator('.pin-dot-filled').count(), 0);
     await pin.locator('.sheet-nav-icon').click();
     assert.equal(await page.evaluate(() => window.payment), false);
     await row(page).click();
     await sheet(page).getByText('Verify with').click();
+    assert.equal(await sheet(page).getByRole('radio', { checked: true }).count(), 1);
+    assert.equal(await sheet(page).getByRole('radio').nth(1).getAttribute('aria-checked'), 'true');
     await sheet(page).getByText('Change PIN').click();
     await enter('083912');
     await pin.getByText('Choose a 6-digit PIN').waitFor();
@@ -230,12 +269,32 @@ try {
     await sheet(page).locator('.sheet-nav-icon').click();
     await sheet(page).waitFor({ state: 'detached' });
     await page.evaluate(() => { window.payment = window.wallet.authorizeSpending(); });
-    await pin.locator('.form-sheet-cancel').click();
-    await pin.locator('.recovery-help summary').click();
-    assert.ok(await pin.evaluate(el => el.scrollWidth <= el.clientWidth));
-    await pin.locator('.recovery-help .form-sheet-primary').click();
+    await checkRecovery(page, locale);
     await pin.locator('.sheet-nav-icon').click();
     assert.equal(await page.evaluate(() => window.payment), false);
+
+    // Replacing a PIN with the phone lock only takes effect if both checks succeed.
+    await row(page).click();
+    await sheet(page).locator('.settings-row').last().click();
+    const methods = sheet(page).getByRole('radio');
+    const active = sheet(page).getByRole('radio', { checked: true });
+    assert.equal(await active.count(), 1);
+    assert.equal(await methods.nth(1).getAttribute('aria-checked'), 'true');
+    for (const approve of [false, true]) {
+      await page.evaluate(value => { window.approve = value; }, approve);
+      await methods.first().click();
+      for (const digit of '010203') await pin.getByRole('button', { name: digit, exact: true }).click();
+      await pin.waitFor({ state: 'detached' });
+      if (approve) {
+        await slider(page, 0).waitFor();
+        await sheet(page).locator('.settings-row').last().click();
+      } else {
+        await sheet(page).getByRole('alert').waitFor();
+      }
+      assert.equal(await active.count(), 1);
+      assert.equal(await methods.first().getAttribute('aria-checked'), String(approve));
+      assert.equal(!!(await saved(page)).walletPinId, !approve);
+    }
     await page.close();
   }
   assert.deepEqual(errors, []);

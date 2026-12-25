@@ -74,6 +74,8 @@ export function depositClaimKey(txId, outputIndex) {
 
 /** walletId → the last balance noticeIncomingPayment saw for it this session. */
 const kioskPreferenceSaves = new WeakMap();
+// Do not let two verification flows commit competing credential changes.
+const protectionChanges = new WeakSet();
 const observedBalance = new Map();
 // Shared by page ticks and store refreshes; the newest request owns its result.
 const balanceReads = new Map();
@@ -562,7 +564,12 @@ export const useWalletStore = defineStore('wallet', {
   }),
 
   getters: {
-    // Older builds and launcher shortcuts only understand the launch lock.
+    // The legacy biometricsEnabled flag controls launch timing only.
+    // Derive a single method for all checks from the active credential.
+    verificationMethod() {
+      if (!this.protectSecrets) return null;
+      return this.walletPinId ? 'pin' : 'device';
+    },
     biometricsEnabled: state => state.walletProtection.opening,
     spendingCheckEnabled: state => state.walletProtection.sending,
     protectSecrets: state => state.walletProtection.opening || state.walletProtection.sending,
@@ -4796,7 +4803,8 @@ export const useWalletStore = defineStore('wallet', {
     // The selected method is exclusive. A missing PIN credential must never
     // silently fall back to a phone unlock that the owner did not choose.
     verifyWallet(reason, details) {
-      return this.walletPinId ? requestWalletPin(reason, this.walletPinId, details) : verifyDevice(reason, details);
+      if (this.verificationMethod === 'pin') return requestWalletPin(reason, this.walletPinId, details);
+      return this.verificationMethod === 'device' && verifyDevice(reason, details);
     },
 
     // Ask once per user-confirmed operation, before any provider or pending
@@ -4809,33 +4817,39 @@ export const useWalletStore = defineStore('wallet', {
       return this.authorizeSpending(translate('Confirm Auto-Transfer'));
     },
 
-    async changeWalletProtection({ opening, sending }, { usePin = false, replacePin = false } = {}) {
-      if (typeof opening !== 'boolean' || typeof sending !== 'boolean') throw new Error('Invalid protection settings');
-      const oldId = this.walletPinId;
-      const enabled = opening || sending;
-      const wantsPin = enabled && usePin;
+    async changeWalletProtection({ opening, sending }, { method = this.verificationMethod ?? 'device', replacePin = false } = {}) {
+      if (typeof opening !== 'boolean' || typeof sending !== 'boolean'
+        || !['pin', 'device'].includes(method)) throw new Error('Invalid protection settings');
+      if (protectionChanges.has(this)) return false;
+
+      const current = this.verificationMethod;
+      const next = opening || sending ? method : null;
       if (opening === this.walletProtection.opening && sending === this.walletProtection.sending
-        && wantsPin === !!oldId && !replacePin) return true;
+        && next === current && !replacePin) return true;
 
-      const reason = translate(oldId && !wantsPin ? 'Remove BuhoGO PIN' : 'Change wallet protection');
-      if (this.protectSecrets && !await this.verifyWallet(reason)) return false;
-      let pinId = wantsPin ? oldId : null;
-      if (wantsPin && (!oldId || replacePin)) {
-        pinId = await requestWalletPin(translate('Create a BuhoGO PIN'));
-        if (!pinId) return false;
-      } else if (enabled && !wantsPin && (oldId || !this.protectSecrets)) {
-        if (!await verifyDevice(reason)) return false;
-      }
-
-      // Never retire the previous PIN before its replacement is durable.
+      protectionChanges.add(this);
+      const oldId = this.walletPinId;
+      let pinId = next === 'pin' ? oldId : null;
       try {
+        const reason = translate(oldId && next !== 'pin' ? 'Remove BuhoGO PIN' : 'Change wallet protection');
+        if (current && !await this.verifyWallet(reason)) return false;
+        if (next === 'pin' && (!oldId || replacePin)) {
+          pinId = await requestWalletPin(translate('Create a BuhoGO PIN'));
+          if (!pinId) return false;
+        } else if (next === 'device' && current !== 'device') {
+          if (!await verifyDevice(reason)) return false;
+        }
+
+        // Never retire the previous PIN before its replacement is durable.
         await this.persistState({ requireDurable: true, protection: { opening, sending, pinId } });
+        if (pinId !== oldId) discardWalletPin(oldId);
+        return true;
       } catch (error) {
         if (pinId !== oldId) discardWalletPin(pinId);
         throw error;
+      } finally {
+        protectionChanges.delete(this);
       }
-      if (pinId !== oldId) discardWalletPin(oldId);
-      return true;
     },
 
     /**

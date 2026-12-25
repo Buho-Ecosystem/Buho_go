@@ -24,8 +24,8 @@
           </SettingsSection>
 
           <SettingsSection v-if="wallet.protectSecrets">
-            <SettingsRow :icon="wallet.walletPinId ? 'tabler:dialpad' : 'tabler:fingerprint'" tile="#4A5568"
-              :label="$t('Verify with')" :inline-value="wallet.walletPinId ? $t('BuhoGO PIN') : $t('Phone lock')"
+            <SettingsRow :icon="wallet.verificationMethod === 'pin' ? 'tabler:dialpad' : 'tabler:fingerprint'" tile="#4A5568"
+              :label="$t('Verify with')" :inline-value="wallet.verificationMethod === 'pin' ? $t('BuhoGO PIN') : $t('Phone lock')"
               :disabled="busy" @click="pending = { ...wallet.walletProtection }" />
           </SettingsSection>
           <div class="note">
@@ -45,22 +45,21 @@
             {{ $t('I have separate backups for linked wallets, imported keys and other recovery words.') }}
           </label>
           <button type="button" class="form-sheet-primary" :disabled="busy || (!needsBackup && needsConfirmation && !confirmed)"
-            @click="needsBackup ? backup = needsBackup : save(true)">
+            @click="needsBackup ? backup = needsBackup : save('pin')">
             {{ needsBackup ? $t('Check recovery words') : $t('Create a BuhoGO PIN') }}
           </button>
         </template>
 
         <template v-else>
-          <SettingsSection>
-            <SettingsRow v-for="method in methods" :key="method.label" :label="$t(method.label)" :caption="$t(method.caption)"
-              :icon="method.icon" :tile="method.tile" :aria-current="wallet.protectSecrets && method.pin === !!wallet.walletPinId"
-              :disabled="busy" @click="choose(method.pin)">
-              <template v-if="wallet.protectSecrets && method.pin === !!wallet.walletPinId" #right>
-                <Icon icon="tabler:check" width="22" class="selected" />
-              </template>
-            </SettingsRow>
-            <SettingsRow v-if="wallet.walletPinId" :label="$t('Change PIN')" icon="tabler:key" tile="#557089"
-              :disabled="busy" @click="save(true, true)" />
+          <SettingsChoiceGroup :title="title" hide-title :options="methods" :model-value="wallet.verificationMethod"
+            :inert="busy" @update:model-value="choose">
+            <template #indicator="{ checked }">
+              <span class="method-radio" :class="{ 'is-selected': checked }" aria-hidden="true"></span>
+            </template>
+          </SettingsChoiceGroup>
+          <SettingsSection v-if="wallet.verificationMethod === 'pin'">
+            <SettingsRow :label="$t('Change PIN')" icon="tabler:key" tile="#557089"
+              :disabled="busy" @click="save('pin', true)" />
           </SettingsSection>
         </template>
         <p v-if="hasRules && (pending?.sending || wallet.spendingCheckEnabled)" class="method-hint">{{ $t('Auto-Transfers run as usual. Rule changes need approval.') }}</p>
@@ -83,6 +82,7 @@ import { isBiometricAvailable } from '../../utils/biometric.js'
 import RecoveryPhraseDialog from '../RecoveryPhraseDialog.vue'
 import SettingsSection from './SettingsSection.vue'
 import SettingsRow from './SettingsRow.vue'
+import SettingsChoiceGroup from './SettingsChoiceGroup.vue'
 
 const open = defineModel({ type: Boolean, default: false })
 const { proxy } = getCurrentInstance()
@@ -95,17 +95,17 @@ const checks = [
   { key: 'sending', label: 'Confirm payments', caption: 'Before you send money', icon: 'tabler:send', tile: '#0A8F6C' },
   { key: 'opening', label: 'Lock app', caption: 'When you open or return to BuhoGO', icon: 'tabler:lock', tile: '#5A4FCF' },
 ]
-const methods = [
-  { pin: false, label: 'Phone lock', caption: 'Face, fingerprint or phone passcode', icon: 'tabler:fingerprint', tile: '#2F7BD9' },
-  { pin: true, label: 'BuhoGO PIN', caption: 'Six digits just for BuhoGO', icon: 'tabler:dialpad', tile: '#4A5568' },
-]
+const methods = computed(() => [
+  { value: 'device', label: t('Phone lock'), caption: t('Face, fingerprint or phone passcode'), icon: 'tabler:fingerprint', tile: '#2F7BD9' },
+  { value: 'pin', label: t('BuhoGO PIN'), caption: t('Six digits just for BuhoGO'), icon: 'tabler:dialpad', tile: '#4A5568' },
+])
 const pending = ref(null)
 const preparingPin = ref(false)
 const busy = ref(false)
 const error = ref('')
 const confirmed = ref(false)
 const backup = ref(null)
-const title = computed(() => !pending.value ? t('Wallet protection') : preparingPin.value ? t('BuhoGO PIN') : t('Verify with'))
+const title = computed(() => !pending.value ? t('Wallet protection') : preparingPin.value ? t('BuhoGO PIN') : t('Choose one method'))
 const needsBackup = computed(() => {
   const group = walletBackupGroups(wallet.wallets, wallet.hasBackedUp).find(group => !group.saved)
   if (group) return { kind: 'wallet', walletId: group.walletId }
@@ -126,19 +126,18 @@ function home() {
 async function toggle(key) {
   if (busy.value) return
   const next = { ...wallet.walletProtection, [key]: !wallet.walletProtection[key] }
-  if (wallet.protectSecrets) return save(!!wallet.walletPinId, false, next)
+  if (wallet.protectSecrets) return save(wallet.verificationMethod, false, next)
   error.value = ''
   busy.value = true
   const { available } = await isBiometricAvailable()
   busy.value = false
   pending.value = next
-  if (!available) await choose(true)
+  if (!available) await choose('pin')
 }
 
-async function choose(pin) {
+async function choose(method) {
   if (busy.value) return
-  if (wallet.protectSecrets && pin === !!wallet.walletPinId) return home()
-  if (pin) {
+  if (method === 'pin') {
     busy.value = true
     try {
       await identity.hydrate()
@@ -153,18 +152,18 @@ async function choose(pin) {
       busy.value = false
     }
   }
-  await save(pin)
+  await save(method)
 }
 
-async function save(usePin, replacePin = false, next = pending.value) {
+async function save(method, replacePin = false, next = pending.value) {
   if (busy.value) return
   busy.value = true
   error.value = ''
   try {
-    const needsDevice = (wallet.protectSecrets && !wallet.walletPinId) || ((next.opening || next.sending) && !usePin)
+    const needsDevice = wallet.verificationMethod === 'device' || ((next.opening || next.sending) && method === 'device')
     if (needsDevice && !(await isBiometricAvailable()).available) {
       error.value = t('Check your phone’s screen lock and try again.')
-    } else if (await wallet.changeWalletProtection(next, { usePin, replacePin })) {
+    } else if (await wallet.changeWalletProtection(next, { method, replacePin })) {
       home()
     } else {
       error.value = t('Unlock was not completed. Try again when you are ready.')
@@ -210,7 +209,9 @@ async function save(usePin, replacePin = false, next = pending.value) {
 .note, .method-hint { color: var(--text-secondary); font-size: 13px; line-height: 1.45; margin: 4px; }
 .note { display: flex; align-items: flex-start; gap: 8px; }
 .note svg { flex: none; }
-.selected, .prepare svg { color: var(--brand-accent-text); }
+.method-radio { display: block; width: 22px; height: 22px; border: 2px solid var(--text-muted); border-radius: 50%; }
+.method-radio.is-selected { border: 7px solid var(--brand-accent-text); }
+.prepare svg { color: var(--brand-accent-text); }
 .prepare { text-align: center; padding: 4px 12px 0; }
 .prepare h3 { font: 700 19px/1.35 'Manrope', sans-serif; margin: 10px 0 6px; }
 .prepare p { color: var(--text-secondary); font-size: 15px; }

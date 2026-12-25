@@ -42,9 +42,9 @@ Settings and the welcome tour share two switches on Android and iOS. The first s
 
 With **Confirm payments**, changing an Auto-Transfer rule or running it manually requires approval. Scheduled transfers keep running. Receiving money, including claiming an LNURL-withdraw voucher, stays open. Kiosk cashiers keep their existing access.
 
-Choose the phone screen lock or a six-digit BuhoGO PIN. The PIN works without a phone screen lock and is separate from the kiosk PIN. Changing the method or turning protection off requires the current method. A missing credential leaves the operation locked.
+**Choose one method** applies to all enabled checks. The phone lock and the six-digit BuhoGO PIN are mutually exclusive. Changing methods requires the current approval and a successful setup of its replacement. Cancelling either step keeps the original method. A failed PIN check never opens phone authentication. The kiosk PIN remains separate.
 
-Before creating a PIN, check all outstanding wallet and identity recovery words. Linked wallets, imported keys and wallets set aside need separate backups. **Forgot your PIN?** explains how to restore each wallet on another trusted phone. It cannot reset the PIN or erase data.
+Before creating a PIN, check all outstanding wallet and identity recovery words. Linked wallets, imported keys and wallets set aside need separate backups. **Forgot your PIN?** asks whether the person has the 12 words they checked before setup. The guide shows a blank example and never reads or collects recovery words. Someone with the list gets the restore steps for another phone. Someone without it gets help finding their backup and a reminder to leave the app installed. Neither route changes the PIN or authorizes a payment.
 
 This is a local access check. The existing wallet encryption is unchanged. The native credential store holds a salted verifier and retry state. The wallet snapshot holds the switch settings and a random credential identifier.
 
