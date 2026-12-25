@@ -430,7 +430,7 @@ export const useWalletStore = defineStore('wallet', {
     hasBackedUp: false,
     backupDismissedUntil: null, // timestamp when banner dismissal expires
 
-    walletProtection: 'off',
+    walletProtection: { opening: false, sending: false },
     walletPinId: null,
 
     // Screen-capture protection (Android FLAG_SECURE). Mirrors the
@@ -563,8 +563,9 @@ export const useWalletStore = defineStore('wallet', {
 
   getters: {
     // Older builds and launcher shortcuts only understand the launch lock.
-    biometricsEnabled: state => state.walletProtection === 'opening',
-    protectSecrets: state => state.walletProtection !== 'off',
+    biometricsEnabled: state => state.walletProtection.opening,
+    spendingCheckEnabled: state => state.walletProtection.sending,
+    protectSecrets: state => state.walletProtection.opening || state.walletProtection.sending,
 
     /** Catch-up lists newest first; its last observed receipt can be older.
      * Seed Home by known settlement order, using observation order only when
@@ -1497,8 +1498,10 @@ export const useWalletStore = defineStore('wallet', {
               exchangeRateTimes: ratesStillValid ? (parsed.exchangeRateTimes || {}) : {},
               hasBackedUp: parsed.hasBackedUp || false,
               walletPinId: parsed.walletPinId || null,
-              walletProtection: parsed.biometricsEnabled === true ? 'opening'
-                : parsed.spendingCheckEnabled === true ? 'sending' : 'off',
+              walletProtection: {
+                opening: parsed.biometricsEnabled === true,
+                sending: parsed.spendingCheckEnabled === true,
+              },
               // Screen privacy: off by default. Only an explicitly
               // persisted choice takes effect; missing or undefined
               // means the user never opted in.
@@ -4799,32 +4802,34 @@ export const useWalletStore = defineStore('wallet', {
     // Ask once per user-confirmed operation, before any provider or pending
     // payment record. Automated runs use the rule approved by the owner.
     authorizeSpending(reason = translate('Confirm payment'), details) {
-      return this.walletProtection !== 'sending' || this.verifyWallet(reason, details);
+      return !this.spendingCheckEnabled || this.verifyWallet(reason, details);
     },
 
     authorizeAutoTransfer() {
       return this.authorizeSpending(translate('Confirm Auto-Transfer'));
     },
 
-    async changeWalletProtection(mode, { usePin = false, replacePin = false } = {}) {
-      if (!['off', 'sending', 'opening'].includes(mode)) throw new Error('Invalid protection mode');
+    async changeWalletProtection({ opening, sending }, { usePin = false, replacePin = false } = {}) {
+      if (typeof opening !== 'boolean' || typeof sending !== 'boolean') throw new Error('Invalid protection settings');
       const oldId = this.walletPinId;
-      const wantsPin = mode !== 'off' && usePin;
-      if (mode === this.walletProtection && wantsPin === !!oldId && !replacePin) return true;
+      const enabled = opening || sending;
+      const wantsPin = enabled && usePin;
+      if (opening === this.walletProtection.opening && sending === this.walletProtection.sending
+        && wantsPin === !!oldId && !replacePin) return true;
 
-      const reason = translate('Change wallet protection');
+      const reason = translate(oldId && !wantsPin ? 'Remove BuhoGO PIN' : 'Change wallet protection');
       if (this.protectSecrets && !await this.verifyWallet(reason)) return false;
       let pinId = wantsPin ? oldId : null;
       if (wantsPin && (!oldId || replacePin)) {
         pinId = await requestWalletPin(translate('Create a BuhoGO PIN'));
         if (!pinId) return false;
-      } else if (mode !== 'off' && !wantsPin && (oldId || !this.protectSecrets)) {
+      } else if (enabled && !wantsPin && (oldId || !this.protectSecrets)) {
         if (!await verifyDevice(reason)) return false;
       }
 
       // Never retire the previous PIN before its replacement is durable.
       try {
-        await this.persistState({ requireDurable: true, protection: { mode, pinId } });
+        await this.persistState({ requireDurable: true, protection: { opening, sending, pinId } });
       } catch (error) {
         if (pinId !== oldId) discardWalletPin(pinId);
         throw error;
@@ -4962,7 +4967,7 @@ export const useWalletStore = defineStore('wallet', {
         const wallets = [...listed, ...this._unusableWallets].map((w) => nwcAtRest.toSaved(w));
 
         // Resolve after sealing so a concurrent save cannot restore an older mode.
-        const { mode, pinId } = protection ?? { mode: this.walletProtection, pinId: this.walletPinId };
+        const { opening, sending, pinId } = protection ?? { ...this.walletProtection, pinId: this.walletPinId };
         // Save new format
         const stateToSave = {
           balanceSchemaVersion: BALANCE_SCHEMA_VERSION,
@@ -4978,8 +4983,8 @@ export const useWalletStore = defineStore('wallet', {
           exchangeRatesLastUpdate: this.exchangeRatesLastUpdate,
           exchangeRateTimes: this.exchangeRateTimes,
           hasBackedUp: this.hasBackedUp,
-          biometricsEnabled: mode === 'opening',
-          spendingCheckEnabled: mode === 'sending',
+          biometricsEnabled: opening,
+          spendingCheckEnabled: sending,
           walletPinId: pinId,
           privacyScreenEnabled: this.privacyScreenEnabled,
           // Kiosk
@@ -4995,7 +5000,7 @@ export const useWalletStore = defineStore('wallet', {
           sparkDiscovery: this.sparkDiscovery,
         };
         localStorage.setItem(STORAGE_KEYS.WALLET_STORE, JSON.stringify(stateToSave));
-        if (protection) this.$patch({ walletProtection: mode, walletPinId: pinId });
+        if (protection) this.$patch({ walletProtection: { opening, sending }, walletPinId: pinId });
         this._savedWalletIds = wallets.map((w) => w.id);
         for (const id of admit) addingWallets.delete(id);
 

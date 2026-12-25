@@ -106,9 +106,9 @@ try {
     await page.evaluate(() => window.__audit.app.config.globalProperties.$pinia._s.get('unseenReceipts').commit({ savings: { sats: 2000, count: 1, since: Date.now() } }));
     await page.waitForTimeout(200);
     assert.match(await page.locator('[data-wallet-id="savings"]').textContent(), /Received since you last looked.*2,000/);
-    // Wallet protection shows its current mode and the fallback.
+    // Wallet protection shows its current state and the available methods.
     assert.match(await page.locator('[data-audit="settings-protection"]').innerText(), /Wallet protection\s+Off/);
-    assert.match(await page.locator('.settings-content').innerText(), /screen lock or a BuhoGO PIN/);
+    assert.match(await page.locator('.settings-content').innerText(), /phone lock or a private BuhoGO PIN/);
     await shot(page, `01-settings-${theme}`);
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.waitForTimeout(300);

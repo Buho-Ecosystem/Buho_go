@@ -499,7 +499,7 @@ test('a cancelled or stale spending check never reaches either payment executor'
     const { vm, walletStore, paymentFlow, resets } = readyToConfirm()
     const unlock = deferred()
     let prompts = 0
-    walletStore.walletProtection = 'sending'
+    walletStore.spendingCheckEnabled = true
     walletStore.authorizeSpending = () => { prompts++; return unlock.promise }
     vm.sendSheetCommitGate = true
     const sends = []

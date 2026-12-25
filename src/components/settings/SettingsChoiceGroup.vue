@@ -12,7 +12,6 @@
       v-for="(option, index) in options"
       :key="String(option.value)"
       :label="option.label"
-      :caption="option.caption"
       role="radio"
       :show-chevron="false"
       :aria-checked="String(index === checkedIndex)"
@@ -39,7 +38,7 @@ export default {
   components: { Icon, SettingsSection, SettingsRow },
   props: {
     title: { type: String, required: true },
-    /** [{ value, label, caption? }] */
+    /** [{ value, label }] */
     options: { type: Array, required: true },
     modelValue: { type: [String, Number, Boolean], default: null },
   },

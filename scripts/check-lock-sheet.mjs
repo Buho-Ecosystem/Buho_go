@@ -67,48 +67,55 @@ async function openSettings(theme, locale = 'en-US', width = 390, height = 844) 
 const row = page => page.locator('[data-audit="settings-protection"]');
 const sheet = page => page.locator('.protection-card');
 const saved = page => page.evaluate(() => JSON.parse(localStorage.getItem('buhoGO_wallet_store')));
-async function pick(page, index) {
-  await row(page).click();
-  const options = sheet(page).getByRole('radio');
-  await options.nth(index).click();
-  assert.equal(await options.nth(index).getAttribute('aria-checked'), 'true');
-  await page.waitForTimeout(350);
-}
+const slider = (page, index) => sheet(page).getByRole('switch').nth(index);
+const close = async page => {
+  await sheet(page).getByRole('button', { name: 'Close' }).click();
+  await sheet(page).waitFor({ state: 'detached' });
+};
+const shot = async (page, name, theme) => {
+  await page.waitForTimeout(380);
+  await page.screenshot({ path: output + '/' + name + '-' + theme + '.png' });
+};
 
 try {
   for (const theme of ['light', 'dark']) {
     const page = await openSettings(theme);
-    const save = sheet(page).locator('.form-sheet-primary');
     assert.match(await row(page).innerText(), /Off/);
-    await pick(page, 1);
+    await row(page).click();
+    await shot(page, 'off', theme);
+    await slider(page, 0).click();
+    await sheet(page).getByText('Phone lock').waitFor();
     assert.deepEqual(await page.evaluate(() => window.requests), []);
-    await page.screenshot({ path: output + '/choose-' + theme + '.png' });
-    await save.click();
-    await sheet(page).waitFor({ state: 'detached' });
-    assert.match(await row(page).innerText(), /When sending/);
+    await shot(page, 'method', theme);
+    await sheet(page).getByText('Phone lock').click();
+    await slider(page, 0).waitFor();
+    assert.equal(await slider(page, 0).getAttribute('aria-checked'), 'true');
     assert.equal((await saved(page)).spendingCheckEnabled, true);
     assert.equal((await saved(page)).biometricsEnabled, false);
+    await shot(page, 'choose', theme);
+    await close(page);
+    assert.match(await row(page).innerText(), /When sending/);
     await page.evaluate(() => window.scrollBy(0, 144));
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: output + '/settings-' + theme + '.png' });
+    await shot(page, 'settings', theme);
 
-    await pick(page, 0);
+    await row(page).click();
     await page.evaluate(() => { window.approve = false; });
-    await save.click();
+    await slider(page, 0).click();
     await sheet(page).getByRole('alert').waitFor();
     assert.equal((await saved(page)).spendingCheckEnabled, true);
     await page.evaluate(() => { window.canUnlock = false; });
-    await save.click();
+    await slider(page, 0).click();
     await sheet(page).getByText(/Check your phone/).waitFor();
-    assert.equal(await page.evaluate(() => window.wallet.walletProtection), 'sending');
-    await sheet(page).locator('.sheet-nav-icon').click();
-    await sheet(page).waitFor({ state: 'detached' });
+    assert.equal(await slider(page, 0).getAttribute('aria-checked'), 'true');
     assert.equal(await page.evaluate(() => window.requests.length), 2);
 
     await page.evaluate(() => { window.canUnlock = window.approve = true; });
-    await pick(page, 2);
-    await save.click();
-    await sheet(page).waitFor({ state: 'detached' });
+    await slider(page, 1).click();
+    assert.equal((await saved(page)).biometricsEnabled, true);
+    assert.equal((await saved(page)).spendingCheckEnabled, true);
+    assert.match(await row(page).innerText(), /App & payments/);
+    await slider(page, 0).click();
+    await close(page);
     assert.equal((await saved(page)).biometricsEnabled, true);
     assert.equal((await saved(page)).spendingCheckEnabled, false);
     assert.match(await row(page).innerText(), /When opening/);
@@ -126,9 +133,10 @@ try {
       window.canUnlock = false;
       window.wallet.wallets[0].metadata.hasBackedUp = false;
     });
-    await pick(page, 1);
+    await row(page).click();
+    await slider(page, 0).click();
     assert.match(await save.innerText(), /Check recovery words/);
-    await page.screenshot({ path: output + '/backup-' + theme + '.png' });
+    await shot(page, 'backup', theme);
     await save.click();
     await page.locator('.recovery-card').waitFor();
     await page.locator('.recovery-nav').click();
@@ -144,7 +152,8 @@ try {
     await pin.getByText(/didn’t match/).waitFor();
     await enter('083912');
     await enter('083912');
-    await sheet(page).waitFor({ state: 'detached' });
+    await slider(page, 0).waitFor();
+    await close(page);
     const first = (await saved(page)).walletPinId;
     assert.ok(first);
     assert.equal(JSON.stringify(await saved(page)).includes('083912'), false);
@@ -154,21 +163,27 @@ try {
     await page.screenshot({ path: output + '/pay-' + theme + '.png' });
     await pin.getByText('Forgot your PIN?').click();
     await pin.getByText('Back to PIN').waitFor();
-    await page.screenshot({ path: output + '/help-' + theme + '.png' });
+    await shot(page, 'help', theme);
+    await pin.locator('summary').click();
+    await pin.getByText(/Reconnect linked wallets/).waitFor();
+    await pin.getByText('Back to PIN').click();
+    await pin.getByText('Enter your BuhoGO PIN').waitFor();
+    assert.equal(await pin.locator('.pin-dot-filled').count(), 0);
     await pin.locator('.sheet-nav-icon').click();
     assert.equal(await page.evaluate(() => window.payment), false);
     await row(page).click();
+    await sheet(page).getByText('Verify with').click();
     await sheet(page).getByText('Change PIN').click();
     await enter('083912');
     await pin.getByText('Choose a 6-digit PIN').waitFor();
     await enter('610382');
     await enter('610382');
-    await sheet(page).waitFor({ state: 'detached' });
+    await slider(page, 0).waitFor();
     assert.notEqual((await saved(page)).walletPinId, first);
-    await pick(page, 2);
-    await save.click();
+    await slider(page, 1).click();
     await enter('610382');
-    await sheet(page).waitFor({ state: 'detached' });
+    await pin.waitFor({ state: 'detached' });
+    await close(page);
     await page.evaluate(() => {
       let instance = document.querySelector('.settings-page').__vueParentComponent;
       while (instance && instance.type.name !== 'App') instance = instance.parent;
@@ -179,12 +194,17 @@ try {
     await page.locator('.biometric-lock-btn').click();
     await enter('610382');
     await page.locator('.biometric-lock').waitFor({ state: 'detached' });
-    await pick(page, 0);
-    await save.click();
+    await row(page).click();
+    await slider(page, 1).click();
+    await enter('610382');
+    await pin.waitFor({ state: 'detached' });
+    assert.ok((await saved(page)).walletPinId);
+    await slider(page, 0).click();
     await enter('083912');
     await pin.getByText('Incorrect PIN').waitFor();
     await enter('610382');
-    await sheet(page).waitFor({ state: 'detached' });
+    await pin.waitFor({ state: 'detached' });
+    await close(page);
     assert.ok(!(await saved(page)).walletPinId);
     assert.equal((await saved(page)).spendingCheckEnabled, false);
     assert.deepEqual(await page.evaluate(() => window.requests), []);
@@ -193,11 +213,29 @@ try {
 
   for (const locale of ['de', 'es']) {
     const page = await openSettings('dark', locale, 320, 568);
-    await pick(page, 1);
+    await row(page).click();
+    await slider(page, 0).click();
     assert.ok(await sheet(page).evaluate(el => el.scrollWidth <= el.clientWidth));
-    await sheet(page).locator('.form-sheet-primary').click();
-    await sheet(page).waitFor({ state: 'detached' });
+    await sheet(page).locator('.settings-row').first().click();
+    await slider(page, 0).waitFor();
+    assert.ok(await sheet(page).evaluate(el => el.scrollWidth <= el.clientWidth));
     assert.equal((await saved(page)).spendingCheckEnabled, true);
+    await shot(page, 'choose', locale);
+    // Pick the private method even with a working phone lock.
+    await sheet(page).locator('.settings-row').last().click();
+    await sheet(page).locator('.settings-row').nth(1).click();
+    const pin = page.locator('.wallet-pin');
+    for (const digit of '010203010203') await pin.getByRole('button', { name: digit, exact: true }).click();
+    await slider(page, 0).waitFor();
+    await sheet(page).locator('.sheet-nav-icon').click();
+    await sheet(page).waitFor({ state: 'detached' });
+    await page.evaluate(() => { window.payment = window.wallet.authorizeSpending(); });
+    await pin.locator('.form-sheet-cancel').click();
+    await pin.locator('.recovery-help summary').click();
+    assert.ok(await pin.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await pin.locator('.recovery-help .form-sheet-primary').click();
+    await pin.locator('.sheet-nav-icon').click();
+    assert.equal(await page.evaluate(() => window.payment), false);
     await page.close();
   }
   assert.deepEqual(errors, []);

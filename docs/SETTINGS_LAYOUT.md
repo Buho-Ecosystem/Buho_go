@@ -31,21 +31,22 @@ One grouped list per tab, the way the phone's own Settings reads. A group holds 
 
 ## Wallet protection
 
-Settings and the welcome tour open the same sheet on Android and iOS. An existing App lock becomes **When opening**. An existing unlocked wallet stays **Off**.
+Settings and the welcome tour share two switches on Android and iOS. The first switch opens a choice of phone lock or BuhoGO PIN. Without a phone lock, setup goes straight to the PIN. Switches show the saved state until verification succeeds. Existing App lock users keep **Lock app**. An unlocked wallet stays unlocked.
 
-| Choice | Open or resume | Send | Show words or secret keys |
+| Switches on | Open or resume | Send | Show words or secret keys |
 |---|---|---|---|
-| Off | Open | No extra check | No extra check |
-| When sending | Open | Verify once per payment or batch | Verify |
-| When opening | Verify | No extra check | Verify |
+| Neither | Open | No extra check | No extra check |
+| Confirm payments | Open | Verify once per payment or batch | Verify |
+| Lock app | Verify | No extra check | Verify |
+| Both | Verify | Verify once per payment or batch | Verify |
 
-With **When sending**, changing an Auto-Transfer rule or running it manually requires approval. Scheduled transfers keep running. Receiving money, including claiming an LNURL-withdraw voucher, stays open. Kiosk cashiers keep their existing access.
+With **Confirm payments**, changing an Auto-Transfer rule or running it manually requires approval. Scheduled transfers keep running. Receiving money, including claiming an LNURL-withdraw voucher, stays open. Kiosk cashiers keep their existing access.
 
 Choose the phone screen lock or a six-digit BuhoGO PIN. The PIN works without a phone screen lock and is separate from the kiosk PIN. Changing the method or turning protection off requires the current method. A missing credential leaves the operation locked.
 
 Before creating a PIN, check all outstanding wallet and identity recovery words. Linked wallets, imported keys and wallets set aside need separate backups. **Forgot your PIN?** explains how to restore each wallet on another trusted phone. It cannot reset the PIN or erase data.
 
-This is a local access check. The existing wallet encryption is unchanged. The native credential store holds a salted verifier and retry state. The wallet snapshot holds the mode and a random credential identifier.
+This is a local access check. The existing wallet encryption is unchanged. The native credential store holds a salted verifier and retry state. The wallet snapshot holds the switch settings and a random credential identifier.
 
 ## Security (`pages/SecurityPage.vue`, `components/BackupChoices.vue`)
 

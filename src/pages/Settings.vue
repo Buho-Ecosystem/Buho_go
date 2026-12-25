@@ -181,12 +181,8 @@
           </template>
         </SettingsRow>
         <template #footer>
-          <template v-if="showScreenPrivacyRow">
-            {{ $t("Choose when to use your phone’s screen lock or a BuhoGO PIN. Screen Privacy blocks screenshots, recordings and app previews.") }}
-          </template>
-          <template v-else>
-            {{ $t("Choose when to use Face ID, Touch ID, your iPhone’s passcode or a BuhoGO PIN.") }}
-          </template>
+          {{ $t('Use your phone lock or a private BuhoGO PIN.') }}
+          <template v-if="showScreenPrivacyRow">{{ $t('Screen Privacy blocks screenshots, recordings and previews.') }}</template>
         </template>
       </SettingsSection>
 

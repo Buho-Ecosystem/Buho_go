@@ -85,7 +85,7 @@ try {
   }));
 
   // Lock on: Next asks for the lock first, then the words.
-  await page.evaluate(() => { window.__wallet.walletProtection = 'opening'; });
+  await page.evaluate(() => { window.__wallet.walletProtection = { opening: true, sending: false }; });
   await open();
   await page.getByText('Confirm it’s you', { exact: false }).waitFor();
   await confirmAndNext();
@@ -98,7 +98,7 @@ try {
   await close();
 
   // Lock on, unlock cancelled: nothing is read, no word shown, the intro stays.
-  await page.evaluate(() => { window.__wallet.walletProtection = 'sending'; window.__unlockAnswer = false; window.__unlockRequests = []; window.__phraseReads = 0; });
+  await page.evaluate(() => { window.__wallet.walletProtection = { opening: false, sending: true }; window.__unlockAnswer = false; window.__unlockRequests = []; window.__phraseReads = 0; });
   await open();
   await confirmAndNext();
   await page.locator('.recovery-error').waitFor();
@@ -108,7 +108,7 @@ try {
   await close();
 
   // Lock off: no unlock request, the words follow Next directly.
-  await page.evaluate(() => { window.__wallet.walletProtection = 'off'; window.__unlockAnswer = true; window.__unlockRequests = []; window.__phraseReads = 0; });
+  await page.evaluate(() => { window.__wallet.walletProtection = { opening: false, sending: false }; window.__unlockAnswer = true; window.__unlockRequests = []; window.__phraseReads = 0; });
   await open();
   await page.getByText('On the next page, your recovery phrase will be displayed.', { exact: true }).waitFor();
   await confirmAndNext();

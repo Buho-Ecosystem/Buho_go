@@ -5,31 +5,55 @@
         <button type="button" class="sheet-nav-icon" :aria-label="$t('Cancel')" @click="prompt.finish()">
           <Icon icon="tabler:x" width="20" />
         </button>
-        <h2 id="pin-purpose" class="form-sheet-title">{{ prompt.reason }}</h2>
+        <h2 id="pin-purpose" class="form-sheet-title">{{ help ? $t('Forgot your PIN?') : prompt.reason }}</h2>
       </header>
-      <div class="pin-content">
+      <section v-if="help" class="recovery-help" aria-labelledby="pin-purpose">
+        <h3 ref="helpHeading" tabindex="-1">{{ $t('Recover your wallet') }}</h3>
+        <p>{{ $t('BuhoGO can’t reset your PIN.') }}</p>
+        <ol>
+          <li>
+            <Icon icon="tabler:device-mobile-check" width="23" />
+            <div>
+              <strong>{{ $t('Keep BuhoGO installed') }}</strong>
+              <p>{{ $t('Don’t erase the app’s data.') }}</p>
+            </div>
+          </li>
+          <li>
+            <Icon icon="tabler:device-mobile-plus" width="23" />
+            <div>
+              <strong>{{ $t('Use another trusted phone') }}</strong>
+              <p>{{ $t('More ways to start') }} → {{ $t('Restore from backup') }}</p>
+            </div>
+          </li>
+          <li>
+            <Icon icon="tabler:key" width="23" />
+            <div>
+              <strong>{{ $t('Enter your 12 words') }}</strong>
+              <p>{{ $t('Choose your wallet type and use its recovery words.') }}</p>
+            </div>
+          </li>
+        </ol>
+        <details>
+          <summary>{{ $t('Other wallets, identities or keys?') }}<Icon icon="tabler:chevron-down" width="18" /></summary>
+          <p>{{ $t('Use each wallet’s or identity’s own words. Reconnect linked wallets through their providers and import saved keys separately.') }}</p>
+        </details>
+        <p class="safety-note"><Icon icon="tabler:shield-lock" width="19" />{{ $t('Never share your PIN or recovery words, even with support.') }}</p>
+        <button type="button" class="form-sheet-primary" @click="backToPin">{{ $t('Back to PIN') }}</button>
+      </section>
+      <div v-else class="pin-content">
         <Icon icon="tabler:lock" width="32" class="pin-mark" />
-        <template v-if="help">
-          <h3>{{ $t('Forgot your PIN?') }}</h3>
-          <p>{{ $t('BuhoGO can’t reset your PIN. Keep this app and its data on this phone.') }}</p>
-          <p>{{ $t('On another trusted phone, restore each wallet and identity with its own recovery words. Reconnect linked wallets through their providers.') }}</p>
-          <p>{{ $t('Never share your PIN or recovery words, even with support.') }}</p>
-          <button type="button" class="form-sheet-primary" @click="help = false">{{ $t('Back to PIN') }}</button>
-        </template>
-        <template v-else>
-          <KioskPinPad ref="pad" :digits="6" :title="heading" :subtitle="hint" :disabled="busy || remaining > 0 || unavailable"
-            :error-message="error" @complete="entered" />
-          <button v-if="prompt.id" type="button" class="form-sheet-cancel" :disabled="busy" @click="showHelp">
-            {{ $t('Forgot your PIN?') }}
-          </button>
-        </template>
+        <KioskPinPad ref="pad" :digits="6" :title="heading" :subtitle="hint" :disabled="busy || remaining > 0 || unavailable"
+          :error-message="error" @complete="entered" />
+        <button v-if="prompt.id" ref="helpButton" type="button" class="form-sheet-cancel" :disabled="busy" @click="showHelp">
+          {{ $t('Forgot your PIN?') }}
+        </button>
       </div>
     </div>
   </q-dialog>
 </template>
 
 <script setup>
-import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Icon } from '@iconify/vue'
 import { walletPins } from '../services/walletPin.js'
 import { discardWalletPin, pinPrompt } from '../composables/useWalletPin.js'
@@ -44,6 +68,8 @@ const confirming = ref(false)
 const unavailable = ref(false)
 const error = ref('')
 const help = ref(false)
+const helpHeading = ref(null)
+const helpButton = ref(null)
 const remaining = ref(0)
 let first = ''
 let timer
@@ -68,6 +94,12 @@ function showHelp() {
   pad.value?.reset()
   error.value = ''
   help.value = true
+  nextTick(() => helpHeading.value?.focus())
+}
+
+function backToPin() {
+  help.value = false
+  nextTick(() => helpButton.value?.focus())
 }
 
 function failed() {
@@ -143,13 +175,33 @@ onBeforeUnmount(() => {
 header { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; flex-shrink: 0; }
 .pin-content { width: 100%; max-width: 360px; margin: auto; padding: 16px 0; text-align: center; }
 .pin-mark { color: var(--brand-accent-text); margin-bottom: 16px; }
-h3 { font: 700 21px/1.3 'Manrope', sans-serif; margin: 0 0 16px; }
-p { font-size: 15px; line-height: 1.5; color: var(--text-secondary); }
+.recovery-help { width: 100%; max-width: 380px; margin: auto; padding: 20px 0; }
+.recovery-help h3 { font: 700 22px/1.3 'Manrope', sans-serif; margin: 0; outline: none; }
+.recovery-help ol { display: grid; gap: 20px; list-style: none; margin: 22px 0 0; padding: 0; }
+.recovery-help li, .safety-note { display: flex; align-items: flex-start; gap: 12px; }
+.recovery-help li svg {
+  flex: none; color: var(--brand-accent-text); background: var(--brand-accent-soft);
+  width: 40px; height: 40px; padding: 9px; border-radius: 14px;
+}
+.recovery-help strong { font: 650 16px/1.35 'Manrope', sans-serif; }
+.recovery-help p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; color: var(--text-secondary); }
+.recovery-help details { margin: 16px 0; border-block: 1px solid var(--border-card); }
+.recovery-help summary::-webkit-details-marker { display: none; }
+.recovery-help summary svg { flex: none; }
+.recovery-help details[open] summary svg { transform: rotate(180deg); }
+.recovery-help summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px 0; cursor: pointer; font-weight: 600; color: var(--brand-accent-text); }
+.recovery-help details p { margin: 0 0 14px; }
+.recovery-help .safety-note { margin: 0 0 24px; gap: 8px; }
+.safety-note svg { flex: none; }
 .form-sheet-primary { width: 100%; }
 .form-sheet-cancel { margin-top: 16px; }
 .pin-content :deep(.pin-subtitle) { overflow-wrap: anywhere; color: var(--text-secondary); margin: 6px 0 24px; }
 .pin-content :deep(.pin-dot-filled) { background: var(--brand-accent-text); border-color: var(--brand-accent-text); }
 @media (max-height: 670px) {
+  .recovery-help { padding: 8px 0; }
+  .recovery-help ol { gap: 12px; margin-top: 16px; }
+  .recovery-help details { margin: 10px 0; }
+  .recovery-help .safety-note { margin-bottom: 14px; }
   .pin-mark { display: none; }
   .pin-content :deep(.pin-keypad) { max-width: 260px; }
   .form-sheet-cancel { margin-top: 4px; }

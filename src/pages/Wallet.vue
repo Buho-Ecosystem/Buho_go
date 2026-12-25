@@ -6214,7 +6214,7 @@ export default {
       try {
         // One prompt for Home and contextual payments, including Spark L1.
         // Leave the review intact until the phone approves this exact payment.
-        if (this.walletStore.walletProtection === 'sending') {
+        if (this.walletStore.spendingCheckEnabled) {
           const payment = this.pendingPayment;
           const payer = this.payerWalletId;
           const binding = this.brantaBindingKey;

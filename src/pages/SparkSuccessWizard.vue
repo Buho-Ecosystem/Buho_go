@@ -230,7 +230,7 @@
                 {{ $t('Wallet protection') }}
               </h2>
               <p class="slide-text" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'">
-                {{ $t('We recommend “When sending”. See your balance right away and confirm payments with your phone or a BuhoGO PIN.') }}
+                {{ $t('Turn on “Confirm payments” to check each payment and still see your balance right away.') }}
               </p>
               <q-btn v-if="native" flat no-caps class="wizard-btn-secondary" :label="$t('Choose protection')" @click="showProtection = true" />
               <p v-else class="slide-text">
