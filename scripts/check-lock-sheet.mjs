@@ -146,21 +146,42 @@ async function checkRecovery(page, label) {
   await check('start', 'help');
   await primary.click();
   await check('restore', 'restore');
-  if (['light', 'dark'].includes(label)) {
-    assert.match(await guide.innerText(), /go\.mybuho\.de.*recover\.mybuho\.de.*Spark only/s);
-    assert.match(await guide.innerText(), /More ways to start.*Restore from backup/s);
+  assert.ok(await guide.evaluate(el => el.scrollHeight <= el.clientHeight), 'Restore choices fit without scrolling');
+  const choices = guide.locator('.route-choice');
+  const steps = guide.locator('.steps:visible');
+  assert.equal(await choices.count(), 3);
+  assert.equal(await steps.count(), 0);
+  for (const [index, name] of ['web', 'phone', 'recover'].entries()) {
+    await choices.nth(index).click();
+    assert.equal(await steps.count(), 1);
+    assert.equal(await steps.getAttribute('id'), 'steps-' + name);
+    if (['light', 'dark'].includes(label)) {
+      if (name === 'recover') assert.match(await steps.innerText(), /Spark funds/);
+      else assert.match(await steps.innerText(), /More ways to start.*Restore from backup/s);
+    }
+    assert.ok(await steps.evaluate(el => el.getBoundingClientRect().bottom <= window.innerHeight + 1));
+    await shot(page, name, label);
+    if (name !== 'phone') await steps.locator('button').click();
+    else assert.equal(await steps.locator('button').count(), 0);
   }
-  for (const route of await guide.locator('button.route').all()) await route.click();
   assert.deepEqual(await page.evaluate(() => window.opened), ['https://go.mybuho.de/', 'https://recover.mybuho.de/']);
+  await choices.last().click();
+  assert.equal(await steps.count(), 0);
   await back.click();
   await check('start');
   await secondary.click();
-  await check('missing', 'missing');
+  await guide.locator('#missing-words').waitFor();
+  assert.equal(await secondary.getAttribute('aria-expanded'), 'true');
+  assert.equal(await guide.getAttribute('data-view'), 'start');
+  await shot(page, 'missing', label);
   await guide.locator('summary').click();
   await guide.locator('details[open] p').first().waitFor();
+  await secondary.click();
+  assert.equal(await guide.locator('#missing-words:visible').count(), 0);
   await primary.click();
   await check('restore');
-  await primary.click();
+  assert.equal(await steps.count(), 0);
+  await secondary.click();
   await help.waitFor();
   assert.ok(await help.evaluate(el => document.activeElement === el));
   assert.equal(await page.locator('.pin-dot-filled').count(), 0);

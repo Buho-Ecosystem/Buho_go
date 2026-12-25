@@ -46,7 +46,7 @@ With **Confirm payments**, changing an Auto-Transfer rule or running it manually
 
 Before creating a PIN, check all outstanding wallet and identity recovery words. The full-screen guide explains why the words matter, asks the user to find a private place, then shows the paper label and numbered words. Every word has to be picked in order. **Create my PIN** appears after the last backup is saved. Linked wallets, imported keys and wallets set aside need separate backups.
 
-**Forgot your PIN?** asks about the words checked during setup. The guide shows a blank example and never reads or collects recovery words. Users can restore Spark or Arkade in the [web app](https://go.mybuho.de/) or on another trusted phone. [Buho Recover](https://recover.mybuho.de/) can move Spark funds to another wallet. Someone without their words gets help finding their backup and a reminder to leave the app installed. Opening help never changes the PIN or authorizes a payment.
+**Forgot your PIN?** asks about the words checked during setup. The guide shows a blank example and never reads or collects recovery words. Users can restore Spark or Arkade in the [web app](https://go.mybuho.de/) or on another trusted phone. [Buho Recover](https://recover.mybuho.de/) can move Spark funds to another wallet. Only the selected option shows instructions. **I can’t find them** expands in place with a reminder to preserve the app data and optional help for other backups. Opening help never changes the PIN or authorizes a payment.
 
 This is a local access check. The existing wallet encryption is unchanged. The native credential store holds a salted verifier and retry state. The wallet snapshot holds the switch settings and a random credential identifier.
 
