@@ -790,7 +790,9 @@ export default {
           ? this.$t('That name was just taken. Pick another.')
           : this.$t("Couldn't start the payment. Try again.");
       }
-      if (!invoice) {
+      if (!invoice || !await this.walletStore.authorizeSpending() || !this.modelValue
+        || invoice !== this.invoice || wallet.id !== this.selectedWallet?.id
+        || invoice.pubkey !== this.identity.nostrPubkeyHex) {
         this.busy = false;
         return;
       }

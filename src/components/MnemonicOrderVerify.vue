@@ -13,7 +13,7 @@
         <span>{{ word }}</span>
       </button>
     </div>
-    <p class="recovery-verify-feedback" :class="{ 'recovery-sr-only': !errorMessage }" role="status" aria-live="polite">
+    <p class="recovery-verify-feedback" :class="{ 'recovery-sr-only': !errorMessage && !showProgress, 'word-progress': !errorMessage && showProgress }" role="status" aria-live="polite">
       {{ errorMessage || `${selected.length}/${mnemonic.length}` }}
     </p>
   </div>
@@ -21,7 +21,7 @@
 
 <script setup>
 import { computed, getCurrentInstance, ref, watch } from 'vue';
-const props = defineProps({ mnemonic: { type: Array, required: true }, busy: Boolean });
+const props = defineProps({ mnemonic: { type: Array, required: true }, busy: Boolean, showProgress: Boolean });
 const emit = defineEmits(['complete']);
 const { proxy } = getCurrentInstance();
 const shuffledWords = ref([]);

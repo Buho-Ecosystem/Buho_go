@@ -222,15 +222,19 @@
             </div>
           </q-carousel-slide>
 
-          <!-- 10: App Lock -->
+          <!-- 10: Wallet protection -->
           <q-carousel-slide name="security" class="wizard-slide">
             <div class="slide-content">
               <img src="/Onboarding wizard spark/storyset-fingerprint-bro.svg" class="slide-illustration" alt="" />
               <h2 class="slide-title" :class="$q.dark.isActive ? 'text-white' : 'text-dark'">
-                {{ $t('Keep It Locked') }}
+                {{ $t('Wallet protection') }}
               </h2>
               <p class="slide-text" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'">
-                {{ $t('Protect your app with Face ID, fingerprint, or your phone\'s lock screen. Turn it on in Settings.') }}
+                {{ $t('Turn on “Confirm payments” to check each payment and still see your balance right away.') }}
+              </p>
+              <q-btn v-if="native" flat no-caps class="wizard-btn-secondary" :label="$t('Choose protection')" @click="showProtection = true" />
+              <p v-else class="slide-text">
+                {{ $t('Install BuhoGO on your phone to verify payments or lock the app.') }}
               </p>
             </div>
           </q-carousel-slide>
@@ -382,6 +386,7 @@
         </template>
       </div>
     </div>
+    <WalletProtectionSheet v-model="showProtection" />
   </q-page>
 </template>
 
@@ -397,6 +402,8 @@
  *   ?full=true         — shows all screens immediately (used by Settings "Onboarding Guide")
  */
 
+import { Capacitor } from '@capacitor/core'
+import WalletProtectionSheet from '../components/settings/WalletProtectionSheet.vue'
 import ArkadeLogo from '../components/ArkadeLogo.vue'
 import BackupKeyring from '../components/BackupKeyring.vue'
 import { useNotificationsStore } from '../stores/notifications'
@@ -423,7 +430,7 @@ const ARKADE_FEATURES = [
 
 export default {
   name: 'SparkSuccessWizard',
-  components: { BackupKeyring, ArkadeLogo },
+  components: { BackupKeyring, ArkadeLogo, WalletProtectionSheet },
   setup() {
     return { notifications: useNotificationsStore() }
   },
@@ -432,6 +439,8 @@ export default {
     const isArkadeMode = mode === 'arkade'
     const isSparkMode = mode === 'spark'
     return {
+      native: Capacitor.isNativePlatform(),
+      showProtection: false,
       currentSlide: isArkadeMode ? 'arkade-intro' : (isSparkMode ? 'spark-wallet' : 'send-receive'),
       // Arkade & NWC/LNbits show the full feature tour straight away; Spark
       // gates it behind "Tell me more" unless ?full=true.

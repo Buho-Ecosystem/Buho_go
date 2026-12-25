@@ -171,9 +171,9 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
      * Create or change a wallet's rule and switch it on. Recent activity
      * stays; a pause the app made is lifted, since the person just looked.
      */
-    async saveRule(walletId, { threshold, keep = null, destination, feeSpeed = 'medium' }) {
+    async saveRule(walletId, { threshold, keep = null, destination, feeSpeed = 'medium' }, walletStore) {
       const previous = this.configs[walletId]
-      this.configs[walletId] = normalizeRule({
+      const next = normalizeRule({
         ...previous,
         threshold,
         keep,
@@ -183,26 +183,37 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
         pausedReason: null,
         failureStreak: 0,
       })
+      if (!await walletStore.authorizeAutoTransfer() || previous !== this.configs[walletId]) return false
+      this.configs[walletId] = next
       _lastTriggerTime.delete(walletId)
       await this.persistConfigs()
+      return true
     },
 
-    /** The switch on the rule's page: takes effect at once. */
-    async setEnabled(walletId, enabled) {
+    async setEnabled(walletId, enabled, walletStore) {
       const rule = this.configs[walletId]
-      if (!rule) return
+      if (!rule || !await walletStore.authorizeAutoTransfer() || rule !== this.configs[walletId]) return false
+      await this._applyEnabled(walletId, enabled)
+      return true
+    },
+
+    async _applyEnabled(walletId, enabled) {
+      const rule = this.configs[walletId]
       this.configs[walletId] = { ...rule, enabled, pausedReason: null, failureStreak: enabled ? 0 : rule.failureStreak }
       if (enabled) _lastTriggerTime.delete(walletId)
       await this.persistConfigs()
     },
 
-    async removeConfig(walletId) {
+    async removeConfig(walletId, walletStore) {
+      const rule = this.configs[walletId]
+      if (!rule || !await walletStore.authorizeAutoTransfer() || rule !== this.configs[walletId]) return false
       delete this.configs[walletId]
       _running.delete(walletId)
       _lastTriggerTime.delete(walletId)
       _addressLimits.delete(walletId)
       _reserveWaits.delete(walletId)
       await this.persistConfigs()
+      return true
     },
 
     /**
@@ -243,8 +254,8 @@ export const useAutoWithdrawStore = defineStore('autoWithdraw', {
      */
     async tryNow(walletId, walletStore) {
       const rule = this.configs[walletId]
-      if (!rule) return
-      if (!rule.enabled) await this.setEnabled(walletId, true)
+      if (!rule || !await walletStore.authorizeAutoTransfer() || rule !== this.configs[walletId]) return
+      if (!rule.enabled) await this._applyEnabled(walletId, true)
       _lastTriggerTime.delete(walletId)
       _addressLimits.delete(walletId)
       _reserveWaits.delete(walletId)

@@ -145,29 +145,14 @@
           :inline-value="notificationsSummary"
           @click="showNotificationsSheet = true"
         />
-        <!--
-          App lock. On the web the switch is there so people find it, and
-          opens the Get-the-App dialog; on a phone without any screen lock
-          it is off and says why.
-        -->
         <SettingsRow
           icon="tabler:lock"
           :tile="TILE.slate"
-          :label="$t('App lock')"
-          :caption="isNativeApp && !biometricsAvailable ? $t('No screen lock set on this device') : ''"
-          :interactive="false"
-          data-audit="settings-app-lock"
-        >
-          <template #right>
-            <q-toggle
-              :model-value="isNativeApp && biometricsEnabled"
-              :disable="isNativeApp && !biometricsAvailable"
-              :aria-label="$t('App lock')"
-              @update:model-value="setAppLock"
-              :color="$q.dark.isActive ? 'brand-green' : 'brand-green-dark'"
-            />
-          </template>
-        </SettingsRow>
+          :label="$t('Wallet protection')"
+          :inline-value="$t(protectionLabel(walletStore.walletProtection))"
+          data-audit="settings-protection"
+          @click="openProtection"
+        />
         <!--
           Screen Privacy — Android FLAG_SECURE.
           On native: toggle mirrors the canonical persisted value
@@ -196,12 +181,8 @@
           </template>
         </SettingsRow>
         <template #footer>
-          <template v-if="showScreenPrivacyRow">
-            {{ $t("App lock asks for your face or fingerprint when BuhoGO opens, or for your phone's PIN, pattern or password when neither is set up. Screen Privacy blocks screenshots, screen recordings and app switcher previews.") }}
-          </template>
-          <template v-else>
-            {{ $t("App lock asks for Face ID or Touch ID when BuhoGO opens, or for your iPhone's passcode when neither is set up.") }}
-          </template>
+          {{ $t('Use your phone lock or a private BuhoGO PIN.') }}
+          <template v-if="showScreenPrivacyRow">{{ $t('Screen Privacy blocks screenshots, recordings and previews.') }}</template>
         </template>
       </SettingsSection>
 
@@ -955,14 +936,7 @@
       @verified="onSeedPhraseVerified"
     />
 
-    <!-- App Lock enable: explain what happens before the native prompt -->
-    <BiometricEnableDialog
-      v-model="showBiometricEnableDialog"
-      :biometry-type="pendingBiometryType"
-      @confirmed="onBiometricEnableConfirmed"
-    />
-
-
+    <WalletProtectionSheet v-model="showProtection" />
     <PreferredPaymentWalletSheet v-model="showPaymentWalletSheet" />
     <SettingsHubNav />
   </q-page>
@@ -986,7 +960,7 @@ import {formatAmount} from '../utils/amountFormatting.js'
 import { SELECTABLE_FIAT_CURRENCIES, fiatSymbol, fiatFlag } from '../utils/fiatCurrencies.js'
 import {shareContent} from '../utils/share.js'
 import { toggleThemeWithSweep } from '../utils/themeTransition.js'
-import { isBiometricAvailable } from '../utils/biometric.js'
+import { protectionLabel } from '../utils/biometricCopy.js'
 import { isScreenPrivacySupported } from '../utils/secureScreen.js'
 import { Capacitor } from '@capacitor/core'
 import { loadDismissedWarnings, saveDismissedWarnings } from '../utils/attentionWarnings.js'
@@ -994,7 +968,7 @@ import SparkSeedPhraseDialog from '../components/SparkSeedPhraseDialog.vue'
 import balanceUpdating from '../directives/balanceUpdating.js'
 import ArkadeLogo from '../components/ArkadeLogo.vue'
 import WalletBrandMark from '../components/WalletBrandMark.vue'
-import BiometricEnableDialog from '../components/BiometricEnableDialog.vue'
+import WalletProtectionSheet from '../components/settings/WalletProtectionSheet.vue'
 import LNBitsAddressSheet from '../components/lnbits/LNBitsAddressSheet.vue'
 import ExchangeRateSheet from '../components/settings/ExchangeRateSheet.vue'
 import { walletTypeLabel } from '../utils/walletNames.js'
@@ -1059,7 +1033,7 @@ export default {
     ArkadeLogo,
     WalletBrandMark,
     SparkSeedPhraseDialog,
-    BiometricEnableDialog,
+    WalletProtectionSheet,
     LNBitsAddressSheet,
     ExchangeRateSheet,
     SparkLightningAddressSheet,
@@ -1118,12 +1092,6 @@ export default {
       // New wallet form
       isReconnecting: {},
 
-      // Settings
-      pinEnabled: false,
-      hasPin: false,
-      currentPin: '',
-      newPin: '',
-
       // Exchange rates: the user's own Mempool server (null = the
       // default) and when prices last came in, for the sheet.
       customMempoolUrl: null,
@@ -1154,10 +1122,7 @@ export default {
       typedRemovalInput: '',
       isRemoving: false,
 
-      // Biometrics / App Lock
-      biometricsEnabled: false,
-      biometricsAvailable: false,
-      biometryType: 'none', // 'fingerprint', 'face', 'device-pin', 'multiple', 'none'
+      showProtection: false,
 
       // Screen privacy (Android FLAG_SECURE). True only on Capacitor
       // native. On web / PWA the toggle row still renders (so users
@@ -1175,10 +1140,6 @@ export default {
       getAppDialogMessage: '',
       showTaxReportSheet: false,
       showSupportLog: false,
-
-      // Enable-flow explanation dialog state
-      showBiometricEnableDialog: false,
-      pendingBiometryType: 'none',
 
       // Attention cards the user has dismissed (swipe / X). Persisted so a
       // dismissed reminder doesn't nag again; the quiet "Backup needed" chip
@@ -1429,13 +1390,6 @@ export default {
       return rules.length ? this.$t('Paused') : this.$t('No rules yet');
     },
 
-    isPinValid() {
-      if (!this.hasPin) {
-        return this.newPin.length >= 4;
-      }
-      return this.currentPin.length >= 4 && this.newPin.length >= 4;
-    },
-
     // The server prices come from, as the Settings row shows it.
     mempoolSourceLabel() {
       return mempoolServerLabel(this.customMempoolUrl);
@@ -1471,7 +1425,6 @@ export default {
 
   created() {
     this.initializeStore();
-    this.loadPinState();
     // Load the user's switch, then re-read the OS permission: they may have
     // changed it in system settings since the app started, and this row must
     // never claim more than the OS allows.
@@ -1480,7 +1433,6 @@ export default {
       .catch(() => {});
     this.loadMempoolSettings();
     this.loadLanguagePreference();
-    this.checkBiometricAvailability();
     // Probe whether FLAG_SECURE control is available on this build —
     // gates the visibility of the Screen Privacy toggle row.
     this.screenPrivacySupported = isScreenPrivacySupported();
@@ -1576,7 +1528,6 @@ export default {
       'connectSparkWallet',
       'updateBip177Preference',
       'confirmBackup',
-      'updateBiometricsEnabled',
       'setWalletLightningAddress',
     ]),
 
@@ -1778,21 +1729,13 @@ export default {
       toggleThemeWithSweep(this.$q)
     },
 
-    /**
-     * The App lock switch. On the web no device lock exists, so the switch
-     * says where it does (the Android app) and stays off; on a phone it
-     * runs the usual enable or disable steps.
-     */
-    setAppLock(value) {
-      if (!this.isNativeApp) {
-        if (value) {
-          this.promptForApp(
-            this.$t('Biometric app lock runs on the device and is only available in the BuhoGO Android app. Install it from Google Play to unlock the app with your fingerprint or face.')
-          );
-        }
+    protectionLabel,
+    openProtection() {
+      if (!Capacitor.isNativePlatform()) {
+        this.promptForApp(this.$t('Install BuhoGO on your phone to verify payments or lock the app.'));
         return;
       }
-      this.toggleBiometrics(value);
+      this.showProtection = true;
     },
 
     /**
@@ -1876,48 +1819,6 @@ export default {
 
     formatBalance(balance) {
       return formatAmount(balance, this.useBip177Format)
-    },
-
-    async checkBiometricAvailability() {
-      const { available, biometryType } = await isBiometricAvailable()
-      this.biometricsAvailable = available
-      this.biometryType = biometryType
-      // Sync toggle with store
-      const store = useWalletStore()
-      this.biometricsEnabled = store.biometricsEnabled
-    },
-
-    async toggleBiometrics(value) {
-      if (value) {
-        // Probe availability before showing the explain dialog so we can
-        // tell the user which method will actually be used (fingerprint,
-        // Face ID, device PIN). If nothing is available, bail early with
-        // a plain-language notice. The toggle stays visually OFF (via
-        // the one-way :model-value binding) until the dialog confirms.
-        const { available, biometryType } = await isBiometricAvailable()
-        if (!available) {
-          this.$q.notify({
-            message: this.$t('No screen lock set on this device'),
-            color: 'warning',
-            timeout: 3000
-          })
-          return
-        }
-
-        this.pendingBiometryType = biometryType
-        this.showBiometricEnableDialog = true
-      } else {
-        // Straightforward disable. A follow-up should gate this behind
-        // re-auth so a briefly-unlocked phone can't flip it off with a
-        // single tap (known gap tracked separately).
-        this.biometricsEnabled = false
-        this.updateBiometricsEnabled(false)
-        this.$q.notify({
-          message: this.$t('App lock disabled'),
-          color: 'positive',
-          timeout: 1500
-        })
-      }
     },
 
     /**
@@ -2019,22 +1920,6 @@ export default {
       this.promptForApp(
         this.$t('Learn & Earn is only available in the BuhoGO Android app. Install it from Google Play to complete lessons and earn sats.')
       );
-    },
-
-    /**
-     * Called by BiometricEnableDialog after the user confirmed AND the
-     * native biometric prompt passed. The dialog owns the auth flow; at
-     * this point we just persist the setting and confirm back to the
-     * user that it is now active.
-     */
-    onBiometricEnableConfirmed() {
-      this.biometricsEnabled = true
-      this.updateBiometricsEnabled(true)
-      this.$q.notify({
-        message: this.$t('App lock enabled'),
-        color: 'positive',
-        timeout: 1500
-      })
     },
 
     getWalletAvatarClass(wallet) {
@@ -2269,73 +2154,6 @@ export default {
     openPhraseBackup(walletId) {
       this.showWalletsDialog = false;
       this.$router.push({ path: '/security', query: { open: 'backup', wallet: walletId } });
-    },
-
-    loadPinState() {
-      const pinState = localStorage.getItem('buhoGO_pin_state');
-      if (pinState) {
-        const {enabled, pin} = JSON.parse(pinState);
-        this.pinEnabled = enabled;
-        this.hasPin = !!pin;
-      }
-    },
-
-    handlePinToggle(enabled) {
-      if (enabled && !this.hasPin) {
-        this.newPin = '';
-      } else if (!enabled) {
-        this.$q.dialog({
-          title: this.$t('Disable PIN Protection'),
-          message: this.$t('Are you sure you want to disable PIN protection?'),
-          cancel: true,
-          persistent: true
-        }).onOk(() => {
-          localStorage.removeItem('buhoGO_pin_state');
-          this.hasPin = false;
-          this.currentPin = '';
-          this.newPin = '';
-        }).onCancel(() => {
-          this.pinEnabled = true;
-        });
-      }
-    },
-
-    savePin() {
-      if (!this.hasPin) {
-        localStorage.setItem('buhoGO_pin_state', JSON.stringify({
-          enabled: true,
-          pin: this.newPin
-        }));
-        this.hasPin = true;
-        this.newPin = '';
-        this.$q.notify({
-          type: 'positive',
-          message: this.$t('PIN saved'),
-
-        });
-      } else {
-        const pinState = JSON.parse(localStorage.getItem('buhoGO_pin_state'));
-        if (pinState.pin !== this.currentPin) {
-          this.$q.notify({
-            type: 'negative',
-            message: this.$t('Incorrect PIN'),
-
-          });
-          return;
-        }
-
-        localStorage.setItem('buhoGO_pin_state', JSON.stringify({
-          enabled: true,
-          pin: this.newPin
-        }));
-        this.currentPin = '';
-        this.newPin = '';
-        this.$q.notify({
-          type: 'positive',
-          message: this.$t('PIN updated'),
-
-        });
-      }
     },
 
     loadMempoolSettings() {
@@ -3572,102 +3390,6 @@ export default {
   color: white;
 }
 
-.pin-icon {
-  background: linear-gradient(135deg, #059573, #15DE72);
-  color: white;
-}
-
-/* PIN Dialog Styles */
-.pin-dialog {
-  max-width: 360px;
-  width: 100%;
-}
-
-.pin-inputs-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.pin-field-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.pin-field-label {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  font-weight: 500;
-  padding-left: 4px;
-}
-
-.pin-input-dark {
-  border-radius: 12px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-card);
-  color: #FFF;
-}
-
-.pin-input-dark .q-field__native,
-.pin-input-dark .q-field__input {
-  color: #FFF !important;
-}
-
-.pin-input-dark .q-field__native::placeholder {
-  color: #6B7280 !important;
-}
-
-.pin-input-light {
-  border-radius: 12px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-card);
-  color: var(--text-primary);
-}
-
-.pin-input-light .q-field__native,
-.pin-input-light .q-field__input {
-  color: var(--text-primary) !important;
-}
-
-.pin-input-light .q-field__native::placeholder {
-  color: var(--text-muted) !important;
-}
-
-.pin-input-dark:focus-within {
-  border-color: #059573;
-}
-
-.pin-input-light:focus-within {
-  border-color: #059573;
-}
-
-.pin-input-error {
-  border-color: #EF4444 !important;
-}
-
-.pin-input-field {
-  font-size: 18px;
-  letter-spacing: 0.3em;
-  font-weight: 500;
-  padding: 14px 16px;
-}
-
-.pin-format-hint {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  text-align: center;
-  margin-top: 8px;
-}
-
-.pin-hint {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  text-align: center;
-  line-height: 1.4;
-  margin-top: 12px;
-}
-
 .delete-icon {
   background: linear-gradient(135deg, #EF4444, #DC2626);
   color: white;
@@ -3869,43 +3591,6 @@ export default {
 .dialog_dark :deep(.q-field--outlined.q-field--focused .q-field__control:after),
 .dialog_light :deep(.q-field--outlined.q-field--focused .q-field__control:after) {
   border-color: #15DE72 !important;
-}
-
-/* Change PIN Dialog Intro */
-.pin-change-intro {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 1.25rem;
-  text-align: center;
-}
-
-.pin-change-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.pin-change-icon-dark {
-  background: rgba(21, 222, 114, 0.1);
-  color: #15DE72;
-}
-
-.pin-change-icon-light {
-  background: rgba(5, 149, 115, 0.08);
-  color: #059573;
-}
-
-.pin-change-desc {
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 0;
-  max-width: 280px;
 }
 
 /* Backup Status Badge */

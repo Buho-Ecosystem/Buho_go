@@ -58,6 +58,7 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store 
     ...provider,
   }
   const walletStore = Vue.reactive({
+    authorizeSpending: async () => true,
     activeWalletId: 'wallet', activeWalletType: type, exitingWalletIds: [],
     // The store's tracked send, with the record's id as the wallet's payment key.
     trackedSend: (send, pay) => pay({ key: `key:${send.target.kind}:${send.target.value}:${send.amountSats}`, noteInvoice() {} }),
@@ -224,3 +225,21 @@ test('duplicate contact names keep independent selection and routine progress ic
   assert.deepEqual(['pending', 'sending', 'success'].map(state.progressLabel), ['Waiting…', 'Sending…', 'Sent']);
   for (const status of ['failed', 'skipped', 'unconfirmed']) assert.equal(state.progressLabel(status), null);
 });
+
+test('a batch asks once before any row, keeps the review on cancel and holds the wallet fixed', async ctx => {
+  const h = harness(ctx)
+  await h.review([contact('ann', 'lightning'), contact('bob', 'lightning')], 500)
+  let prompts = 0
+  h.walletStore.authorizeSpending = async () => ++prompts > 1
+  await h.state.startBatch()
+  assert.equal(h.state.step, 3)
+  assert.equal(h.paid('payLightningAddress').length, 0)
+  const pending = h.state.startBatch()
+  h.walletStore.activeWalletId = 'other'
+  await pending
+  assert.equal(h.paid('payLightningAddress').length, 0)
+  h.walletStore.activeWalletId = 'wallet'
+  await quiet(() => h.state.startBatch())
+  assert.equal(prompts, 3)
+  assert.equal(h.paid('payLightningAddress').length, 2)
+})

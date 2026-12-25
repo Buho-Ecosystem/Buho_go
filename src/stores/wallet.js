@@ -1,3 +1,5 @@
+import { requestWalletPin, discardWalletPin } from '../composables/useWalletPin.js';
+import { verifyDevice } from '../utils/biometric.js';
 import { verifyKioskOwner } from '../utils/kioskOwnerRecovery.js';
 import { preferredProfileLightningAddress as preferredProfileAddress } from '../utils/profilePaymentAddress.js';
 import { walletLightningAddress } from '../utils/walletLightningAddress.js';
@@ -72,6 +74,8 @@ export function depositClaimKey(txId, outputIndex) {
 
 /** walletId → the last balance noticeIncomingPayment saw for it this session. */
 const kioskPreferenceSaves = new WeakMap();
+// Do not let two verification flows commit competing credential changes.
+const protectionChanges = new WeakSet();
 const observedBalance = new Map();
 // Shared by page ticks and store refreshes; the newest request owns its result.
 const balanceReads = new Map();
@@ -428,8 +432,8 @@ export const useWalletStore = defineStore('wallet', {
     hasBackedUp: false,
     backupDismissedUntil: null, // timestamp when banner dismissal expires
 
-    // Biometric lock
-    biometricsEnabled: false,
+    walletProtection: { opening: false, sending: false },
+    walletPinId: null,
 
     // Screen-capture protection (Android FLAG_SECURE). Mirrors the
     // value persisted by SecureScreenPlugin's SharedPreferences,
@@ -560,6 +564,16 @@ export const useWalletStore = defineStore('wallet', {
   }),
 
   getters: {
+    // The legacy biometricsEnabled flag controls launch timing only.
+    // Derive a single method for all checks from the active credential.
+    verificationMethod() {
+      if (!this.protectSecrets) return null;
+      return this.walletPinId ? 'pin' : 'device';
+    },
+    biometricsEnabled: state => state.walletProtection.opening,
+    spendingCheckEnabled: state => state.walletProtection.sending,
+    protectSecrets: state => state.walletProtection.opening || state.walletProtection.sending,
+
     /** Catch-up lists newest first; its last observed receipt can be older.
      * Seed Home by known settlement order, using observation order only when
      * either time is unknown or both receipts settled in the same instant. */
@@ -1490,7 +1504,11 @@ export const useWalletStore = defineStore('wallet', {
               exchangeRatesLastUpdate: ratesStillValid ? parsed.exchangeRatesLastUpdate : null,
               exchangeRateTimes: ratesStillValid ? (parsed.exchangeRateTimes || {}) : {},
               hasBackedUp: parsed.hasBackedUp || false,
-              biometricsEnabled: parsed.biometricsEnabled || false,
+              walletPinId: parsed.walletPinId || null,
+              walletProtection: {
+                opening: parsed.biometricsEnabled === true,
+                sending: parsed.spendingCheckEnabled === true,
+              },
               // Screen privacy: off by default. Only an explicitly
               // persisted choice takes effect; missing or undefined
               // means the user never opted in.
@@ -4782,13 +4800,56 @@ export const useWalletStore = defineStore('wallet', {
       this.persistState();
     },
 
-    /**
-     * Update biometric lock preference
-     * @param {boolean} enabled - Enable or disable biometric lock
-     */
-    updateBiometricsEnabled(enabled) {
-      this.biometricsEnabled = enabled;
-      this.persistState();
+    // The selected method is exclusive. A missing PIN credential must never
+    // silently fall back to a phone unlock that the owner did not choose.
+    verifyWallet(reason, details) {
+      if (this.verificationMethod === 'pin') return requestWalletPin(reason, this.walletPinId, details);
+      return this.verificationMethod === 'device' && verifyDevice(reason, details);
+    },
+
+    // Ask once per user-confirmed operation, before any provider or pending
+    // payment record. Automated runs use the rule approved by the owner.
+    authorizeSpending(reason = translate('Confirm payment'), details) {
+      return !this.spendingCheckEnabled || this.verifyWallet(reason, details);
+    },
+
+    authorizeAutoTransfer() {
+      return this.authorizeSpending(translate('Confirm Auto-Transfer'));
+    },
+
+    async changeWalletProtection({ opening, sending }, { method = this.verificationMethod ?? 'device', replacePin = false } = {}) {
+      if (typeof opening !== 'boolean' || typeof sending !== 'boolean'
+        || !['pin', 'device'].includes(method)) throw new Error('Invalid protection settings');
+      if (protectionChanges.has(this)) return false;
+
+      const current = this.verificationMethod;
+      const next = opening || sending ? method : null;
+      if (opening === this.walletProtection.opening && sending === this.walletProtection.sending
+        && next === current && !replacePin) return true;
+
+      protectionChanges.add(this);
+      const oldId = this.walletPinId;
+      let pinId = next === 'pin' ? oldId : null;
+      try {
+        const reason = translate(oldId && next !== 'pin' ? 'Remove BuhoGO PIN' : 'Change wallet protection');
+        if (current && !await this.verifyWallet(reason)) return false;
+        if (next === 'pin' && (!oldId || replacePin)) {
+          pinId = await requestWalletPin(translate('Create a BuhoGO PIN'));
+          if (!pinId) return false;
+        } else if (next === 'device' && current !== 'device') {
+          if (!await verifyDevice(reason)) return false;
+        }
+
+        // Never retire the previous PIN before its replacement is durable.
+        await this.persistState({ requireDurable: true, protection: { opening, sending, pinId } });
+        if (pinId !== oldId) discardWalletPin(oldId);
+        return true;
+      } catch (error) {
+        if (pinId !== oldId) discardWalletPin(pinId);
+        throw error;
+      } finally {
+        protectionChanges.delete(this);
+      }
     },
 
     /**
@@ -4901,7 +4962,7 @@ export const useWalletStore = defineStore('wallet', {
      * names it in `admit` (_saveAddedWallets). A refused or failed save is
      * logged, and thrown with `requireDurable`.
      */
-    async persistState({ requireDurable = false, admit = [] } = {}) {
+    async persistState({ requireDurable = false, admit = [], protection } = {}) {
       try {
         // Every connection string is sealed first (asynchronous, once per
         // string), so that from here the state is read and written in one
@@ -4919,6 +4980,8 @@ export const useWalletStore = defineStore('wallet', {
         const listed = this.wallets.filter((w) => !addingWallets.has(w.id) || admit.includes(w.id));
         const wallets = [...listed, ...this._unusableWallets].map((w) => nwcAtRest.toSaved(w));
 
+        // Resolve after sealing so a concurrent save cannot restore an older mode.
+        const { opening, sending, pinId } = protection ?? { ...this.walletProtection, pinId: this.walletPinId };
         // Save new format
         const stateToSave = {
           balanceSchemaVersion: BALANCE_SCHEMA_VERSION,
@@ -4934,7 +4997,9 @@ export const useWalletStore = defineStore('wallet', {
           exchangeRatesLastUpdate: this.exchangeRatesLastUpdate,
           exchangeRateTimes: this.exchangeRateTimes,
           hasBackedUp: this.hasBackedUp,
-          biometricsEnabled: this.biometricsEnabled,
+          biometricsEnabled: opening,
+          spendingCheckEnabled: sending,
+          walletPinId: pinId,
           privacyScreenEnabled: this.privacyScreenEnabled,
           // Kiosk
           kioskEnabled: this.kioskEnabled,
@@ -4949,6 +5014,7 @@ export const useWalletStore = defineStore('wallet', {
           sparkDiscovery: this.sparkDiscovery,
         };
         localStorage.setItem(STORAGE_KEYS.WALLET_STORE, JSON.stringify(stateToSave));
+        if (protection) this.$patch({ walletProtection: { opening, sending }, walletPinId: pinId });
         this._savedWalletIds = wallets.map((w) => w.id);
         for (const id of admit) addingWallets.delete(id);
 
@@ -5058,6 +5124,7 @@ export const useWalletStore = defineStore('wallet', {
         }
       });
 
+      if (this.walletPinId) discardWalletPin(this.walletPinId);
       this.$reset();
       localStorage.removeItem(STORAGE_KEYS.WALLET_STORE);
       localStorage.removeItem(STORAGE_KEYS.LEGACY_STATE);

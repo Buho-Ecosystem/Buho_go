@@ -53,7 +53,7 @@ try {
     for (const [unlock, bars] of [[false, false], [true, false], [false, true], [true, true]]) {
       await page.evaluate(async ({ on, bars }) => {
         const { useWalletStore } = await import('/src/stores/wallet.js');
-        useWalletStore().biometricsEnabled = on;
+        useWalletStore().walletProtection.opening = on;
         window.__audit.injectSafeAreaBands(bars ? { top: 32, bottom: 48 } : { top: 0, bottom: 0 });
       }, { on: unlock, bars });
       for (const [width, height] of PHONES) {

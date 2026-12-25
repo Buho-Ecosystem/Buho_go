@@ -700,12 +700,13 @@ export default {
       if (!this.canSave || this.saving) return;
       this.saving = true;
       try {
-        await this.autoTransfer.saveRule(this.draft.walletId, {
+        const saved = await this.autoTransfer.saveRule(this.draft.walletId, {
           threshold: this.draft.threshold,
           keep: this.draft.keep,
           destination: this.draft.destination,
           feeSpeed: this.draft.feeSpeed,
-        });
+        }, this.walletStore);
+        if (!saved) return;
         this.$emit('saved', this.draft.walletId);
         this.close();
       } finally {

@@ -92,6 +92,7 @@ function setup({ rule = {}, rates, rateAge, shopType = 'spark', deps } = {}) {
   const shop = { id, type: shopType, name: 'Shop' };
   const savings = { id: 'savings', type: 'spark', name: 'Savings' };
   const walletStore = {
+    authorizeAutoTransfer: async () => true,
     wallets: [shop, savings],
     providers: { [id]: provider },
     walletEpoch: () => 0,
@@ -158,7 +159,7 @@ test('turning the rule off, rebuilding the connection or removing the wallet dur
     const { aw, id, read, sent, walletStore } = setup();
     const run = aw.checkAndExecute(id, 50_000, walletStore);
     await new Promise((r) => setImmediate(r));
-    if (change === 'off') await aw.setEnabled(id, false);
+    if (change === 'off') await aw.setEnabled(id, false, walletStore);
     if (change === 'rebuild') walletStore.providers[id] = { getBalance: async () => ({ balance: 1 }) };
     if (change === 'remove') walletStore.wallets = walletStore.wallets.slice(1);
     read.resolve({ balance: 50_000 });
@@ -366,9 +367,9 @@ test('a wallet that leaves this phone takes its rule along and pauses the rules 
 });
 
 test('saving a rule switches it on and lifts a pause; old saved rules load in today\'s shape', async () => {
-  const { aw, id } = setup();
+  const { aw, id, walletStore } = setup();
   aw.configs[id] = { ...aw.configs[id], enabled: false, pausedReason: 'failures', failureStreak: 5, events: [{ at: 1, outcome: 'failed', reason: 'offline' }] };
-  await aw.saveRule(id, { threshold: { fiat: 200, currency: 'eur' }, keep: null, destination: { kind: 'wallet', walletId: 'savings' } });
+  await aw.saveRule(id, { threshold: { fiat: 200, currency: 'eur' }, keep: null, destination: { kind: 'wallet', walletId: 'savings' } }, walletStore);
   assert.deepEqual(
     [aw.configs[id].enabled, aw.configs[id].pausedReason, aw.configs[id].failureStreak, aw.configs[id].threshold, aw.configs[id].events.length],
     [true, null, 0, { fiat: 200, currency: 'EUR' }, 1],
@@ -612,4 +613,21 @@ test('restart links a legacy unconfirmed event to the saved run without replayin
   assert.equal(restored.configs[id].events[0].outcome, 'unknown');
   restored.settleRun(record, 'settled');
   assert.deepEqual(events(restored, id), [['sent', 1000]]);
+});
+
+test('cancelled owner actions cannot change a rule or pay, scheduled runs stay automatic', async () => {
+  const { aw, id, walletStore, read, sent } = setup();
+  const original = aw.configs[id];
+  let prompts = 0;
+  walletStore.authorizeAutoTransfer = async () => { prompts++; return false; };
+  await aw.saveRule(id, { threshold: { sats: 1 }, destination: { kind: 'wallet', walletId: 'savings' } }, walletStore);
+  await aw.setEnabled(id, false, walletStore);
+  await aw.removeConfig(id, walletStore);
+  await aw.tryNow(id, walletStore);
+  assert.equal(aw.configs[id], original);
+  assert.deepEqual(sent, []);
+  read.resolve({ balance: 20_000 });
+  await aw.checkAndExecute(id, 20_000, walletStore);
+  assert.equal(prompts, 4);
+  assert.deepEqual(sent, [['lightning', LN, 19_800]]);
 });
