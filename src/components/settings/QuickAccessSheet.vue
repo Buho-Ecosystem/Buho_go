@@ -119,7 +119,7 @@ const tilesFooter = computed(() => (tiles.value.canRequest
   : t('To add a tile, swipe down twice from the top of the screen, tap Edit and drag a BuhoGO tile into place.')));
 
 const menuFooter = computed(() => (walletStore.biometricsEnabled
-  ? t('Touch and hold the BuhoGO icon for Scan QR, Receive and Send. While App lock is on, the last person you paid stays out of this menu.')
+  ? t('Touch and hold the BuhoGO icon for Scan QR, Receive and Send. If you verify when opening BuhoGO, the last person you paid stays out of this menu.')
   : t('Touch and hold the BuhoGO icon for Scan QR, Receive, Send and the last person you paid. Drag one onto your Home screen to keep it there.')));
 
 async function refresh() {

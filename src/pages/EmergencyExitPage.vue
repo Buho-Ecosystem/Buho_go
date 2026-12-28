@@ -478,7 +478,10 @@ export default {
     async send() {
       this.sending = true;
       try {
-        await exitDriver().confirmSend(this.walletId);
+        const { walletId, exit } = this;
+        if (!await this.wallet.authorizeSpending() || !this.confirmOpen
+          || walletId !== this.walletId || exit !== this.exit) return;
+        await exitDriver().confirmSend(walletId);
         this.confirmOpen = false;
       } catch (error) {
         this.confirmOpen = false;

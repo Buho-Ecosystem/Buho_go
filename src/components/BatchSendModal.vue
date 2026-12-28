@@ -595,7 +595,7 @@
             unelevated
             no-caps
             class="btn-primary"
-            :disable="!batchCost.ready"
+            :disable="!batchCost.ready || isExecuting"
             @click="startBatch"
           >
             {{ $t('Send {count} payments', { count: selectedContacts.length }) }}
@@ -1400,8 +1400,7 @@ const BATCH_TARGET_FIELD = Object.freeze({ spark: 'sparkAddress', arkade: 'arkad
  * Payments from the active NWC wallet, over its one relay connection: every
  * row of a batch shares it instead of opening its own (#395).
  */
-async function nwcPaymentService(hand = {}) {
-  const walletId = walletStore.activeWalletId
+async function nwcPaymentService(walletId, hand) {
   const nwc = await walletStore.nwcConnection(walletId)
   return new LightningPaymentService(nwc, {
     ...walletStore.nwcPayOptions(walletId),
@@ -1414,6 +1413,7 @@ async function nwcPaymentService(hand = {}) {
 // Methods - Execution
 // ─────────────────────────────────────────────────────────────
 async function startBatch() {
+  if (isExecuting.value || step.value !== 3) return
   // Pre-flight balance check.
   //
   // The step-2 review already disables the "Review" button when the
@@ -1457,13 +1457,10 @@ async function startBatch() {
     return
   }
 
-  step.value = 4
-  isExecuting.value = true
-  isCancelled.value = false
-
-  // Initialize results with correct amount per contact
-  paymentResults.value = selectedContacts.value.map(contact => ({
-    contact,
+  // Keep the reviewed wallet, destinations and amounts for the entire batch.
+  const walletId = walletStore.activeWalletId
+  const rows = selectedContacts.value.map(contact => ({
+    contact: { ...contact },
     amount: getContactAmount(contact),
     // The on-chain quote this row showed on the review, the only one it may pay.
     feeQuote: rowCost(contact).kind === 'exact' ? onchainQuotes.value[quoteKey(contact)].quote : null,
@@ -1472,6 +1469,16 @@ async function startBatch() {
     // LUD-09 message this recipient returned, once the payment settles.
     successAction: null
   }))
+
+  isExecuting.value = true
+  const approved = await walletStore.authorizeSpending(t('Confirm batch payment'))
+  if (!approved || !isVisible.value || step.value !== 3 || walletStore.activeWalletId !== walletId) {
+    isExecuting.value = false
+    return
+  }
+  step.value = 4
+  isCancelled.value = false
+  paymentResults.value = rows
 
   const walletType = getActiveWalletType()
   const provider = walletStore.getActiveProvider()
@@ -1515,7 +1522,7 @@ async function startBatch() {
       // app was in the background or closed mid-batch (services/trackedSend).
       const openSend = describeSend({
         payment: { [BATCH_TARGET_FIELD[addressType]]: address },
-        walletId: walletStore.activeWalletId, walletType, amountSats: result.amount, context: 'batch',
+        walletId, walletType, amountSats: result.amount, context: 'batch',
       })
       const earlier = await walletStore.trackedSend(openSend, async (hand) => {
         // Handle Spark address type (only works with Spark wallet)
@@ -1551,7 +1558,7 @@ async function startBatch() {
             // per-iteration so a mid-batch credential failure self-heals (or
             // surfaces cleanly) rather than every remaining payment throwing
             // "wallet is not connected".
-            const lnbitsProvider = await walletStore.ensureLNBitsConnected()
+            const lnbitsProvider = await walletStore.ensureLNBitsConnected(walletId)
             const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
             action = successAction
             hand.noteInvoice(openSendFactsOf(invoice))
@@ -1559,7 +1566,7 @@ async function startBatch() {
             result.status = 'success'
           } else if (walletType === WALLET_TYPES.ARKADE) {
             // Arkade pays the LN address via a Boltz submarine swap.
-            const arkadeProvider = await walletStore.ensureArkadeConnected()
+            const arkadeProvider = await walletStore.ensureArkadeConnected(walletId)
             const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
             action = successAction
             payment = await arkadeProvider.payInvoice({ invoice })
@@ -1567,7 +1574,7 @@ async function startBatch() {
           } else if (walletType === WALLET_TYPES.NWC) {
             // NWC: pay over the wallet's connection. Its payLightningAddress
             // parses the successAction at its own callback boundary.
-            const lightningService = await nwcPaymentService(hand)
+            const lightningService = await nwcPaymentService(walletId, hand)
             const paymentData = await lightningService.processPaymentInput(address)
             payment = await lightningService.sendPayment(paymentData, result.amount)
             action = payment?.successAction || null
@@ -1618,10 +1625,10 @@ async function startBatch() {
           action = successAction
 
           if (walletType === WALLET_TYPES.NWC) {
-            const lightningService = await nwcPaymentService(hand)
+            const lightningService = await nwcPaymentService(walletId, hand)
             payment = await lightningService.payInvoice(invoice)
           } else if (walletType === WALLET_TYPES.LNBITS) {
-            const lnbitsProvider = await walletStore.ensureLNBitsConnected()
+            const lnbitsProvider = await walletStore.ensureLNBitsConnected(walletId)
             hand.noteInvoice(openSendFactsOf(invoice))
             payment = await lnbitsProvider.payInvoice({ invoice })
           } else {
@@ -1659,7 +1666,7 @@ async function startBatch() {
             amountSats: result.amount,
             successAction: result.successAction,
             source: 'batch',
-            walletId: walletStore.activeWalletId || null,
+            walletId,
           })
         } catch (metaError) {
           console.warn('Batch send metadata link failed:', metaError)
@@ -1702,9 +1709,7 @@ async function startBatch() {
   }
 
   // Refresh wallet balance
-  if (walletStore.activeWalletId) {
-    walletStore.refreshWalletData(walletStore.activeWalletId)
-  }
+  if (walletId) walletStore.refreshWalletData(walletId)
 }
 
 function cancelBatch() {

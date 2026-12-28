@@ -820,6 +820,13 @@ export default {
         if (await this.probeSettled()) return;
       }
 
+      const invoice = this.invoice;
+      if (!await this.walletStore.authorizeSpending() || !this.open || this.paid
+        || invoice !== this.invoice || wallet.id !== this.selectedWalletId) {
+        this.actionInflight = false;
+        return;
+      }
+
       // Record the attempt BEFORE handing the invoice to the wallet. From this
       // moment the order can no longer be discarded, so dismissing the sheet
       // mid-send, or the app dying mid-send, cannot delete the keys that would

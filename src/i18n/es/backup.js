@@ -6,7 +6,7 @@ export default {
     "walletTitle": "Copia de seguridad de la cartera",
     "identityTitle": "Copia de seguridad de la identidad",
     "intro": "Vamos a guardar tu frase de recuperación.",
-    "revealWithUnlock": "En la siguiente página se mostrará tu frase de recuperación después de verificar tus datos biométricos.",
+    "revealWithUnlock": "Confirma tu identidad para ver tus palabras de recuperación.",
     "reveal": "En la siguiente página se mostrará tu frase de recuperación.",
     "keepWallet": "Anótala y guárdala en un lugar seguro. Es la llave de tus fondos, no la pierdas.",
     "keepIdentity": "Anótala y guárdala en un lugar seguro. Es la llave de tu identidad, no la pierdas.",

@@ -43,6 +43,7 @@
 .recovery-acknowledgement input:disabled + .recovery-consent-track { opacity: .5; }
 .recovery-primary.disabled { opacity: 1 !important; background: var(--bg-input); color: var(--text-muted); }
 .recovery-error, .recovery-verify-feedback { color: var(--text-primary); background: var(--color-warn-soft); padding: 12px; border-radius: 10px; margin: 16px 0 0; font-size: 14px; line-height: 1.45; }
+.recovery-verify-feedback.word-progress { color: var(--text-secondary); background: transparent; padding: 0; font-weight: 650; }
 .word-chip { cursor: pointer; }
 .word-chip:disabled { cursor: default; opacity: 1; }
 .word-chip.chip-selected { background: var(--brand-accent); color: #061c12; }

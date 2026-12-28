@@ -20,7 +20,6 @@ import { getCurrentInstance, onBeforeUnmount, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import { useIdentityStore } from '../../stores/identity';
 import { useWalletStore } from '../../stores/wallet';
-import { isBiometricAvailable, authenticate } from '../../utils/biometric';
 import { copySensitive } from '../../utils/sensitiveClipboard';
 
 // The key to copy: a derived `account`, or an imported identity's `externalId`.
@@ -54,13 +53,9 @@ async function copyKey() {
     // authentication and identity checks have completed.
     await copySensitive(async () => {
       assertCurrent();
-      if (wallet.biometricsEnabled) {
-        const { available } = await isBiometricAvailable();
-        assertCurrent();
-        if (available && !await authenticate({ reason: t('Copy secret key'), title: 'BuhoGO', subtitle: props.name, useFallback: true })) {
-          failureMessage = 'Unlock was not completed. Try again when you are ready.';
-          throw new Error('Authentication cancelled');
-        }
+      if (wallet.protectSecrets && !await wallet.verifyWallet(t('Copy secret key'))) {
+        failureMessage = 'Unlock was not completed. Try again when you are ready.';
+        throw new Error('Authentication cancelled');
       }
       assertCurrent();
       // Only a local reference: never render or cache nsec in component/store state.

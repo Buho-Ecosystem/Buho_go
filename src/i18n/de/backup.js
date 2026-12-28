@@ -6,7 +6,7 @@ export default {
     "walletTitle": "Backup Wallet",
     "identityTitle": "Backup Identität",
     "intro": "Lass uns deine Wiederherstellungsphrase sichern.",
-    "revealWithUnlock": "Auf der nächsten Seite wird dir nach der Überprüfung deiner biometrischen Daten deine Wiederherstellungsphrase angezeigt.",
+    "revealWithUnlock": "Bestätige deine Identität, um deine Wiederherstellungswörter zu sehen.",
     "reveal": "Auf der nächsten Seite wird dir deine Wiederherstellungsphrase angezeigt.",
     "keepWallet": "Notiere es und bewahren es sicher auf. Dies ist der Schlüssel zu deinem Guthaben, verliere ihn nicht.",
     "keepIdentity": "Notiere es und bewahren es sicher auf. Dies ist der Schlüssel zu deiner Identität, verliere ihn nicht.",

@@ -392,7 +392,7 @@
                 color="positive"
                 :disable="busy"
                 :aria-label="$t('Auto-Transfer')"
-                @update:model-value="value => run(() => autoTransfer.setEnabled(walletStore.kioskWalletId, value))"
+                @update:model-value="value => run(() => autoTransfer.setEnabled(walletStore.kioskWalletId, value, walletStore))"
               />
             </template>
           </IdentityRow>

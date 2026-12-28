@@ -467,7 +467,7 @@
       :is-sending="isSendingPayment"
       :status-message="nwcSendWaiting ? $t('Waiting for your wallet app…') : ''"
       :is-complete="sendDidSucceed"
-      :commit-gate="sendSheetCommitGate"
+      :commit-gate="sendSheetCommitGate && !verifyingPayment"
       :takeover="brantaTampered"
       :title="paymentIntent?.context === 'kiosk-withdraw' ? $t('Withdraw') : ''"
       :extras-have-total="isSparkL1Payment"
@@ -909,6 +909,7 @@ export default {
       preparationSlow: false,
       walletPreferenceError: '',
       brantaConfirming: false,
+      verifyingPayment: false,
       // Why a send came back for another look (returnToReview); one line on the sheet.
       reviewNotice: '',
       defaultWalletCandidate: null,
@@ -6190,7 +6191,7 @@ export default {
      * thumb so the user can try again without dismissing the sheet.
      */
     async onSendSheetConfirm({ amountSats, comment, payout = null, fee = null }) {
-      if (this.isEstimatingFee || this.brantaConfirming || this.pendingPayment?.brantaMismatch) return;
+      if (this.sendInFlight() || this.isEstimatingFee || this.pendingPayment?.brantaMismatch) return;
       if (this.paymentOnly && (this.preparationState !== 'ready' || !this.isContextualAttemptCurrent() || !this.paymentSheetWalletCanPay || this.isSendingPayment)) return;
       if (this.pendingPayment) {
         this.reviewNotice = '';
@@ -6211,6 +6212,29 @@ export default {
       // and whether or not this page is still there (stores/paymentFlow.js).
       const sendEnded = this.paymentFlow.beginSend();
       try {
+        // One prompt for Home and contextual payments, including Spark L1.
+        // Leave the review intact until the phone approves this exact payment.
+        if (this.walletStore.spendingCheckEnabled) {
+          const payment = this.pendingPayment;
+          const payer = this.payerWalletId;
+          const binding = this.brantaBindingKey;
+          const quote = this.isSparkL1Payment ? this.l1Fee : this.currentArkadeFeeQuote;
+          this.verifyingPayment = true;
+          const recipient = this.paymentSheetProps?.recipient?.name;
+          const wallet = this.getSendingWallet()?.name;
+          const details = recipient && wallet ? this.$t('{amount} to {recipient} from {wallet}', {
+            amount: payout ? formatFiatAmount(payout.amount, payout.code) : this.formatAmountInline(amountSats),
+            recipient, wallet,
+          }) : '';
+          const approved = await this.walletStore.authorizeSpending(this.$t('Confirm payment'), details);
+          this.verifyingPayment = false;
+          if (!approved || this._paymentDisposed || payment !== this.pendingPayment
+            || payer !== this.payerWalletId || binding !== this.brantaBindingKey
+            || quote !== (this.isSparkL1Payment ? this.l1Fee : this.currentArkadeFeeQuote)
+            || !this.sendSheetCommitGate || !this.showSendSheet) {
+            return this.returnToReview();
+          }
+        }
         // Spark on-chain rides its own submit lifecycle (withdrawal request
         // + background monitor), not the instant-payment pipeline.
         if (this.isSparkL1Payment) {
@@ -6238,6 +6262,7 @@ export default {
           this.$refs.sendSheetRef?.resetSlide();
         }
       } finally {
+        this.verifyingPayment = false;
         this._sendConfirming = false;
         sendEnded();
         // Validation/PIN may return before the executor ever marks itself busy.

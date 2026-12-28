@@ -29,7 +29,6 @@ function harness() {
   let inClick = false;
   const h = {
     writes: [], requests: 0, accounts: [], authCalls: 0,
-    available: async () => ({ available: true }),
     authenticate: async () => true,
     reveal: async () => ({ nsec: 'dummy secret' }),
     denyClipboard: false,
@@ -39,7 +38,10 @@ function harness() {
     h.accounts.push(account);
     return h.reveal(account);
   } });
-  const wallet = Vue.reactive({ biometricsEnabled: false });
+  const wallet = Vue.reactive({
+    protectSecrets: false,
+    verifyWallet: (...args) => { h.authCalls++; return h.authenticate(...args); },
+  });
   globalThis.ClipboardItem = class { constructor(data) { this.content = data['text/plain']; } };
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: {
     write([item]) {
@@ -57,10 +59,6 @@ function harness() {
     vue: Vue, '@iconify/vue': { Icon: {} },
     '../../stores/identity': { useIdentityStore: () => identity },
     '../../stores/wallet': { useWalletStore: () => wallet },
-    '../../utils/biometric': {
-      isBiometricAvailable: () => h.available(),
-      authenticate: (...args) => { h.authCalls++; return h.authenticate(...args); },
-    },
     '../../utils/sensitiveClipboard': { copySensitive },
   };
   const module = { exports: {} };
@@ -125,7 +123,7 @@ await test('double-clicking while key access is pending starts only one copy', a
 });
 
 await test('authentication cancellation prevents key access and permits retry', async h => {
-  h.wallet.biometricsEnabled = true;
+  h.wallet.protectSecrets = true;
   h.authenticate = async () => false;
   await h.click();
   assert.deepEqual(h.accounts, []);
@@ -180,7 +178,7 @@ for (const [name, invalidate] of Object.entries({
 
 await test('closing during authentication prevents subsequent key access', async h => {
   const auth = deferred();
-  h.wallet.biometricsEnabled = true;
+  h.wallet.protectSecrets = true;
   h.authenticate = () => auth.promise;
   const copy = h.click();
   await settle();
@@ -190,19 +188,6 @@ await test('closing during authentication prevents subsequent key access', async
   await copy;
   assert.deepEqual(h.accounts, []);
   assert.deepEqual(h.writes, []);
-});
-
-await test('closing during availability probe prevents an obsolete unlock prompt', async h => {
-  const availability = deferred();
-  h.wallet.biometricsEnabled = true;
-  h.available = () => availability.promise;
-  const copy = h.click();
-  await settle();
-  h.props.modelValue = false;
-  availability.resolve({ available: true });
-  await copy;
-  assert.equal(h.authCalls, 0);
-  assert.deepEqual(h.accounts, []);
 });
 
 await test('a late clipboard acknowledgment cannot mark a different account copied', async h => {

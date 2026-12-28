@@ -7,11 +7,14 @@
   it differs; the owner applies it.
 -->
 <template>
-  <SettingsSection :title="title" role="radiogroup" :aria-label="title">
+  <SettingsSection :title="hideTitle ? '' : title" role="radiogroup" :aria-label="title">
     <SettingsRow
       v-for="(option, index) in options"
       :key="String(option.value)"
       :label="option.label"
+      :caption="option.caption"
+      :icon="option.icon"
+      :tile="option.tile"
       role="radio"
       :show-chevron="false"
       :aria-checked="String(index === checkedIndex)"
@@ -20,7 +23,9 @@
       @keydown="onKeydown($event, index)"
     >
       <template #right>
-        <Icon v-if="index === checkedIndex" icon="tabler:check" width="20" height="20" class="settings-choice-check" />
+        <slot name="indicator" :checked="index === checkedIndex">
+          <Icon v-if="index === checkedIndex" icon="tabler:check" width="20" height="20" class="settings-choice-check" />
+        </slot>
       </template>
     </SettingsRow>
   </SettingsSection>
@@ -38,7 +43,8 @@ export default {
   components: { Icon, SettingsSection, SettingsRow },
   props: {
     title: { type: String, required: true },
-    /** [{ value, label }] */
+    hideTitle: Boolean,
+    /** [{ value, label, caption?, icon?, tile? }] */
     options: { type: Array, required: true },
     modelValue: { type: [String, Number, Boolean], default: null },
   },

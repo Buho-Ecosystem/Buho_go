@@ -610,10 +610,10 @@ for (const [kind, add] of [
 
 test('nothing is saved before the saved state is loaded, not even settings on a device without wallets', async () => {
   for (const wallets of [[], [await savedSpark('B', 1, { group: null })]]) {
-    const h = reloaded(wallets, { deps: { '../utils/secureScreen': { isScreenPrivacyEnabled: async () => true } } });
+    const h = reloaded(wallets, { deps: { '../utils/secureScreen': { isScreenPrivacyEnabled: async () => true }, '../utils/biometric.js': { verifyDevice: async () => true } } });
     h.store.updateBip177Preference(true);
     h.store.setBalanceHidden(false);
-    h.store.updateBiometricsEnabled(false);
+    await assert.rejects(() => h.store.changeWalletProtection({ opening: false, sending: true }), { code: 'WALLET_STATE_UNAVAILABLE' });
     await h.store.syncPrivacyScreenFromNative();
     await h.store.persistState();
     await tick();
@@ -1321,4 +1321,122 @@ test('a Drive restore that could not add its wallets says why', () => {
     failed: [{ label: 'spark', reason: 'not loaded', code: 'WALLET_STATE_UNAVAILABLE' }, { label: 'Alby', reason: 'not loaded', code: 'WALLET_STATE_UNAVAILABLE' }],
   });
   assert.equal(summary, `Restored: Nostr identity · Could not restore: Spark wallet, Alby. ${WALLET_STATE_COPY.WALLET_STATE_UNAVAILABLE}`);
+});
+
+test('wallet protection migrates the old lock and protects secrets in both modes', async () => {
+  let prompts = 0;
+  let approved = false;
+  const deps = { '../utils/biometric.js': { verifyDevice: async () => { prompts++; return approved; } } };
+  const h = reloaded([], { deps });
+  await h.store.initialize();
+  assert.deepEqual({ ...h.store.walletProtection }, { opening: true, sending: false });
+  assert.equal(h.store.protectSecrets, true);
+  assert.equal(await h.store.authorizeSpending(), true);
+  assert.equal(prompts, 0);
+  assert.equal(await h.store.changeWalletProtection({ opening: false, sending: false }), false);
+  assert.equal(h.store.biometricsEnabled, true);
+  approved = true;
+  await h.store.changeWalletProtection({ opening: false, sending: true });
+  const next = reloaded([], { state: h.saved(), deps });
+  await next.store.initialize();
+  assert.equal(next.store.biometricsEnabled, false);
+  assert.equal(next.store.protectSecrets, true);
+  approved = false;
+  assert.equal(await next.store.authorizeSpending(), false);
+  assert.equal(prompts, 3);
+  approved = true;
+  await next.store.changeWalletProtection({ opening: false, sending: false });
+  assert.equal(next.store.protectSecrets, false);
+  assert.equal(await next.store.authorizeSpending(), true);
+  assert.equal(prompts, 4);
+  await next.store.changeWalletProtection({ opening: true, sending: true });
+  const both = reloaded([], { state: next.saved(), deps });
+  await both.store.initialize();
+  assert.equal(both.store.biometricsEnabled, true);
+  approved = false;
+  assert.equal(await both.store.authorizeSpending(), false);
+  assert.equal(await both.store.changeWalletProtection({ opening: false, sending: true }), false);
+  assert.equal(both.store.biometricsEnabled, true);
+});
+
+test('changing a PIN requires the old PIN, and a failed save keeps the old credential', async () => {
+  const retired = [];
+  let approved = false;
+  const deps = {
+    '../composables/useWalletPin.js': {
+      requestWalletPin: async (_reason, id) => id ? approved : 'replacement',
+      discardWalletPin: id => { if (id) retired.push(id); },
+    },
+    '../utils/biometric.js': { verifyDevice: () => assert.fail('no device fallback') },
+  };
+  const h = reloaded([], { state: { spendingCheckEnabled: true, walletPinId: 'original' }, deps });
+  await h.store.initialize();
+  assert.equal(await h.store.authorizeSpending(), false);
+  assert.equal(await h.store.changeWalletProtection({ opening: false, sending: false }), false);
+  assert.equal(await h.store.changeWalletProtection({ opening: true, sending: false }), false);
+  assert.deepEqual(retired, []);
+  approved = true;
+  const pin = { method: 'pin', replacePin: true };
+  const write = h.local.setItem;
+  h.local.setItem = () => { throw new Error('disk full'); };
+  await assert.rejects(h.store.changeWalletProtection({ opening: false, sending: true }, pin), /disk full/);
+  assert.equal(h.store.walletPinId, 'original');
+  assert.deepEqual(retired, ['replacement']);
+  h.local.setItem = write;
+  await h.store.changeWalletProtection({ opening: false, sending: true }, pin);
+  assert.deepEqual(retired, ['replacement', 'original']);
+  assert.equal(h.saved().walletPinId, 'replacement');
+});
+
+test('both switches share one method across cancellation, replacement and restart', async () => {
+  const calls = [];
+  let deviceApproved = true;
+  let pinApproved = true;
+  const deps = {
+    '../composables/useWalletPin.js': {
+      requestWalletPin: async (_reason, id) => {
+        calls.push(id ? 'pin' : 'create');
+        return id ? pinApproved : 'new-pin';
+      },
+      discardWalletPin: id => { if (id) calls.push('remove'); },
+    },
+    '../utils/biometric.js': {
+      verifyDevice: async () => { calls.push('device'); return deviceApproved; },
+    },
+  };
+  const both = { opening: true, sending: true };
+  const h = reloaded([], { deps });
+  await h.store.initialize();
+  assert.equal(h.store.verificationMethod, 'device');
+  await assert.rejects(h.store.changeWalletProtection(both, { method: ['device', 'pin'] }), /Invalid protection settings/);
+  const switching = h.store.changeWalletProtection(both, { method: 'pin' });
+  assert.equal(await h.store.changeWalletProtection(both, { method: 'device' }), false);
+  assert.equal(await switching, true);
+  assert.deepEqual(calls.splice(0), ['device', 'create']);
+
+  const next = reloaded([], { state: h.saved(), deps });
+  await next.store.initialize();
+  assert.equal(next.store.verificationMethod, 'pin');
+  pinApproved = false;
+  assert.equal(await next.store.verifyWallet('Open'), false);
+  assert.equal(await next.store.authorizeSpending(), false);
+  assert.equal(await next.store.changeWalletProtection(both, { method: 'device' }), false);
+  assert.deepEqual(calls.splice(0), ['pin', 'pin', 'pin']);
+  pinApproved = true;
+  deviceApproved = false;
+  assert.equal(await next.store.changeWalletProtection(both, { method: 'device' }), false);
+  assert.equal(next.saved().walletPinId, 'new-pin');
+  assert.equal(next.store.verificationMethod, 'pin');
+  assert.deepEqual(calls.splice(0), ['pin', 'device']);
+
+  deviceApproved = true;
+  assert.equal(await next.store.changeWalletProtection(both, { method: 'device' }), true);
+  assert.deepEqual(calls.splice(0), ['pin', 'device', 'remove']);
+  const phone = reloaded([], { state: next.saved(), deps });
+  await phone.store.initialize();
+  assert.equal(phone.store.walletPinId, null);
+  assert.equal(phone.store.verificationMethod, 'device');
+  assert.equal(await phone.store.verifyWallet('Open'), true);
+  assert.equal(await phone.store.authorizeSpending(), true);
+  assert.deepEqual(calls, ['device', 'device']);
 });

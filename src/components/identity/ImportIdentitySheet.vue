@@ -131,7 +131,6 @@ import { parseSecretKeyInput } from '../../utils/externalIdentity.js';
 import { npubFromHex } from '../../utils/identityCrypto.js';
 import { hasExtensionSigner, extensionSigner, pairBunker, closeBunker } from '../../services/identitySigners.js';
 import { readClipboardCrossPlatform, writeClipboardCrossPlatform } from '../../utils/shopClipboard.js';
-import { isBiometricAvailable, authenticate } from '../../utils/biometric';
 import { fetchProfiles, parseProfileContent } from '../../utils/nostrFetch.js';
 import { ownUsernameFrom } from '../../services/nip05.js';
 
@@ -254,11 +253,9 @@ async function useSecretKey() {
       : t("This doesn't look like a secret key.");
     return;
   }
-  // The key is stored only after the person confirms it is them, and the
-  // device unlock (when App Lock is on) has passed.
-  if (wallet.biometricsEnabled) {
-    const { available } = await isBiometricAvailable();
-    if (available && !await authenticate({ reason: t('Store your secret key'), title: 'BuhoGO', useFallback: true })) {
+  if (wallet.protectSecrets) {
+    const current = attempt;
+    if (!await wallet.verifyWallet(t('Store your secret key')) || current !== attempt) {
       parsed.secretKey.fill(0);
       secretProblem.value = t('Unlock was not completed. Try again when you are ready.');
       return;

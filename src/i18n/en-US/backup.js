@@ -6,7 +6,7 @@ export default {
     "walletTitle": "Backup Wallet",
     "identityTitle": "Backup Identity",
     "intro": "Let’s back up your recovery phrase.",
-    "revealWithUnlock": "On the next page, your recovery phrase will be displayed after verifying your biometric data.",
+    "revealWithUnlock": "Confirm it’s you to see your recovery words.",
     "reveal": "On the next page, your recovery phrase will be displayed.",
     "keepWallet": "Write it down and keep it safe. This is the key to your funds, don’t lose it.",
     "keepIdentity": "Write it down and keep it safe. This is the key to your identity, don’t lose it.",

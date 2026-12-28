@@ -625,7 +625,11 @@ async function doTransfer() {
   state.isTransferring = true;
   try {
     const amount = amountSats();
-    const result = await store.transferBetweenWallets(state.fromWallet.id, state.toWallet.id, amount);
+    const from = state.fromWallet.id;
+    const to = state.toWallet.id;
+    if (!await store.authorizeSpending(t('Confirm transfer')) || !isVisible.value
+      || state.fromWallet?.id !== from || state.toWallet?.id !== to || amount !== amountSats()) return;
+    const result = await store.transferBetweenWallets(from, to, amount);
     state.transactionId = result.transactionId;
     // The finished transfer's own figures, not the field's: the amount that
     // was moved and, only when the paying wallet reports one, the fee paid.

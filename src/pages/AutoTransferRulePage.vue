@@ -211,7 +211,7 @@ export default {
   },
   methods: {
     setEnabled(on) {
-      this.autoTransfer.setEnabled(this.walletId, on);
+      this.autoTransfer.setEnabled(this.walletId, on, this.walletStore);
     },
     async tryAgain() {
       if (this.trying || !this.attention?.canRetry) return;
@@ -236,7 +236,7 @@ export default {
         class: this.$q.dark.isActive ? 'card_dark_style' : 'card_light_style',
         dark: this.$q.dark.isActive,
       }).onOk(async () => {
-        await this.autoTransfer.removeConfig(this.walletId);
+        if (!await this.autoTransfer.removeConfig(this.walletId, this.walletStore)) return;
         this.$router.replace('/auto-transfer');
       });
     },
