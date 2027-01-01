@@ -57,6 +57,7 @@ How each feature works and the rules that keep it right, written for developers 
 | [Launch](LAUNCH.md) | From tapping the icon to holding the wallet |
 | [Settings and Security as grouped lists](SETTINGS_LAYOUT.md) | Where every setting sits, the wallet rows and pages, the Security tab |
 | [Quick access](QUICK_ACCESS.md) | Quick Settings tiles and Home screen shortcuts that open one screen |
+| [Share BuhoGO](SHARE_BUHOGO.md) | The QR code and its page, and sending the app to a phone nearby without internet |
 | [App updates](APP_UPDATES.md) | How native builds find and offer updates |
 | [Toasts](TOAST_INTERACTIONS.md) | When the app speaks up, and how |
 
