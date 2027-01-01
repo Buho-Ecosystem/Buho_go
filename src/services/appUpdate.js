@@ -14,6 +14,9 @@ export const DEFAULT_UPDATE_URLS = Object.freeze({
   apk: 'https://github.com/Buho-Ecosystem/Buho_go/releases/latest',
 })
 
+/** Signs the app on Zapstore and GitHub. Google Play signs what it delivers with a certificate of its own. */
+export const OWN_CERTIFICATE = '26c782ae11b155d6279cb672908b0df6f85a6fb5a92d3788b15b51bf28d9c7ec'
+
 const ALLOWED_UPDATE_HOSTS = Object.freeze({
   play: new Set(['play.google.com']),
   zapstore: new Set(['zapstore.dev']),
@@ -246,7 +249,17 @@ export function localizedReleaseNotes(release, locale = 'en-US') {
     || []
 }
 
-export function selectAndroidChannel(installSource, preferredChannel = '') {
+/**
+ * Where this copy gets its updates. The certificate comes first: Android only
+ * updates an app with the same one, and a copy a friend handed over was
+ * installed by neither store. Only Google Play can update what it signed.
+ *
+ * @param {string | null} installSource     the app that installed this copy
+ * @param {string} [preferredChannel]       set at build time, '' when not
+ * @param {string | null} [certificate]     SHA-256, lower-case hex; empty when unknown
+ */
+export function selectAndroidChannel(installSource, preferredChannel = '', certificate = '') {
+  if (certificate && certificate !== OWN_CERTIFICATE) return 'play'
   if (UPDATE_CHANNELS.includes(preferredChannel) && !['web', 'ios'].includes(preferredChannel)) {
     return preferredChannel
   }
