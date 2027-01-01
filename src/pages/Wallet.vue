@@ -431,8 +431,9 @@
       @transfer-complete="onTransferComplete"
     />
 
-    <!-- Full-screen menu: settings / profile / spend / address book / about -->
-    <MenuOverlay v-model="showMenu" />
+    <!-- Full-screen menu: settings / profile / spend / address book / share / about -->
+    <MenuOverlay v-model="showMenu" @share-app="showShareApp = true" />
+    <ShareAppSheet v-model="showShareApp" />
 
     <!-- Batch Send Modal -->
     <BatchSendModal
@@ -762,6 +763,7 @@ import {describeL1WithdrawError} from '../utils/l1WithdrawErrors.js';
 import {parseBip21, bip21AmountToSats} from '../utils/bip21.js';
 import InternalTransferModal from '../components/InternalTransferModal.vue';
 import MenuOverlay from '../components/MenuOverlay.vue';
+import ShareAppSheet from '../components/share/ShareAppSheet.vue';
 import ArkadeLogo from '../components/ArkadeLogo.vue';
 import WalletBrandMark from '../components/WalletBrandMark.vue';
 import WalletSwitcherSheet from '../components/wallets/WalletSwitcherSheet.vue';
@@ -850,6 +852,7 @@ export default {
     OnchainFeePanel,
     InternalTransferModal,
     MenuOverlay,
+    ShareAppSheet,
     WaitingForYou,
     PaymentConfirmSheet,
     BatchSendModal,
@@ -1054,6 +1057,7 @@ export default {
       showTransferModal: false,
       // Address Book Quick Modal
       showMenu: false,
+      showShareApp: false,
       // Batch Send Modal
       showBatchSend: false,
       // Contact Payment Modal
@@ -3953,6 +3957,7 @@ export default {
       this.showRedeemScanner = false;
       this.showWalletSwitcher = false;
       this.showMenu = false;
+      this.showShareApp = false;
     },
 
     /**

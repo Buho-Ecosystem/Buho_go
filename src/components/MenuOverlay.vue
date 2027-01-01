@@ -35,7 +35,7 @@
       </button>
 
       <!-- --last is the final door's --d; the exit stagger counts down from it. -->
-      <nav class="menu-doors" :aria-label="$t('Menu')" style="--last: 350ms">
+      <nav class="menu-doors" :aria-label="$t('Menu')" style="--last: 420ms">
         <button
           type="button"
           class="menu-door"
@@ -103,6 +103,15 @@
           type="button"
           class="menu-door"
           style="--d: 350ms"
+          @click.stop="shareApp"
+        >
+          <span class="menu-door-word">{{ $t('Share BuhoGO') }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="menu-door"
+          style="--d: 420ms"
           :aria-label="aboutDoorLabel"
           @click.stop="go('/about')"
         >
@@ -132,7 +141,7 @@ import { useChatRuntime } from '../composables/useChatRuntime';
    surface starts its SURFACE_FADE_MS fade so that it finishes exactly as
    the final door does. Keep these in step with the keyframes. */
 const DOOR_MS = 460;
-const LAST_DOOR_DELAY_MS = 350;
+const LAST_DOOR_DELAY_MS = 420;
 const SURFACE_FADE_MS = 220;
 const SURFACE_FADE_AT_MS = LAST_DOOR_DELAY_MS + DOOR_MS - SURFACE_FADE_MS;
 
@@ -143,7 +152,7 @@ function prefersReducedMotion() {
 }
 
 /**
- * Full-screen menu behind the wallet toolbar's single trigger. Six doors,
+ * Full-screen menu behind the wallet toolbar's single trigger. Seven doors,
  * one attention vocabulary: the Profile door carries the social-bucket
  * money pill, the About door the update dot, and both reuse the exact
  * signals the rest of the app already trusts (paymentCount and
@@ -156,7 +165,7 @@ export default {
   props: {
     modelValue: { type: Boolean, default: false },
   },
-  emits: ['update:modelValue'],
+  emits: ['update:modelValue', 'share-app'],
   setup() {
     return {
       updateStore: useUpdateStore(),
@@ -251,6 +260,13 @@ export default {
       if (this.closeTimer) clearTimeout(this.closeTimer);
       this.closeTimer = null;
       this.closing = false;
+    },
+
+    /** The one door that is a sheet on Home, not a page: it rises while the menu leaves. */
+    shareApp() {
+      if (this.navigating || this.closing) return;
+      this.$emit('share-app');
+      this.close();
     },
 
     async go(path) {
@@ -363,6 +379,13 @@ body.body--dark .menu-surface {
   align-items: center;
   justify-content: center;
   gap: 32px;
+}
+
+/* Keeps the last door clear of the version line on a short screen. */
+@media (max-height: 640px) {
+  .menu-doors {
+    gap: 16px;
+  }
 }
 
 /* The arrival: 150px glide on an expo-out curve, full stop on the final
@@ -498,7 +521,7 @@ body.body--dark .menu-surface {
   color: var(--text-muted);
   opacity: 0;
   animation: menu-fade-in 0.5s ease both;
-  animation-delay: 750ms;
+  animation-delay: 820ms;
 }
 
 @keyframes menu-fade-in {
