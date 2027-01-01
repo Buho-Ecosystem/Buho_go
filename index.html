@@ -96,13 +96,14 @@
       should read as `go.mybuho.de/p/maria`, not `go.mybuho.de/#/p/maria`.
       Netlify serves index.html for any path, so this rewrites the path form
       into the hash form before the router ever runs. It fires only for /p/
-      (and a Hub's return to /nwc/connected) and only in a browser, so the
+      (and /get and a Hub's return to /nwc/connected) and only in a browser, so the
       packaged Android build (whose path is always /) is untouched.
     -->
     <script>
       (function () {
-        // Card links, and a Hub's return address after approving BuhoGO.
-        var inApp = function (p) { return p.indexOf('/p/') === 0 || p === '/nwc/connected'; };
+        // Card links, a Hub's return address after approving BuhoGO, and
+        // the page a shared BuhoGO code opens.
+        var inApp = function (p) { return p.indexOf('/p/') === 0 || p === '/nwc/connected' || p === '/get'; };
 
         // The card page shows the clean /p/… address once it has loaded
         // (PublicProfilePage.vue, issue #301). Going back to that history

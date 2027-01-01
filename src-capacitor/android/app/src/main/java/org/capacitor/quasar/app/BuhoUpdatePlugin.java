@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.InstallSourceInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.os.Build;
 
 import com.getcapacitor.JSObject;
@@ -18,6 +19,9 @@ import com.google.android.play.core.install.InstallStateUpdatedListener;
 import com.google.android.play.core.install.model.AppUpdateType;
 import com.google.android.play.core.install.model.InstallStatus;
 import com.google.android.play.core.install.model.UpdateAvailability;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Locale;
 
 /**
  * Minimal bridge around Android's install-source and Google Play update APIs.
@@ -69,7 +73,29 @@ public class BuhoUpdatePlugin extends Plugin {
 
         JSObject result = new JSObject();
         result.put("installSource", source);
+        result.put("certificate", certificate(packageManager, packageName));
         call.resolve(result);
+    }
+
+    /**
+     * SHA-256 of the certificate this copy is signed with, as lower-case hex.
+     * Android updates an app only with the same certificate, so this decides
+     * where a copy that came from another phone gets its updates.
+     */
+    @SuppressWarnings("deprecation") // GET_SIGNATURES: the only source before Android 9
+    private static String certificate(PackageManager packageManager, String packageName) {
+        try {
+            Signature[] signers = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo.getApkContentsSigners()
+                : packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES).signatures;
+            StringBuilder hex = new StringBuilder();
+            for (byte part : MessageDigest.getInstance("SHA-256").digest(signers[0].toByteArray())) {
+                hex.append(String.format(Locale.ROOT, "%02x", part));
+            }
+            return hex.toString();
+        } catch (PackageManager.NameNotFoundException | NoSuchAlgorithmException | RuntimeException e) {
+            return null; // JavaScript then goes by the install source alone.
+        }
     }
 
     @PluginMethod

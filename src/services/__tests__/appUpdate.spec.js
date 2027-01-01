@@ -11,6 +11,7 @@ import {
   normalizeUpdateManifest,
   releaseKey,
   selectAndroidChannel,
+  OWN_CERTIFICATE,
   updateStage,
 } from '../appUpdate.js'
 
@@ -88,6 +89,11 @@ test('selects Play only from an explicit Play source and safely falls back to AP
   assert.equal(selectAndroidChannel('dev.zapstore.app'), 'zapstore')
   assert.equal(selectAndroidChannel(null), 'apk')
   assert.equal(selectAndroidChannel('com.android.vending', 'apk'), 'apk')
+  // A Google Play copy received from a friend: installed by the phone's own
+  // installer, but only Google Play can update it.
+  assert.equal(selectAndroidChannel('com.google.android.packageinstaller', '', 'f00d'), 'play')
+  assert.equal(selectAndroidChannel('com.google.android.packageinstaller', '', OWN_CERTIFICATE), 'apk')
+  assert.equal(selectAndroidChannel('dev.zapstore.app', '', OWN_CERTIFICATE), 'zapstore')
 })
 
 test('release acknowledgement is scoped to the channel release', () => {

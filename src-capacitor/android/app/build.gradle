@@ -22,8 +22,20 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // One file for everyone. Google Play would otherwise install BuhoGO as
+    // several files cut for that one phone, and none of them installs on
+    // another phone, so "Send BuhoGO nearby" would have nothing to send.
+    bundle {
+        abi { enableSplit = false }
+        density { enableSplit = false }
+        language { enableSplit = false }
+    }
     buildTypes {
         release {
+            // Phones are ARM. Without the two Intel variants the one file
+            // stays close to what a phone downloaded before.
+            ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }
+
             // R8 on. Play grades every release on how much of its DEX is
             // shrunk and renamed ("DEX code optimisation"); an unminified
             // build scores ~1% obfuscation and gets flagged, with visibility

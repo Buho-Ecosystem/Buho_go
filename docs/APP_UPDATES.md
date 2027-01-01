@@ -60,6 +60,10 @@ activation requires an allowlisted `https://apps.apple.com/...` URL.
 
 - Update checks are best-effort, time out after six seconds, and never block
   wallet startup.
+- The channel follows the app's certificate, not only its installer. A copy
+  from a friend ([Share BuhoGO](SHARE_BUHOGO.md)) was installed by no store,
+  and Android accepts an update only with the same certificate: a copy we did
+  not sign ourselves is updated by Google Play.
 - An ordinary update never interrupts. A dot on the wallet logo and on About
   in the menu stays until the app is updated; the logo, the menu and About's
   Software update row open the update sheet (`UpdateExperience.vue`), which

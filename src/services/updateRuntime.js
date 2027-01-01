@@ -37,10 +37,13 @@ export async function getUpdateRuntime() {
   const info = await App.getInfo()
   const build = Number(info.build)
   let installSource = null
+  let certificate = null
 
   if (platform === 'android') {
     try {
-      installSource = (await NativeUpdate.getInstallSource()).installSource || null
+      const origin = await NativeUpdate.getInstallSource()
+      installSource = origin.installSource || null
+      certificate = origin.certificate || null
     } catch {
       // Older builds do not have the native bridge yet. They safely fall back
       // to the official APK release page instead of guessing Google Play.
@@ -51,7 +54,7 @@ export async function getUpdateRuntime() {
     platform,
     channel: platform === 'ios'
       ? 'ios'
-      : selectAndroidChannel(installSource, preferredAndroidChannel()),
+      : selectAndroidChannel(installSource, preferredAndroidChannel(), certificate),
     version: info.version,
     build: Number.isSafeInteger(build) && build >= 0 ? build : null,
     installSource,

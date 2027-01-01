@@ -109,7 +109,7 @@ try {
  await route('/wallet');
  await page.getByRole('button',{name:/^Menu/}).click();
  await page.locator('.menu-door').filter({hasText:/security/i}).waitFor();
- assert.equal(await page.locator('.menu-door').count(),6);
+ assert.equal(await page.locator('.menu-door').count(),7);
  await shot('00-menu-light');
  await page.locator('.menu-door').filter({hasText:/security/i}).click();
  await expectSecurityPage();

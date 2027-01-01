@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core'
+import { GET_APP_PATH } from 'src/utils/getApp'
 import { savedWalletRedirect } from 'src/utils/walletHydration'
 
 /**
@@ -86,6 +87,8 @@ const routes = [
       // username, a full NIP-05 address or an npub. Deliberately outside the
       // identity tab, because the visitor is not the owner of the card.
       { path: '/p/:id', component: () => import('pages/PublicProfilePage.vue') },
+      // Where the QR code in "Share BuhoGO" leads: the stores, or the web app.
+      { path: GET_APP_PATH, component: () => import('pages/GetAppPage.vue') },
 
       // Identity. The tab itself is the card. Larger configuration tasks use
       // pushed screens; the quick Get paid action stays in a bottom sheet.

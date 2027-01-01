@@ -20,6 +20,12 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="bitcoin" />
         </intent>
+        <!-- Apps that send a file to a phone nearby, for "Send BuhoGO nearby"
+             (ShareAppPlugin). -->
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
         <!-- Wallets opened by a web link instead (utils/walletAppLinks.js,
              androidPackage). -->
         <package android:name="com.squareup.cash" />
@@ -341,4 +347,16 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
+    <!-- Direct Wi-Fi, "Send BuhoGO nearby" without Quick Share: this phone
+         opens a Wi-Fi of its own (ShareAppPlugin). Android 13 and later ask
+         for nearby devices when it is used; older versions ask for the
+         location permission above instead. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="33" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
 </manifest>

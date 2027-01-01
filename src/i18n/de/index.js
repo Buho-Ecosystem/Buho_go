@@ -26,11 +26,13 @@ import contacts from './contacts.js';
 import contactDestinations from './contactDestinations.js';
 import sendDestinations from './sendDestinations.js';
 import transferDestinations from './transferDestinations.js';
+import shareApp from './shareApp.js';
 export default {
   ...contactDestinations,
   "This payment has not appeared in History yet.": "Diese Zahlung ist noch nicht im Verlauf zu sehen.",
   ...sendDestinations,
   ...transferDestinations,
+  ...shareApp,
   "Saved Bitcoin address": "Gespeicherte Bitcoin-Adresse",
   "View receipt": "Beleg ansehen",
   "View history": "Verlauf ansehen",
