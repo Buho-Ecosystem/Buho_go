@@ -793,7 +793,7 @@ import { zapperDisplayName, zapperPicture } from '../services/zapperProfiles';
 import { NOSTRICH_HEAD_ICON } from '../utils/nostrIcon.js';
 import { splitAddressForDisplay } from '../utils/addressUtils.js';
 import { activityTitle, isRawPaymentIdentifier } from '../utils/paymentDestination.js';
-import { getTxDescription, getTxMessage as resolveTxMessage, isPlaceholderDescription } from '../utils/txMessage.js';
+import { getTxDescription, getTxMessage as resolveTxMessage } from '../utils/txMessage.js';
 import { readCachedTransactions, mergeCachedTransactions } from '../utils/txCache.js';
 import { payAgainTarget } from '../utils/payAgain.js';
 import { nwcPaymentHash } from '../utils/nwcWallet.js';
@@ -1296,8 +1296,8 @@ export default {
 
     /**
      * The human message riding on a transaction: the payer's LUD-12
-     * comment when there is one, else the invoice memo. Returns '' when
-     * neither exists — never invents text.
+     * comment when there is one, else the invoice memo, else what the
+     * payment link said. Returns '' when none exists — never invents text.
      */
     getTxMessage(tx) {
       if (!tx) return '';
@@ -1306,7 +1306,13 @@ export default {
       // payload, so the shared resolver must not see it.
       const zap = this.getTxZap(tx);
       if (zap) return isRawPaymentIdentifier(zap.note) ? '' : zap.note || '';
-      return resolveTxMessage(tx);
+      return resolveTxMessage(tx, this.getSavedDescription(tx));
+    },
+
+    /** What the payment link said this payment is for, kept at send time. '' when unset. */
+    getSavedDescription(tx) {
+      if (!tx?.id || !this.metadataStore) return '';
+      return this.metadataStore.getDescriptionForTransaction(tx.id, this.historyWalletId);
     },
 
     /**
@@ -1508,7 +1514,7 @@ export default {
      */
     getTxSecondaryMessage(tx) {
       if (!tx || this.getTxZap(tx)) return '';
-      const description = getTxDescription(tx);
+      const description = getTxDescription(tx, this.getSavedDescription(tx));
       if (!description || description === this.getTxMessage(tx)) return '';
       return description;
     },
@@ -1538,11 +1544,12 @@ export default {
         return comment && !isRawPaymentIdentifier(comment) ? `“${comment}” · ${time}` : time;
       }
 
-      const message = this.txTitle(tx).kind === 'message'
+      const title = this.txTitle(tx);
+      const message = title.kind === 'message'
         ? this.getTxSecondaryMessage(tx)
         : this.getTxMessage(tx);
 
-      return message ? `“${message}” · ${time}` : time;
+      return message && message !== title.full ? `“${message}” · ${time}` : time;
     },
 
     /**
@@ -1723,7 +1730,7 @@ export default {
         // names nobody and would read as "3 payments from BuhoGO Payment".
         let recipient = group.recipient || '';
         if (isRawPaymentIdentifier(recipient) || !recipient || recipient.length > 20 || recipient.startsWith('lnbc')) {
-          recipient = isPlaceholderDescription(group.description) ? '' : group.description;
+          recipient = getTxDescription(group);
         }
 
         // Truncate if still too long

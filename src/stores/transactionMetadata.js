@@ -211,6 +211,18 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
     },
 
     /**
+     * What the payment link said this payment is for, kept at send time
+     * (setDescriptionForTransaction), scoped to `walletId`. '' when unset.
+     * @param {string} txId
+     * @param {string} [walletId]
+     * @returns {string}
+     */
+    getDescriptionForTransaction: (state) => (txId, walletId) => {
+      const metadata = _resolveMetadata(state, txId, walletId)
+      return metadata?.description || ''
+    },
+
+    /**
      * Get the LUD-09 successAction (the recipient's post-payment message)
      * attached to a transaction, scoped to `walletId`, already resolved
      * for display.
@@ -1190,6 +1202,42 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
         return this.metadata[key]
       } catch (error) {
         console.error('Error setting refundAddress for transaction:', error)
+        return null
+      }
+    },
+
+    /**
+     * Keep what the payment link said a payment is for, scoped to
+     * `walletId`. An invoice may carry only a hash of it, so once the
+     * payment is made nothing else can tell. `txId` is the id the wallet
+     * lists the payment under (paymentFollowup), never a guess by time or
+     * amount. The first stamp wins. Requires a walletId: a missing one
+     * warns and no-ops.
+     *
+     * @param {string} txId
+     * @param {string} walletId
+     * @param {string} description
+     * @returns {Promise<object|null>}
+     */
+    async setDescriptionForTransaction(txId, walletId, description) {
+      try {
+        await this._ensureLoaded()
+        if (!txId || typeof description !== 'string' || !description.trim()) return null
+        if (!walletId) {
+          console.warn('[txMetadata] setDescriptionForTransaction: missing walletId, skipping write', { txId })
+          return null
+        }
+        const key = _key(txId, walletId)
+        if (!this.metadata[key]) {
+          this.metadata[key] = { contactId: null, customNote: '', tags: [], updatedAt: Date.now() }
+        }
+        if (this.metadata[key].description) return this.metadata[key]
+        this.metadata[key].description = description.trim()
+        this.metadata[key].updatedAt = Date.now()
+        await this.persistMetadata()
+        return this.metadata[key]
+      } catch (error) {
+        console.error('Error setting description for transaction:', error)
         return null
       }
     },

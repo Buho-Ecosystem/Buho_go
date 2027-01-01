@@ -691,7 +691,7 @@ import { USE_ALL, capToRecipient, useAllByQuote, useAllKeepingAllowance, useAllP
 import { diagnoseConnection } from '../utils/connectivity.js';
 import { counterpartyError, isCounterpartyError, keepOrigin } from '../utils/errorOrigin.js';
 import { PAY_REQUEST_ERROR, fetchAddressPayRequest, fetchPayRequest, lightningAddressUrl, payoutCeilingSats, readPayRequest, requestPayInvoice } from '../utils/lnurlPay.js';
-import {parsePayRequestMetadata, serviceTitle, normalizeServiceImage, serviceIdentity} from '../utils/lnurlMetadata.js';
+import {parsePayRequestMetadata, payRequestDescription, serviceTitle, normalizeServiceImage, serviceIdentity} from '../utils/lnurlMetadata.js';
 import {isLightningInvoice as isLightningInvoiceShared, isLightningAddress as isLightningAddressShared, stripWrapperScheme, nativeRailsFromBip21, canonicalLnurl, lnurlDomain, lnurlToUrl, onchainAddressType} from '../utils/addressUtils.js';
 // One rule for "what is this string", shared with the Send field and the
 // home clipboard strip, so resolving from Home can't disagree with the sheet.
@@ -1410,13 +1410,14 @@ export default {
 
     /**
      * The human message on the previewed transaction: a zap's note, else
-     * the payer's comment, else the invoice description — never one of
-     * the placeholder memos BuhoGO writes on the user's behalf. '' when
-     * the payment carries no text at all.
+     * the payer's comment, else the invoice description, else what the
+     * payment link said — never one of the placeholder memos BuhoGO
+     * writes on the user's behalf. '' when there is no text at all.
      */
     lastTxMessage() {
       if (this.lastTxZap) return isRawPaymentIdentifier(this.lastTxZap.note) ? '' : this.lastTxZap.note || '';
-      return getTxMessage(this.lastTransaction);
+      const tx = this.lastTransaction;
+      return getTxMessage(tx, this.transactionMetadataStore?.getDescriptionForTransaction(tx?.id, this.activeWallet?.id));
     },
 
     lastTxTimeAgo() {
@@ -1439,7 +1440,7 @@ export default {
       }
       if (this.lastTxHeading.kind === 'message') return time;
       const message = this.lastTxMessage;
-      return message ? `“${message}” · ${time}` : time;
+      return message && message !== this.lastTxHeading.text ? `“${message}” · ${time}` : time;
     },
 
     /**
@@ -5788,7 +5789,7 @@ export default {
         let recipientAddress = this.getRecipientAddress(payment);
         let recipientAddressType = this.getRecipientAddressType(payment);
         const isServiceSend = !recipientAddress && !!payLink;
-        const serviceMeta = isServiceSend ? (result?.serviceMeta || null) : null;
+        const serviceMeta = isServiceSend ? (result?.serviceMeta || payment.serviceMeta || null) : null;
         const serviceDomain = isServiceSend ? lnurlDomain(payLink) : '';
         const serviceName = isServiceSend ? serviceTitle(serviceMeta, serviceDomain) : '';
         if (isServiceSend) {
@@ -6018,6 +6019,9 @@ export default {
           paymentHash: result?.paymentHash || result?.payment_hash || this.paymentHashOf(payment.invoice),
         });
 
+        const followup = paymentFollowup({ walletId: sendingWalletId, walletType, result, invoiceHash: this.paymentHashOf(payment.invoice) });
+        await this.keepLinkDescription(payment, followup);
+
         this.sendDidSucceed = true;
         await new Promise((resolve) => setTimeout(resolve, 450)); // CTA completion beat
 
@@ -6029,7 +6033,7 @@ export default {
         this.openSendSuccess({
           amount: sentSats,
           recipient: recipientLabel,
-          followup: paymentFollowup({ walletId: sendingWalletId, walletType, result, invoiceHash: this.paymentHashOf(payment.invoice) }),
+          followup,
           status,
           showSaveContact: shouldOfferSave,
           successAction,
@@ -6097,6 +6101,17 @@ export default {
     },
 
     /**
+     * Keep what a payment link says it is for with the payment made from
+     * it: the invoice may carry only a hash of that text. This keeps the
+     * words, not the link, so a single-use link is still never stored.
+     */
+    async keepLinkDescription(payment, followup) {
+      const description = payment?.lnurl ? payRequestDescription(payment.metadata) : '';
+      if (!description || !followup?.transactionId) return;
+      await this.transactionMetadataStore.setDescriptionForTransaction(followup.transactionId, followup.walletId, description);
+    },
+
+    /**
      * A payment that was handed to the wallet and whose outcome nobody has
      * told. The sheet closes: its slide would ask for the same payment
      * again, and for an address or a link that is a second payment. Whoever
@@ -6120,6 +6135,8 @@ export default {
           status: 'pending',
           paymentHash: error?.paymentHash || this.paymentHashOf(payment.invoice),
         });
+        // It may turn up in History after all, and should then say what it was for.
+        void this.keepLinkDescription(payment, paymentFollowup({ walletId: sendingWalletId, walletType, result: null, invoiceHash: error?.paymentHash }));
       }
       // Only while this payment is still the one on the sheet.
       if (this.pendingPayment === payment) {

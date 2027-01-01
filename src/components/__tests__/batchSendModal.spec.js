@@ -21,6 +21,8 @@ import * as payingWallets from '../../utils/payingWallets.js'
 import * as paymentOutcome from '../../utils/paymentOutcome.js'
 import * as contactDisplay from '../../utils/contactDisplay.js'
 import * as walletCapabilities from '../../utils/walletCapabilities.js'
+import * as lnurlMetadata from '../../utils/lnurlMetadata.js'
+import * as paymentDestination from '../../utils/paymentDestination.js'
 
 const file = readFileSync(new URL('../BatchSendModal.vue', import.meta.url), 'utf8')
 const { descriptor } = parse(file)
@@ -87,16 +89,18 @@ function harness(ctx, { type = 'spark', balance = 100_000, provider = {}, store 
     '../utils/walletCapabilities': walletCapabilities,
     '../stores/wallet': { useWalletStore: () => walletStore },
     '../stores/addressBook': { useAddressBookStore: () => ({ entries: [], initialize: async () => {}, isEntryPayable: () => true, recordPayment: async () => {} }) },
-    '../stores/transactionMetadata': { useTransactionMetadataStore: () => ({ enqueuePendingContactLink: async () => {} }) },
+    '../stores/transactionMetadata': { useTransactionMetadataStore: () => ({ enqueuePendingContactLink: async () => {}, setDescriptionForTransaction: record('setDescriptionForTransaction') }) },
     '../utils/lightning.js': { default: class {} },
     '../utils/lnurlPay.js': {
       lightningAddressUrl: (address) => `https://example.com/${address}`,
-      fetchPayRequest: async () => ({}),
+      fetchPayRequest: async () => ({ metadata: '[["text/plain","Order 12"]]' }),
       fetchAddressPayRequest: async (address) => ({ payRequest: {}, address }),
       linkAmountSats: (_request, sats) => sats,
       requestPayInvoice: async (_request, { amountSats }) => ({ pr: `invoice-${amountSats}`, amountSats, successAction: null }),
     },
     '../utils/addressUtils': { lnurlToUrl: (lnurl) => `https://example.com/${lnurl}` },
+    '../utils/lnurlMetadata.js': lnurlMetadata,
+    '../utils/paymentDestination.js': paymentDestination,
     '../utils/successAction.js': { resolveSuccessAction: async () => null, formatSuccessActionUrl: (url) => url },
     '../utils/inAppBrowser.js': { openInAppBrowser() {} },
     '../utils/userErrors': { buildPaymentError: (error) => ({ reason: error.message }), formatInsufficientBalanceBreakdown: () => 'short' },
@@ -209,6 +213,13 @@ test('a withdrawal the wallet marks as failed is a failed row, never a paid one'
   await h.review([contact('ben', 'bitcoin', 'bc1-ben')], 20_000)
   await quiet(() => h.state.startBatch())
   assert.deepEqual(h.state.paymentResults.map(row => row.status), ['failed'])
+})
+
+test('a payment link paid in a batch keeps what it says, under the id History lists it by', async (ctx) => {
+  const h = harness(ctx, { provider: { payInvoice: async () => ({ id: 'payment-1', status: 'completed' }) } })
+  await h.review([contact('shop', 'lnurl', 'lnurl1shop')], 500)
+  await quiet(() => h.state.startBatch())
+  assert.deepEqual(h.paid('setDescriptionForTransaction'), [['setDescriptionForTransaction', 'payment-1', 'wallet', 'Order 12']])
 })
 
 test('duplicate contact names keep independent selection and routine progress icons get spoken labels', (ctx) => {

@@ -59,6 +59,12 @@ test('a value we can establish is the amount at the rate that applied then', () 
   assert.equal(row.rateTimeUtc, new Date(EUR.at).toISOString())
 })
 
+test('the description is the text of a payment link, never its JSON', () => {
+  assert.equal(toReportRow(tx({ description: '[["text/plain","Order 12"]]' }), {}).description, 'Order 12')
+  assert.equal(toReportRow(tx({ description: '', memo: '' }), { savedDescription: 'Order 12' }).description, 'Order 12')
+  assert.equal(toReportRow(tx({ description: 'BuhoGO Payment' }), {}).description, 'BuhoGO Payment', 'what the record says stays')
+})
+
 test('a fee that was never measured is absent, not zero', () => {
   assert.equal(toReportRow(tx({ fee: undefined }), {}).feeSats, null)
   assert.equal(toReportRow(tx({ fee: null }), {}).feeSats, null)

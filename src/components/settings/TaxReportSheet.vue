@@ -744,6 +744,8 @@ export default {
           normalize: (raw, ctx) => normalizeTx(raw, ctx),
           snapshotFor: (txId, walletId) =>
             this.metadataStore.getFiatAtSettlementForTransaction(txId, walletId),
+          descriptionFor: (txId, walletId) =>
+            this.metadataStore.getDescriptionForTransaction(txId, walletId),
           currency: this.currency,
           rateServers: fiatRatesService.mempoolServers(),
           period: { fromMs: period.fromMs ?? null, toMs: period.toMs ?? null },

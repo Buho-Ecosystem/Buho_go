@@ -1,3 +1,4 @@
+import { isPayRequestMetadata, payRequestDescription } from './lnurlMetadata.js';
 import { isRawPaymentIdentifier } from './paymentDestination.js';
 
 /**
@@ -26,11 +27,17 @@ import { isRawPaymentIdentifier } from './paymentDestination.js';
  *     can report in place of a description. It is hidden like a
  *     placeholder.
  *
+ *   - *Metadata* is what a payment link says about itself, as JSON. Some
+ *     services use it as the invoice's description; its text is shown,
+ *     never the JSON.
+ *
  *   - A *message* is what someone actually attached to the payment: the
  *     payer's LUD-12 comment when the rails carried one, otherwise the
  *     invoice description. Comments outrank descriptions because a
  *     comment is always deliberate, whereas a description is often just
- *     whatever the receiving app filled in.
+ *     whatever the receiving app filled in. An invoice may carry only a
+ *     hash of its description, so what the payment link said at send time
+ *     (transactionMetadata `description`) stands in when there is none.
  *
  * The grouping composable already refuses to group on the generic memo
  * (useTransactionGrouping.js, extractStableCounterparty). This module is
@@ -79,18 +86,30 @@ export function isPlaceholderDescription(value) {
 }
 
 /**
+ * A description as a person can read it: the text inside a payment link's
+ * metadata when a service sent that, anything else as it is.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function readableDescription(value) {
+  return isPayRequestMetadata(value) ? payRequestDescription(value) : String(value ?? '').trim();
+}
+
+/**
  * The transaction's description, or '' when there is nothing worth
  * showing. Reads `description` first and falls back to `memo`; the
  * normalizer sets one from the other when a provider sends only one, so
  * the two are the same field seen from different providers.
  *
  * @param {object|null|undefined} tx - canonical transaction (see txNormalizer)
+ * @param {string} [saved] - what the payment link said at send time
  * @returns {string}
  */
-export function getTxDescription(tx) {
+export function getTxDescription(tx, saved = '') {
   if (!tx) return '';
-  for (const field of [tx.description, tx.memo]) {
-    const text = String(field || '').trim();
+  for (const field of [tx.description, tx.memo, saved]) {
+    const text = readableDescription(field);
     if (!isPlaceholderDescription(text)) return text;
   }
   return '';
@@ -104,13 +123,14 @@ export function getTxDescription(tx) {
  * of echoing our own filler back at the user.
  *
  * @param {object|null|undefined} tx - canonical transaction (see txNormalizer)
+ * @param {string} [saved] - what the payment link said at send time
  * @returns {string}
  */
-export function getTxMessage(tx) {
+export function getTxMessage(tx, saved = '') {
   if (!tx) return '';
   const comment = String(tx.comment || '').trim();
   if (comment && !isMachineText(comment)) return comment;
-  return getTxDescription(tx);
+  return getTxDescription(tx, saved);
 }
 
 export { PLACEHOLDER_DESCRIPTIONS };

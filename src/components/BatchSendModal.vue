@@ -667,6 +667,8 @@ import { useTransactionMetadataStore } from '../stores/transactionMetadata'
 import LightningPaymentService from '../utils/lightning.js'
 import { fetchAddressPayRequest, fetchPayRequest, lightningAddressUrl, linkAmountSats, requestPayInvoice } from '../utils/lnurlPay.js'
 import { lnurlToUrl } from '../utils/addressUtils'
+import { payRequestDescription } from '../utils/lnurlMetadata.js'
+import { paymentFollowup } from '../utils/paymentDestination.js'
 import { resolveSuccessAction, formatSuccessActionUrl } from '../utils/successAction.js'
 import { openInAppBrowser } from '../utils/inAppBrowser.js'
 import { buildPaymentError, formatInsufficientBalanceBreakdown } from '../utils/userErrors'
@@ -1369,8 +1371,9 @@ async function fetchLightningAddressInvoice(address, amountSats) {
 //      amount when that is no more than the row's: the person confirmed the
 //      row's amount in the total, so a link never takes more than that. One
 //      that asks for more is refused with what it accepts.
-// Returns { pr, amountSats, successAction } so the caller can record the amount
-// actually sent and surface the recipient's LUD-09 message.
+// Returns { pr, amountSats, successAction, description } so the caller can
+// record the amount actually sent, surface the recipient's LUD-09 message and
+// keep what the link says the payment is for.
 async function fetchLnurlInvoice(lnurl, requestedSats) {
   assertPaymentInput(lnurl)
   const url = lnurlToUrl(lnurl)
@@ -1379,7 +1382,12 @@ async function fetchLnurlInvoice(lnurl, requestedSats) {
   }
   const payRequest = await fetchPayRequest(url)
   const invoice = await requestPayInvoice(payRequest, { amountSats: linkAmountSats(payRequest, requestedSats) })
-  return { pr: invoice.pr, amountSats: invoice.amountSats, successAction: invoice.successAction }
+  return {
+    pr: invoice.pr,
+    amountSats: invoice.amountSats,
+    successAction: invoice.successAction,
+    description: payRequestDescription(payRequest.metadata),
+  }
 }
 
 function getActiveWallet() {
@@ -1501,9 +1509,11 @@ async function startBatch() {
     // LUD-09: the branches below each record what this recipient returned —
     // `action` is the parsed successAction (only an LNURL-pay callback carries
     // one) and `payment` is the settled payment, whose preimage decrypts an
-    // `aes` secret. Both are consumed once, after the branch succeeds.
+    // `aes` secret. `linkDescription` is what a payment link says it is for.
+    // All are consumed once, after the branch succeeds.
     let action = null
     let payment = null
+    let linkDescription = ''
 
     try {
       if (!provider) {
@@ -1618,11 +1628,12 @@ async function startBatch() {
         // resulting invoice has the amount baked in, so every wallet type can
         // settle it the same way: pay the invoice.
         else if (addressType === 'lnurl') {
-          const { pr: invoice, amountSats, successAction } = await fetchLnurlInvoice(address, result.amount)
+          const { pr: invoice, amountSats, successAction, description } = await fetchLnurlInvoice(address, result.amount)
           // Record the amount actually sent: a fixed-amount link may take less
           // than the row (never more), and the summary says what went out.
           result.amount = amountSats
           action = successAction
+          linkDescription = description
 
           if (walletType === WALLET_TYPES.NWC) {
             const lightningService = await nwcPaymentService(walletId, hand)
@@ -1668,6 +1679,10 @@ async function startBatch() {
             source: 'batch',
             walletId,
           })
+          const followup = paymentFollowup({ walletId, walletType, result: payment })
+          if (linkDescription && followup?.transactionId) {
+            await transactionMetadataStore.setDescriptionForTransaction(followup.transactionId, walletId, linkDescription)
+          }
         } catch (metaError) {
           console.warn('Batch send metadata link failed:', metaError)
         }

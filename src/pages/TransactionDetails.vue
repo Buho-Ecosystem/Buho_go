@@ -755,7 +755,7 @@ import { lnurlFetch } from '../utils/lnurlHttp.js';
 import { Icon } from '@iconify/vue';
 import ContactAvatar from '../components/AddressBook/ContactAvatar.vue';
 import { zapInfoFromTx } from '../utils/zaps';
-import { getTxDescription, getTxMessage, isPlaceholderDescription } from '../utils/txMessage.js';
+import { getTxDescription, getTxMessage } from '../utils/txMessage.js';
 import { zapperProfile, zapperProfileEvent } from '../services/zapperProfiles';
 import { NOSTRICH_HEAD_ICON } from '../utils/nostrIcon.js';
 import { nwcPaymentHash } from '../utils/nwcWallet.js';
@@ -1247,15 +1247,22 @@ export default {
       return !this.zapInfo && !this.isEarnReward;
     },
 
+    /** What the payment link said this payment is for, kept at send time. '' when unset. */
+    savedDescription() {
+      if (!this.transaction?.id || !this.metadataStore) return '';
+      return this.metadataStore.getDescriptionForTransaction(this.transaction.id, this.metadataWalletId);
+    },
+
     /**
      * The message attached to this payment: the payer's comment when the
-     * rails carried one, otherwise the invoice description. '' when the
+     * rails carried one, otherwise the invoice description, otherwise
+     * what the payment link said. '' when the
      * payment carries nothing a person wrote — the placeholder memos
      * BuhoGO stamps on undescribed invoices resolve to '' here, so the
      * page stays silent rather than echoing our own filler.
      */
     txMessage() {
-      const message = this.showsOwnText ? getTxMessage(this.transaction) : '';
+      const message = this.showsOwnText ? getTxMessage(this.transaction, this.savedDescription) : '';
       return isRawPaymentIdentifier(message) ? '' : message;
     },
 
@@ -1265,7 +1272,7 @@ export default {
      */
     txDescriptionDetail() {
       if (!this.showsOwnText) return '';
-      const description = getTxDescription(this.transaction);
+      const description = getTxDescription(this.transaction, this.savedDescription);
       return description && !isRawPaymentIdentifier(description) && description !== this.txMessage ? description : '';
     },
 
@@ -1276,8 +1283,7 @@ export default {
      */
     txMemoDetail() {
       if (!this.showsOwnText) return '';
-      const memo = String(this.transaction?.memo || '').trim();
-      if (isPlaceholderDescription(memo) || isRawPaymentIdentifier(memo)) return '';
+      const memo = getTxDescription({ memo: this.transaction?.memo });
       if (memo === this.txMessage || memo === this.txDescriptionDetail) return '';
       return memo;
     },
@@ -1304,11 +1310,11 @@ export default {
         this.$router.push({ name: 'request-goal', params: { goalId: this.linkedRepayment.id } });
         return;
       }
-      const description = getTxDescription(this.transaction);
+      const description = getTxDescription(this.transaction, this.savedDescription);
       this.repaymentSeed = {
         amountSats: this.displayAmountSats,
         source: { ...this.repaymentSource },
-        note: String(this.transaction?.label || (isPlaceholderDescription(description) ? '' : description) || '').slice(0, 120),
+        note: String(this.transaction?.label || description).slice(0, 120),
       };
       this.repaymentOpen = true;
     },

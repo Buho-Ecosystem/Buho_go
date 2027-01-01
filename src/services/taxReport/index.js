@@ -73,6 +73,8 @@ function filenameFor(meta, extension) {
  * @param {(txId: string, walletId: string) => object|null} [input.snapshotFor]
  *   the rate the app recorded at settlement, when it has one
  * @param {(txId: string, walletId: string) => string} [input.counterpartyFor]
+ * @param {(txId: string, walletId: string) => string} [input.descriptionFor]
+ *   what the payment link said, for a payment whose own record does not say
  * @param {string} input.currency
  * @param {string[]} [input.rateServers] Mempool API URLs to ask for historical
  *   rates, in order; the app's own default and fallback when left out
@@ -89,6 +91,7 @@ export async function buildReport({
   normalize,
   snapshotFor,
   counterpartyFor,
+  descriptionFor,
   currency,
   rateServers,
   period = { fromMs: null, toMs: null },
@@ -133,6 +136,7 @@ export async function buildReport({
       walletName: tx.walletName,
       rate,
       counterparty: counterpartyFor?.(tx.id, tx.walletId) || '',
+      savedDescription: descriptionFor?.(tx.id, tx.walletId) || '',
       locale,
     }));
     done += 1;
