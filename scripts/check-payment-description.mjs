@@ -1,4 +1,4 @@
-/** Controlled UI check for what a payment link says it is for: paid from the send sheet, then read on Home, in History
+/** Controlled UI check for what a payment link says it is for: paid from the Send field, then read on Home, in History
  * and in Transaction Details. Start `npx quasar dev --port 9117` first (or set DESCRIPTION_BASE_URL). The wallet's
  * server and the payment service are stand-ins and every other request is blocked: no keys, invoices or money are used.
  * Screenshots go to DESCRIPTION_OUTPUT. */
@@ -14,6 +14,7 @@ await mkdir(output, { recursive: true });
 
 const TEXT = 'ESP32-ORANGE🟠';
 const METADATA = String.raw`[["text/plain", "ESP32-ORANGE\ud83d\udfe0"]]`;
+const WEB_TEXT = `Order 42: https://shop.example/orders/${'a1b2c3d4'.repeat(8)}?ref=buhogo`;
 const lnurlOf = (url) => bech32.encode('lnurl', bech32.toWords(new TextEncoder().encode(url)), 16384);
 const hashOf = (n) => n.toString(16).padStart(2, '0').repeat(32);
 
@@ -36,6 +37,7 @@ const LINKS = {
   hash: { sats: 210, hash: hashOf(0x41), memo: '', metadata: METADATA },
   raw: { sats: 210, hash: hashOf(0x42), memo: METADATA, metadata: METADATA },
   reusable: { sats: 350, hash: hashOf(0x43), memo: '', metadata: '[["text/plain","Corner Coffee"]]', disposable: false },
+  web: { sats: 420, hash: hashOf(0x44), memo: '', metadata: JSON.stringify([['text/plain', WEB_TEXT]]) },
 };
 const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' }, body: JSON.stringify(body) });
 
@@ -91,12 +93,19 @@ const shot = async (name) => {
   await page.evaluate(() => window.__audit.setDark(false));
 };
 
-/** Pay a link the way a scanned code is paid: the review opens, and confirming it sends. */
+/** Every form a payment link comes in. */
+const FORMS = {
+  hash: (url) => lnurlOf(url).toUpperCase(),
+  raw: (url) => `lightning:${lnurlOf(url)}`,
+  reusable: (url) => url.replace('https:', 'lnurlp:'),
+  web: (url) => `lnurl:${lnurlOf(url)}`,
+};
+/** Pay a link from the Send field: the review opens, and confirming it sends. */
 async function pay(name) {
-  await page.evaluate((data) => {
-    for (const el of document.querySelectorAll('*')) for (let c = el.__vueParentComponent; c; c = c.parent) if (c.proxy?.onPaymentDetected) return c.proxy.onPaymentDetected({ type: 'lnurl', data });
-    throw new Error('no wallet page');
-  }, lnurlOf(`https://pay.example/p?link=${name}`));
+  await page.locator('[data-audit="fab-send"]').click();
+  await page.locator('[data-audit="send-input"]').fill(FORMS[name](`https://pay.example/p?link=${name}`));
+  const proceed = page.locator('[data-audit="send-continue"]:visible');
+  if (await proceed.count() && await proceed.isEnabled()) await proceed.click();
   // A browser confirms with a button, a phone with the slide.
   const send = page.locator('.sheet-card').getByRole('button', { name: 'Send', exact: true });
   await send.waitFor();
@@ -119,7 +128,7 @@ try {
   await page.locator('[data-audit="fab-send"]').waitFor();
   await page.waitForTimeout(1200);
 
-  for (const [name, text] of [['hash', TEXT], ['raw', TEXT], ['reusable', 'Corner Coffee']]) {
+  for (const [name, text] of [['hash', TEXT], ['raw', TEXT], ['reusable', 'Corner Coffee'], ['web', WEB_TEXT]]) {
     const { hash } = LINKS[name];
     await pay(name);
     assert.equal(payments[0].payment_hash, hash, `${name}: paid once, through the wallet`);
@@ -129,21 +138,23 @@ try {
     await page.locator('.hero-amount').waitFor();
     await page.waitForTimeout(500);
     assert.equal((await page.locator('.tx-message-text').innerText()).trim(), `“${text}”`, `${name}: the message in Transaction Details`);
+    assert.equal(await page.locator('.tx-message-text a').count(), 0, 'a service\'s words are never a link to tap');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `${name}: nothing runs off the screen`);
     await shot(`details-${name}`);
     await go('/wallet');
     await page.locator('[data-audit="fab-send"]').waitFor();
   }
 
   await go('/transactions');
-  await page.locator('.tx-row-title').nth(4).waitFor();
+  await page.locator('.tx-row-title').nth(5).waitFor();
   await page.waitForTimeout(800);
   const titles = (await page.locator('.tx-row-title').allInnerTexts()).map((title) => title.trim());
-  assert.deepEqual(titles, ['Corner Coffee', `“${TEXT}”`, `“${TEXT}”`, '“Dinner split”', '“Flowers”']);
+  assert.deepEqual(titles, [`“${WEB_TEXT}”`, 'Corner Coffee', `“${TEXT}”`, `“${TEXT}”`, '“Dinner split”', '“Flowers”']);
   const list = await page.locator('body').innerText();
   assert.equal(list.split('Corner Coffee').length, 2, 'a name is not repeated as the message under it');
   await shot('history');
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('buhoGO_transaction_metadata')));
-  for (const name of ['hash', 'raw']) assert.ok(!/lnurl|pay\.example/i.test(JSON.stringify(saved[`main::${LINKS[name].hash}`])), 'a single-use link is never kept');
+  for (const name of ['hash', 'raw', 'web']) assert.ok(!/lnurl|pay\.example/i.test(JSON.stringify(saved[`main::${LINKS[name].hash}`])), 'a single-use link is never kept');
   assert.ok(saved[`main::${LINKS.reusable.hash}`].payLink, 'a reusable one still is');
   assert.deepEqual(errors, []);
   console.log(`✓ screenshots: ${output}`);
