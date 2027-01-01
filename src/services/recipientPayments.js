@@ -23,6 +23,7 @@
 
 import { normalizeTx } from './txNormalizer.js';
 import { TX_CACHE_LIMIT, readCachedTransactions } from '../utils/txCache.js';
+import { getTxDescription } from '../utils/txMessage.js';
 
 const PAGE_SIZE = 100;
 /** How long one wallet may take before its cached list answers instead. */
@@ -117,9 +118,12 @@ export async function loadRecipientPayments({
         // A pending receive is a request nobody has paid: nothing is on its way.
         const pending = tx.status === 'pending';
         if (NEVER_MOVED.has(tx.status) || (pending && (!includePending || tx.type !== 'outgoing'))) return [];
-        if (!matchesRecipient(tx, metadataFor(tx.id, wallet.id), { aliases, contactId })) return [];
+        const meta = metadataFor(tx.id, wallet.id);
+        if (!matchesRecipient(tx, meta, { aliases, contactId })) return [];
         return [{
           ...tx,
+          // With what the payment link said, when the payment itself says nothing.
+          description: getTxDescription(tx, meta?.description),
           walletId: wallet.id,
           sourceKey: `${wallet.id}:${tx.id || tx.timestamp}`,
           amountSats: tx.recipientSats || Math.abs(Number(tx.amount) || 0),

@@ -365,6 +365,48 @@ test('pending service sends retain payment identity without offering completed-p
   }
 });
 
+test('what a single-use payment link says stays with its payment in every wallet, and the link does not', async () => {
+  const methods = component({
+    '../services/nostrRecipient': { npubFromLightningAddress: () => null },
+    '../services/lnAddressServices': { matchLnAddressService: () => null },
+    '../utils/successAction.js': { resolveSuccessAction: async () => null },
+  }).methods;
+  const hash = 'ab'.repeat(32);
+  // Each wallet's own answer to a payment, and the id its history lists that payment under.
+  const wallets = {
+    spark: { send: 'sendSparkPayment', result: { id: 'payment-1' }, listedAs: 'payment-1' },
+    lnbits: { send: 'sendLNBitsPayment', result: { paymentHash: hash }, listedAs: hash },
+    nwc: { send: 'sendNWCPayment', result: { preimage: 'cd'.repeat(32), paymentHash: hash }, listedAs: hash },
+  };
+  const error = console.error;
+  for (const [type, { send, result, listedAs }] of Object.entries(wallets)) {
+    const kept = [], queued = [];
+    const payment = () => ({ type: 'lnurl_pay', lnurl: 'lnurl1once', amount: 100, metadata: '[["text/plain","ESP32-ORANGE🟠"]]' });
+    const vm = { ...methods, $t: t, canConfirmPayment: true,
+      payerRule: refundAddress.payerAddressRule(null), refundAddress: null, pendingPayment: payment(),
+      walletStore: { activeWalletType: type, showPaymentError() {}, ...trackedSendsFor() }, activeWallet: { id: 'A', type },
+      walletTypeOf: () => type, addressBookStore: { findContactByAddress: () => null },
+      transactionMetadataStore: {
+        enqueuePendingContactLink: async value => queued.push(value),
+        setDescriptionForTransaction: async (...args) => kept.push(args),
+      },
+      [send]: async () => ({ ...result, status: 'completed', payLink: null }),
+      openSendSuccess() {}, refreshPayerBalance: async () => {}, returnAfterPayment() {},
+    };
+    await vm.confirmPayment();
+    assert.deepEqual(kept, [[listedAs, 'A', 'ESP32-ORANGE🟠']], type);
+    assert.deepEqual(queued, [], `${type}: nothing else about the link is kept`);
+
+    // Sent, and nobody has said how it ended: kept where the wallet named the payment.
+    kept.length = 0;
+    vm.pendingPayment = payment();
+    vm[send] = async () => { throw paymentOutcome.unconfirmedPayment('no answer', type === 'spark' ? {} : { paymentHash: hash }); };
+    console.error = () => {};
+    try { await vm.confirmPayment(); } finally { console.error = error; }
+    assert.deepEqual(kept, type === 'spark' ? [] : [[hash, 'A', 'ESP32-ORANGE🟠']], `${type}, unconfirmed`);
+  }
+});
+
 test('Pay again is unavailable until a payment completes, including failed payments', () => {
   const details = evaluate('../TransactionDetails.vue', { pinia: { mapState: () => ({}) }, '../utils/payAgain.js': payAgain, '../utils/nwcWallet.js': nwcWallet }).default;
   for (const status of ['pending', 'failed', 'completed']) {
