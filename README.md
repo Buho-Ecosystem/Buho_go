@@ -87,7 +87,6 @@ npm run build      # dist/spa
 | Read | For |
 | --- | --- |
 | [Developer.md](Developer.md) | Architecture, wallet providers, stores, building for Android |
-| [Feature records](docs/README.md) | How a feature works and the rules that keep it right |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branches, pull requests, tests and checks |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
 

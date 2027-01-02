@@ -8,8 +8,8 @@ import { boundedPaymentMax } from '../src/utils/paymentMax.js'
 import { unquotedFeeLimitSats } from '../src/utils/payingWallets.js'
 
 const base = process.env.KIOSK_BASE_URL || 'http://127.0.0.1:9100'
-const output = process.env.KIOSK_WITHDRAW_OUTPUT || 'docs/images/kiosk-pos'
-const report = process.env.KIOSK_WITHDRAW_REPORT || 'docs/reviews/kiosk-withdraw.json'
+const output = process.env.KIOSK_WITHDRAW_OUTPUT || 'output/kiosk-pos'
+const report = process.env.KIOSK_WITHDRAW_REPORT || 'output/kiosk-pos/kiosk-withdraw.json'
 await mkdir(output, { recursive: true })
 await mkdir(report.slice(0, report.lastIndexOf('/')) || '.', { recursive: true })
 const ledger = new InvoiceLedger()
