@@ -1,9 +1,4 @@
 <template>
-  <!-- Loading Screen -->
-  <LoadingScreen
-    :show="showLoadingScreen"
-    :loading-text="loadingText"
-  />
 
   <!-- The route presents as a 100% bottom sheet: dimmed ground, surface
        at the large detent, grabber + glass back for chrome. The identity
@@ -11,104 +6,93 @@
   <q-page class="iform-sheet-page">
     <div class="iform-sheet-scrim" aria-hidden="true" @click="goBack"></div>
 
-    <div class="iform-sheet" role="dialog" aria-modal="true" :aria-label="$t('Connect NWC Wallet')">
+    <div class="iform-sheet" role="dialog" aria-modal="true" :aria-label="$t('Connect a wallet')">
       <div class="iform-sheet-grab" aria-hidden="true"></div>
 
-      <!-- Connect form -->
+      <!-- Choose how, connect, then the wallet's own answer: what it is
+           (found), that it is already here (duplicate), or which part did
+           not answer (problem). Steps of this one sheet, never dialogs on
+           top of it. -->
       <template v-if="!showScanner">
-        <header class="iform-sheet-top">
-          <q-btn flat round dense class="glass-back-btn" :aria-label="$t('Back')" @click="goBack">
-            <Icon icon="tabler:chevron-left" width="20" height="20" />
-          </q-btn>
-          <div class="iform-sheet-title"></div>
-          <div class="iform-sheet-spacer"></div>
-        </header>
-
-        <div class="iform-sheet-scroll">
-          <div class="iform-body">
-            <div class="iform-hero">
-              <div class="iform-tile">
-                <!-- NWC Logo -->
-                <svg width="30" height="30" viewBox="0 0 257 256" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M110.938 31.0639C100.704 20.8691 84.0846 20.9782 73.8873 31.2091L7.91341 97.4141C-2.28517 107.646 -2.15541 123.974 8.07554 134.17L116.246 242.34C126.479 252.534 143.066 252.449 153.263 242.218L185.415 210.066C176.038 219.443 168.322 212.701 159.178 203.595L141.244 185.662C127.63 191.051 111.718 188.374 100.688 177.365L87.0221 163.699C86.5623 163.243 86.2075 162.767 85.9582 162.17C85.7089 161.572 85.5803 160.931 85.5797 160.284C85.5792 159.637 85.7067 158.995 85.955 158.398C86.2033 157.8 86.5923 157.293 87.0513 156.837L94.7848 149.103L77.9497 132.268C75.3144 129.638 74.8841 125.391 77.2407 122.522C79.9345 119.228 84.8188 119.053 87.7741 122.002L104.837 139.051L116.394 127.494L99.5187 110.661C96.8822 108.03 96.4531 103.784 98.8298 100.895C99.4602 100.128 100.244 99.5006 101.131 99.0542C102.019 98.6077 102.989 98.3518 103.981 98.3028C104.973 98.2538 105.964 98.4129 106.891 98.7697C107.818 99.1266 108.66 99.6733 109.363 100.375L126.495 117.393L133.755 110.132C134.211 109.673 134.66 109.259 135.258 109.01C135.855 108.761 136.496 108.632 137.144 108.632C137.791 108.631 138.432 108.758 139.03 109.006C139.628 109.254 140.171 109.618 140.628 110.077L154.316 123.738C165.208 134.609 168.056 150.431 162.964 163.943L180.901 181.88C190.045 190.985 197.696 197.785 207.074 188.408L247.645 147.836C237.893 157.588 229.881 150.075 220.244 140.446L110.938 31.0639Z" fill="url(#nwc_setup_grad)"/>
-                  <path d="M187.641 13.0273L153.153 47.4873L229.781 124.116C237.116 131.419 243.491 137.239 250.565 134.417C254.654 132.787 257.461 128.351 255.894 124.238C219.227 28.0253 219.212 28.0238 214.348 17.507C209.484 6.99014 195.804 4.76016 187.641 13.0273Z" fill="#897FFF"/>
-                  <defs>
-                    <linearGradient id="nwc_setup_grad" x1="123.989" y1="10.4384" x2="123.989" y2="249.939" gradientUnits="userSpaceOnUse">
-                      <stop stop-color="#FFCA4A"/>
-                      <stop offset="1" stop-color="#F7931A"/>
-                    </linearGradient>
-                  </defs>
-                </svg>
-              </div>
-              <div class="iform-hero-title">{{ $t('Connect NWC Wallet') }}</div>
-              <div class="iform-hero-sub">{{ $t('Link your existing Lightning wallet via Nostr Wallet Connect') }}</div>
-            </div>
-
-            <div class="iform-secrow">
-              <span class="iform-seclabel">{{ $t('Connection') }}</span>
-              <button class="iform-scan" type="button" @click="openScanner">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M4 7V6a2 2 0 0 1 2-2h2"/><path d="M4 17v1a2 2 0 0 0 2 2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v1"/><path d="M16 20h2a2 2 0 0 0 2-2v-1"/><path d="M5 12h14"/>
-                </svg>
-                {{ $t('Scan') }}
-              </button>
-            </div>
-
-            <div class="iform-group">
-              <div class="iform-row">
-                <div class="iform-label">{{ $t('Wallet Name') }}</div>
-                <q-input
-                  v-model="walletName"
-                  :placeholder="$t('e.g. My Lightning Wallet')"
-                  class="iform-input"
-                  borderless
-                  dense
-                  hide-bottom-space
-                />
-              </div>
-              <div class="iform-row">
-                <div class="iform-label">{{ $t('NWC Connection String') }}</div>
-                <q-input
-                  v-model="nwcString"
-                  :placeholder="$t('nostr+walletconnect://...')"
-                  class="iform-input"
-                  borderless
-                  dense
-                  type="textarea"
-                  autogrow
-                  hide-bottom-space
-                />
-              </div>
-            </div>
-
-            <!-- Error Message -->
-            <div v-if="errorMessage" class="error-message q-mt-md">
-              {{ errorMessage }}
-            </div>
-
-            <div class="iform-hint">
-              {{ $t('Get your NWC string from your Lightning wallet\'s settings') }}
-            </div>
-          </div>
-        </div>
-
-        <footer class="iform-sheet-footer">
-          <q-btn
-            class="iform-connect full-width"
-            :class="$q.dark.isActive ? 'dialog_add_btn_dark' : 'dialog_add_btn_light'"
-            :loading="isConnecting"
-            @click="validateAndConnect"
-            :disable="!walletName || !nwcString"
-            no-caps
-            unelevated
-          >
-            <span v-if="!isConnecting">{{ $t('Connect') }}</span>
-            <template v-slot:loading>
-              <q-spinner-dots class="q-mr-sm"/>
-              {{ $t('Connecting...') }}
-            </template>
-          </q-btn>
-        </footer>
+        <ConnectWalletChooser
+          v-if="step === 'choose'"
+          :offers="chooserOffers"
+          @choose="choose"
+          @back="goBack"
+        />
+        <GetWalletAppStep
+          v-else-if="step === 'get-app'"
+          @back="step = 'choose'"
+          @show-code="showCode"
+        />
+        <WalletApproveStep
+          v-else-if="step === 'approve' && approvingWallet"
+          v-model:location="approveLocation"
+          v-model:own-address="ownAddress"
+          :wallet="approvingWallet"
+          :state="pairingState"
+          :error="addressError"
+          @open="openApproval"
+          @cancel="cancelPairing"
+          @restart="restartPairing"
+          @scan="scanFromApprove"
+          @back="backToChooser"
+        />
+        <WalletAuthCodeStep
+          v-else-if="step === 'code'"
+          :uri="codeUri"
+          :expired="pairingState === 'expired'"
+          :copied="codeCopied"
+          @copy="copyCode"
+          @open="openCode"
+          @restart="showCode"
+          @back="backFromCode"
+        />
+        <PairingReturnStep
+          v-else-if="step === 'return'"
+          :hand-off="canHandOff"
+          @hand-off="handOffToApp"
+          @restart="backToChooser"
+          @back="goBack"
+        />
+        <NWCWalletFound
+          v-else-if="step === 'found'"
+          v-model:name="walletName"
+          :probe="probe"
+          :relay="relay"
+          :busy="isAdding"
+          @back="backToInput"
+          @add="addConnectedWallet"
+        />
+        <NWCDuplicateStep
+          v-else-if="step === 'duplicate'"
+          :existing="duplicate.wallet"
+          :same-connection="duplicate.sameConnection"
+          @back="backToInput"
+          @open="openExisting"
+          @add-anyway="step = 'found'"
+        />
+        <NWCConnectProblem
+          v-else-if="step === 'problem'"
+          :kind="problemKind"
+          :relay="relay"
+          :busy="isTesting"
+          @retry="testConnection"
+          @edit="backToInput"
+        />
+        <NWCConnectStep
+          v-else
+          v-model="nwcString"
+          :error="errorMessage"
+          :busy="isTesting"
+          :waiting="isWaiting"
+          :offer-code="fromChooser"
+          @back="backFromConnect"
+          @paste="pasteConnection"
+          @scan="openScanner"
+          @continue="testConnection"
+          @show-code="showCode"
+        />
       </template>
 
       <!-- Web QR scanner (native uses ScannerOverlay below) -->
@@ -117,7 +101,7 @@
           <q-btn flat round dense class="glass-back-btn" :aria-label="$t('Back')" @click="closeScanner">
             <Icon icon="tabler:chevron-left" width="20" height="20" />
           </q-btn>
-          <div class="iform-sheet-title">{{ $t('Scan QR Code') }}</div>
+          <div class="iform-sheet-title">{{ $t('Scan QR code') }}</div>
           <div class="iform-sheet-spacer"></div>
         </header>
 
@@ -140,7 +124,7 @@
                 <p class="error-text">{{ cameraErrorMessage }}</p>
                 <q-btn
                   unelevated
-                  :label="$t('Try Again')"
+                  :label="$t('Try again')"
                   @click="retryCamera"
                   class="retry-btn"
                   :class="$q.dark.isActive ? 'dialog_add_btn_dark' : 'dialog_add_btn_light'"
@@ -151,7 +135,7 @@
               <!-- Loading State -->
               <div v-if="cameraLoading && !cameraError" class="camera-loading">
                 <q-spinner-dots color="#F7931A" size="2em"/>
-                <p class="loading-text">{{ $t('Starting camera...') }}</p>
+                <p class="loading-text">{{ $t('Starting camera…') }}</p>
               </div>
 
               <!-- Scanning Frame -->
@@ -161,6 +145,22 @@
                 <div class="frame-corner bottom-left"></div>
                 <div class="frame-corner bottom-right"></div>
               </div>
+            </div>
+
+            <div class="column items-center q-mt-md">
+              <QrPhotoButton
+                tone="page"
+                @open="onPhotoOpen"
+                @closed="onPhotoClosed"
+                @read="onPhotoRead"
+                @fail="onPhotoFail"
+              />
+              <!-- Always there, so a note that appears is announced. -->
+              <p
+                class="text-center q-mb-none"
+                :class="[photoNote ? 'q-mt-sm' : '', $q.dark.isActive ? 'text-grey-4' : 'text-grey-7']"
+                aria-live="polite"
+              >{{ photoNote }}</p>
             </div>
           </div>
         </div>
@@ -182,7 +182,7 @@
     <ScannerOverlay
       v-if="nativeScannerActive"
       :active="nativeScannerActive"
-      :title="$t('Scan QR Code')"
+      :title="$t('Scan QR code')"
       :prompt="$t('Scan your NWC connection QR code')"
       continuous
       @scanned="handleQrScan"
@@ -194,42 +194,195 @@
 <script>
 import { isAddressRequest } from '../utils/lud23.js';
 import QrScanner from 'qr-scanner'
-import { createQrScanner } from '../utils/qrScanner'
+import { createPhotoPause, createQrScanner, pauseForPhoto, scannerFor } from '../utils/qrScanner'
 import { isNativeScannerAvailable } from '../utils/nativeScanner'
+import QrPhotoButton from '../components/QrPhotoButton.vue'
 import ScannerOverlay from '../components/ScannerOverlay.vue'
-import LoadingScreen from '../components/LoadingScreen.vue'
+import NWCConnectStep from '../components/nwc/NWCConnectStep.vue'
+import NWCWalletFound from '../components/nwc/NWCWalletFound.vue'
+import NWCDuplicateStep from '../components/nwc/NWCDuplicateStep.vue'
+import NWCConnectProblem from '../components/nwc/NWCConnectProblem.vue'
 import { useWalletStore } from '../stores/wallet'
-import { mapActions } from 'pinia'
-import { getUserFriendlyErrorMessage } from '../utils/userErrors'
+import { mapActions, mapState } from 'pinia'
+import { getUserFriendlyErrorMessage, translateErrorCode } from '../utils/userErrors'
 import { parseNwcConnection, NWC_REASON_I18N_KEYS } from '../utils/nwcConnection'
+import { findSameWallet, relayHost, suggestedWalletName } from '../utils/nwcWallet.js'
+import { NWC_ERROR } from '../utils/nwcErrors.js'
+import { probeNwcConnection } from '../services/nwcProbe.js'
+import { readClipboardCrossPlatform } from '../utils/shopClipboard.js'
+import { listenForNwcConnection, listenForPairingReturn, takeNwcConnection } from '../services/nwcConnectionIntake.js'
+import { createNwcClient } from '../services/nwcClient.js'
+import { Capacitor } from '@capacitor/core'
+import ConnectWalletChooser from '../components/nwc/ConnectWalletChooser.vue'
+import WalletApproveStep from '../components/nwc/WalletApproveStep.vue'
+import WalletAuthCodeStep from '../components/nwc/WalletAuthCodeStep.vue'
+import PairingReturnStep from '../components/nwc/PairingReturnStep.vue'
+import GetWalletAppStep from '../components/nwc/GetWalletAppStep.vue'
+import { findWalletApps, walletAppOffer } from '../services/walletApps.js'
+import {
+  APP_RETURN_URL, CODE_REQUEST, PAIRING_TTL_MS, RETURN_PATH,
+  answerRelays, approvalUrl, connectionFor, createPairingRequest, isPairingExpired, knownConnection,
+  normalizeWalletUrl, readReturn, returnRequestId, returnUrlFor, walletAuthUri,
+} from '../utils/nwcPairing.js'
+import { PAIRING, connectWallet, pairsByApproval } from '../utils/connectWallets.js'
+import {
+  clearPairing, listenForWalletAnswer, loadPairing, savePairing, takePairing,
+  waitForApproval, walletKnowsConnection,
+} from '../services/nwcPairing.js'
+import { buildAppHandoffUrl, isAndroidBrowser } from '../utils/publicCard.js'
+import { writeClipboardCrossPlatform } from '../utils/shopClipboard.js'
+import { openInAppBrowser } from '../utils/inAppBrowser.js'
 
+// Where each self-hosted wallet lives, by wallet id: { albyhub: 'https://…' }.
+const OWN_ADDRESSES_KEY = 'buhoGO_connect_addresses'
+
+function readOwnAddresses() {
+  try { return JSON.parse(localStorage.getItem(OWN_ADDRESSES_KEY) || '{}') || {} } catch { return {} }
+}
+
+/**
+ * Connect a wallet over Nostr Wallet Connect, test first and name second:
+ *
+ *   choose    — which wallet (utils/connectWallets: Alby Hub, Coinos, …)
+ *   approve   — approve BuhoGO on the wallet's own page or app
+ *   get-app   — web on Android: a wallet app on this phone needs BuhoGO for Android
+ *   code      — a code the wallet app scans and approves (NWC-08)
+ *   return    — a wallet sent the person back, but nothing waits for it here
+ *   connect   — paste or scan; the secret stays hidden
+ *   found     — the wallet answered: its name, balance, address, what this
+ *               connection may do and its spending limit; then Add wallet
+ *   duplicate — it is a wallet that is already here
+ *   problem   — the relay or the wallet did not answer, and which one
+ *
+ * Nothing is saved until Add wallet; the store reuses the test result.
+ * Approving and the code never show a secret: BuhoGO makes the
+ * connection's key pair, the wallet answers with its own key and relays
+ * (utils/nwcPairing), and the result is tested like a pasted one.
+ *
+ * Routes: /connect-wallet starts at choose, /nwc-setup at connect (links
+ * and Home hand a connection over), /nwc/connected is a Hub's return.
+ */
 export default {
   name: 'NWCSetupPage',
   components: {
-    LoadingScreen,
+    QrPhotoButton,
     ScannerOverlay,
+    NWCConnectStep,
+    NWCWalletFound,
+    NWCDuplicateStep,
+    NWCConnectProblem,
+    ConnectWalletChooser,
+    WalletApproveStep,
+    WalletAuthCodeStep,
+    PairingReturnStep,
+    GetWalletAppStep,
   },
   data() {
     return {
-      walletName: '',
+      step: 'connect',
+      // Reached from the chooser: Back returns there, and the code is offered.
+      fromChooser: false,
+      // The connection came from approving or a code, not from the field.
+      paired: false,
+      // The name a paired wallet gets when its own is not one (an entry's
+      // `keepName`, for wallets that call themselves after a server).
+      pairedName: '',
+      // utils/nwcPairing request while one is out; its state for the steps.
+      pairing: null,
+      pairingState: 'ready',
+      // The utils/connectWallets id being approved, where it lives (a
+      // location id, or 'own' with the address typed), and what is wrong
+      // with that address.
+      approveWallet: '',
+      approveLocation: '',
+      ownAddress: '',
+      addressError: '',
+      codeUri: '',
+      codeCopied: false,
+      // The step Back from the code returns to.
+      codeBackStep: '',
+      canHandOff: false,
+      // services/walletApps: how a wallet app on this phone is offered, if at all.
+      walletApp: null,
       nwcString: '',
-      isConnecting: false,
+      walletName: '',
       errorMessage: '',
+      isTesting: false,
+      isWaiting: false,
+      isAdding: false,
+      // services/nwcProbe result for the connection being added.
+      probe: null,
+      problemKind: 'no-answer',
+      duplicate: { wallet: null, sameConnection: false },
       showScanner: false,
       nativeScannerActive: false,
       cameraError: false,
       cameraErrorMessage: '',
+      // Choose photo: what the last photo gave instead of a code.
+      photoNote: '',
       cameraLoading: true,
       qrScanner: null,
-      showLoadingScreen: false,
-      loadingText: '',
+    }
+  },
+  computed: {
+    ...mapState(useWalletStore, ['wallets']),
+    approvingWallet() {
+      const wallet = connectWallet(this.approveWallet);
+      if (wallet?.pairing !== PAIRING.WALLET_APP) return wallet;
+      // Named after the app when there is one; Android asks which when several.
+      const names = this.walletApp?.names || [];
+      return { ...wallet, name: names.length === 1 ? names[0] : this.$t('Wallet app') };
+    },
+    /** Choices that depend on this device, for the chooser. */
+    chooserOffers() {
+      const offer = this.walletApp;
+      if (!offer) return {};
+      const subtitle = offer.mode === 'open' ? offer.names.join(', ') : this.$t('In BuhoGO for Android');
+      return { walletapp: { subtitle } };
+    },
+    relay() {
+      return relayHost(this.probe?.normalized || parseNwcConnection(this.nwcString).normalized || '');
+    },
+  },
+  watch: {
+    nwcString() {
+      this.errorMessage = '';
+    },
+  },
+  created() {
+    this.photoPause = createPhotoPause({
+      scanner: () => this.qrScanner,
+      canResume: () => this.showScanner && !this.cameraError,
+      restart: () => this.startQrScanner(),
+    });
+  },
+  // A connection opened from another app, or scanned or pasted on Home,
+  // arrives here and is tested at once; while the sheet is open, a new one
+  // replaces it.
+  mounted() {
+    this.findWalletApp();
+    this.stopListening = listenForNwcConnection((connection) => this.useHandedConnection(connection));
+    this.stopReturnListening = listenForPairingReturn((query) => this.finishFromReturn(query));
+    if (this.$route.path === RETURN_PATH) {
+      this.finishFromReturn(this.$route.query);
+      return;
+    }
+    const handed = takeNwcConnection();
+    if (handed) {
+      this.useHandedConnection(handed);
+    } else if (this.$route.path === '/connect-wallet') {
+      this.step = 'choose';
     }
   },
   beforeUnmount() {
+    this.stopListening?.();
+    this.stopReturnListening?.();
+    // The kept request stays: a Hub's return can still finish it.
+    this.stopWatching();
     this.stopQrScanner();
   },
   methods: {
-    ...mapActions(useWalletStore, ['addWallet']),
+    ...mapActions(useWalletStore, ['addWallet', 'switchActiveWallet']),
 
     goBack() {
       if (window.history.length > 1) {
@@ -239,53 +392,395 @@ export default {
       }
     },
 
-    validateNwcString(nwcString) {
-      // Single source of truth for what counts as a valid NWC string —
-      // see src/utils/nwcConnection.js. Accepts every known prefix variant
-      // (no-slash, no-plus, web+, lightning: wrapper, case-insensitive)
-      // and validates required params structurally.
-      const result = parseNwcConnection(nwcString);
-      if (result.ok) return true;
-      const key = NWC_REASON_I18N_KEYS[result.reason] || 'Invalid connection string format';
-      return this.$t(key);
+    /** Why a connection string cannot be used, or '' when it can. */
+    connectionProblem(raw) {
+      const result = parseNwcConnection(raw);
+      if (result.ok) return '';
+      return this.$t(NWC_REASON_I18N_KEYS[result.reason] || 'Invalid connection string format');
     },
 
-    async validateAndConnect() {
-      if (!this.walletName.trim()) {
-        this.errorMessage = this.$t('Wallet name is required');
-        return;
-      }
+    useHandedConnection(connection, { paired = false, name = '' } = {}) {
+      if (this.isTesting || this.isAdding) return;
+      this.closeScanner();
+      this.paired = paired;
+      this.pairedName = name;
+      this.nwcString = connection;
+      this.testConnection();
+    },
 
-      const validation = this.validateNwcString(this.nwcString);
-      if (validation !== true) {
-        this.errorMessage = validation;
-        return;
-      }
+    /** Back from found, duplicate or problem: to where the connection came from. */
+    backToInput() {
+      this.step = this.paired ? 'choose' : 'connect';
+      if (this.paired) this.nwcString = '';
+    },
 
-      this.isConnecting = true;
+    backFromConnect() {
+      if (this.fromChooser) this.step = 'choose';
+      else this.goBack();
+    },
+
+    backToChooser() {
+      this.cancelPairing();
+      this.step = 'choose';
+    },
+
+    backFromCode() {
+      this.cancelPairing();
+      this.step = this.codeBackStep || 'choose';
+    },
+
+    /** Whether this device can offer a wallet app on this phone (services/walletApps). */
+    async findWalletApp() {
+      const native = Capacitor.isNativePlatform();
+      const apps = await findWalletApps({ native });
+      this.walletApp = walletAppOffer({ apps, native, userAgent: navigator.userAgent });
+    },
+
+    /** A row in the chooser: its entry says how that wallet connects. */
+    choose(id) {
+      const wallet = connectWallet(id);
+      if (!wallet) return;
+      this.fromChooser = true;
       this.errorMessage = '';
+      if (wallet.pairing === PAIRING.WALLET_APP && this.walletApp?.mode !== 'open') {
+        this.step = 'get-app';
+        return;
+      }
+      if (wallet.pairing === PAIRING.SHEET) {
+        this.$router.replace(wallet.route);
+        return;
+      }
+      if (wallet.pairing === PAIRING.MANUAL) {
+        this.step = 'connect';
+        return;
+      }
+      this.approveWallet = wallet.id;
+      this.pairingState = 'ready';
+      this.addressError = '';
+      this.restoreLocation(wallet);
+      this.step = 'approve';
+      // A wallet app opens at once: the tap on its row is the tap that opens it.
+      if (wallet.pairing === PAIRING.WALLET_APP) this.openApproval();
+    },
 
+    /** The first location, or the person's own address when they used one before. */
+    restoreLocation(wallet) {
+      const saved = wallet.approval.selfHosted ? readOwnAddresses()[wallet.id] : '';
+      this.ownAddress = saved || '';
+      this.approveLocation = saved ? 'own' : (wallet.approval.locations?.[0]?.id || '');
+    },
+
+    /** Where the approval page lives for this approval, or '' (and why) when the typed address is not one. */
+    approvalBase(wallet) {
+      if (this.approveLocation !== 'own') {
+        return wallet.approval.locations?.find((place) => place.id === this.approveLocation)?.url || '';
+      }
+      const url = normalizeWalletUrl(this.ownAddress, { approvalPath: wallet.approval.path });
+      if (!url) {
+        this.addressError = this.$t("That doesn't look like a web address.");
+        return null;
+      }
       try {
-        this.showLoadingScreen = true;
-        this.loadingText = this.$t('Connecting to wallet...');
+        localStorage.setItem(OWN_ADDRESSES_KEY, JSON.stringify({ ...readOwnAddresses(), [wallet.id]: url }));
+      } catch { /* storage unavailable */ }
+      return url;
+    },
 
-        await this.addWallet({
-          name: this.walletName.trim(),
-          nwcUrl: this.nwcString.trim()
+    /**
+     * Open the wallet's approval page. The first time makes and keeps the
+     * request and starts watching for the answer; later taps reopen the
+     * same page for the same request.
+     */
+    async openApproval() {
+      const wallet = this.approvingWallet;
+      if (!pairsByApproval(wallet)) return;
+      if (this.pairingState !== 'waiting') {
+        const baseUrl = this.approvalBase(wallet);
+        if (baseUrl === null) return;
+        this.addressError = '';
+        await this.startPairing(wallet.id, { baseUrl });
+      }
+      if (wallet.pairing === PAIRING.WALLET_APP) {
+        this.openOutside(walletAuthUri(this.pairing, { returnTo: APP_RETURN_URL }));
+        return;
+      }
+      // A wallet that sends the person back opens in place on the web;
+      // one that does not gets its own tab.
+      this.openOutside(approvalUrl(this.pairing, wallet), { sameTab: wallet.pairing === PAIRING.APPROVE_AND_RETURN });
+    },
+
+    /** The code a wallet app scans (NWC-08), with a fresh request. */
+    async showCode() {
+      // A new code from an expired one keeps where Back goes.
+      if (this.step !== 'code') this.codeBackStep = this.step;
+      this.step = 'code';
+      this.codeUri = '';
+      this.codeCopied = false;
+      await this.startPairing(CODE_REQUEST);
+      this.codeUri = walletAuthUri(this.pairing);
+    },
+
+    async copyCode() {
+      await writeClipboardCrossPlatform(this.codeUri);
+      this.codeCopied = true;
+    },
+
+    /** The code, opened in a wallet app on this phone; in the app, the wallet may send the person back. */
+    openCode() {
+      const returnTo = Capacitor.isNativePlatform() ? APP_RETURN_URL : '';
+      this.openOutside(walletAuthUri(this.pairing, { returnTo }), { sameTab: true });
+    },
+
+    /**
+     * Make, keep and watch a request. An approve-known wallet answers by
+     * knowing the connection; every other one (and a code) by an info
+     * event on its relays.
+     */
+    async startPairing(walletId, { baseUrl = '' } = {}) {
+      this.stopWatching();
+      const request = createPairingRequest(walletId, { baseUrl });
+      await savePairing(request);
+      this.watchPairing(request);
+    },
+
+    /** Wait for the answer to a kept request, until it expires. */
+    watchPairing(request) {
+      const wallet = connectWallet(request.walletId);
+      // A connection from an earlier pairing in this sheet is done with.
+      this.paired = false;
+      this.pairing = request;
+      this.pairingState = 'waiting';
+      const left = PAIRING_TTL_MS - (Date.now() - Number(request.createdAt));
+      this.expiryTimer = setTimeout(() => this.expirePairing(), Math.max(0, left));
+      const name = wallet?.keepName ? wallet.name : '';
+      if (wallet?.pairing === PAIRING.APPROVE_KNOWN) {
+        const connection = knownConnection(request, wallet);
+        const watch = new AbortController();
+        this.knownWatch = watch;
+        waitForApproval(connection, { signal: watch.signal, ask: (c) => this.askWallet(c) })
+          .then((approved) => { if (approved) this.finishPairing(request, connection, { name }); });
+      } else {
+        this.stopAnswerListening = this.listenForAnswer(request, (answer) => {
+          this.finishPairing(request, connectionFor(request, answer), { name });
         });
+      }
+    },
 
-        this.loadingText = this.$t('Loading wallet...');
-        await new Promise(resolve => setTimeout(resolve, 500));
+    /** Listening for a wallet's answer, one method so a test harness can answer instead. */
+    listenForAnswer(request, onAnswer) {
+      return listenForWalletAnswer(request, answerRelays(connectWallet(request.walletId)), onAnswer);
+    },
 
+    /** Does the wallet know this connection yet (approve-known)? Replaceable in a test harness. */
+    askWallet(connection) {
+      return walletKnowsConnection(connection, { createClient: createNwcClient });
+    },
+
+    /**
+     * An answer arrived: take the kept request (once, so a second answer
+     * for the same approval does nothing) and test the connection.
+     */
+    async finishPairing(request, connection, { name = '' } = {}) {
+      const taken = await takePairing(request.id);
+      if (!taken) return;
+      this.stopWatching();
+      this.closeInAppBrowser();
+      this.pairing = null;
+      this.pairingState = 'ready';
+      if (!connection) {
+        this.errorMessage = this.$t('The wallet answered with a connection BuhoGO cannot use.');
+        this.step = 'connect';
+        return;
+      }
+      this.useHandedConnection(connection, { paired: true, name });
+    },
+
+    /**
+     * A wallet's return address, opened on this route or handed to this
+     * open sheet. A Hub's return carries the answer; a wallet app's return
+     * only names the request, whose answer comes over the relay: it brings
+     * the waiting step back, also after the system closed BuhoGO.
+     */
+    async finishFromReturn(query) {
+      const answer = readReturn(query);
+      const requestId = answer?.requestId || returnRequestId(query);
+      if (!answer && requestId && (this.paired || this.isTesting || this.pairing?.id === requestId)) return;
+      const request = requestId && await loadPairing();
+      if (!answer && request?.id === requestId && !isPairingExpired(request)) {
+        this.resumePairing(request);
+        return;
+      }
+      if (!answer || !request || request.id !== answer.requestId || (answer.state && answer.state !== request.state)) {
+        // Answered already over the relay (this sheet is on it), or not
+        // this BuhoGO's request.
+        if (this.paired || this.isTesting) return;
+        this.canHandOff = !Capacitor.isNativePlatform() && isAndroidBrowser(navigator.userAgent);
+        this.returnQuery = query;
+        this.step = 'return';
+        return;
+      }
+      const wallet = connectWallet(request.walletId);
+      this.finishPairing(request, connectionFor(request, answer), { name: wallet?.keepName ? wallet.name : '' });
+    },
+
+    /** Back to the step a kept request belongs to, waiting for its answer. */
+    resumePairing(request) {
+      if (request.walletId === CODE_REQUEST) {
+        this.codeUri = walletAuthUri(request);
+        this.step = 'code';
+      } else {
+        this.approveWallet = request.walletId;
+        this.step = 'approve';
+      }
+      this.watchPairing(request);
+    },
+
+    /** From an Android browser, give the return address to the app. */
+    handOffToApp() {
+      const intent = buildAppHandoffUrl(returnUrlFor(this.returnQuery));
+      if (intent) window.location.href = intent;
+    },
+
+    expirePairing() {
+      this.stopWatching();
+      clearPairing();
+      this.pairing = null;
+      this.pairingState = 'expired';
+    },
+
+    cancelPairing() {
+      this.stopWatching();
+      clearPairing();
+      this.pairing = null;
+      this.pairingState = 'ready';
+    },
+
+    restartPairing() {
+      this.pairingState = 'ready';
+      this.openApproval();
+    },
+
+    stopWatching() {
+      clearTimeout(this.expiryTimer);
+      this.knownWatch?.abort();
+      this.knownWatch = null;
+      this.stopAnswerListening?.();
+      this.stopAnswerListening = null;
+    },
+
+    scanFromApprove() {
+      this.step = 'connect';
+      this.openScanner();
+    },
+
+    /**
+     * Open a wallet's page or app. In the app a web page opens in the
+     * in-app browser, so the person approves without leaving BuhoGO, and a
+     * wallet app's link opens that app. On the web a page that sends the
+     * person back opens in place, any other in a new tab.
+     */
+    openOutside(url, { sameTab = false } = {}) {
+      const webPage = /^https?:/i.test(url);
+      if (Capacitor.isNativePlatform() && webPage) {
+        openInAppBrowser(url);
+        return;
+      }
+      if (Capacitor.isNativePlatform() || sameTab) {
+        window.location.href = url;
+        return;
+      }
+      window.open(url, '_blank', 'noopener');
+    },
+
+    /** The approval page is done with once the answer is here (where the system lets an app close it). */
+    async closeInAppBrowser() {
+      if (!Capacitor.isNativePlatform()) return;
+      try {
+        const { Browser } = await import('@capacitor/browser');
+        await Browser.close();
+      } catch { /* not open, or not closable on this system */ }
+    },
+
+    async pasteConnection() {
+      const text = (await readClipboardCrossPlatform()) || '';
+      if (!text.trim()) {
+        this.errorMessage = this.$t('The clipboard is empty.');
+        return;
+      }
+      this.nwcString = text.trim();
+      this.errorMessage = this.connectionProblem(this.nwcString);
+    },
+
+    /**
+     * Ask the wallet before saving anything. Its answer decides the next
+     * step: found, duplicate, or which part did not answer.
+     */
+    async testConnection() {
+      const problem = this.connectionProblem(this.nwcString);
+      if (problem) {
+        this.errorMessage = problem;
+        this.step = 'connect';
+        return;
+      }
+      this.isTesting = true;
+      this.isWaiting = false;
+      this.errorMessage = '';
+      try {
+        const probe = await this.probeConnection(this.nwcString, { onWaiting: () => { this.isWaiting = true; } });
+        this.probe = probe;
+        this.walletName = this.pairedName || suggestedWalletName(probe, this.$t('Lightning wallet'));
+        const existing = findSameWallet(this.wallets, probe);
+        if (existing) {
+          const sameConnection = parseNwcConnection(existing.nwcUrl).pubkey === probe.connectionPubkey;
+          this.duplicate = { wallet: existing, sameConnection };
+          this.step = 'duplicate';
+        } else {
+          this.step = 'found';
+        }
+      } catch (error) {
+        console.warn('NWC connection test failed:', error?.message || error);
+        if (error?.code === NWC_ERROR.NO_ANSWER || error?.code === NWC_ERROR.RELAY_UNREACHABLE) {
+          this.problemKind = error.code === NWC_ERROR.RELAY_UNREACHABLE ? 'relay' : 'no-answer';
+          this.step = 'problem';
+        } else {
+          const t = this.$t.bind(this);
+          this.errorMessage = translateErrorCode(error, t) || getUserFriendlyErrorMessage(error, 'connect', t);
+          this.step = 'connect';
+        }
+      } finally {
+        this.isTesting = false;
+        this.isWaiting = false;
+      }
+    },
+
+    /** The connection test (services/nwcProbe), one method so a test harness can stand in for a wallet. */
+    probeConnection(url, options) {
+      return probeNwcConnection(url, options);
+    },
+
+    async addConnectedWallet() {
+      if (!this.probe || this.isAdding) return;
+      this.isAdding = true;
+      try {
+        await this.addWallet({ name: this.walletName, nwcUrl: this.probe.normalized, probe: this.probe });
         // Straight into the wallet; the tour waits in About > Onboarding Guide.
         this.$router.replace('/wallet');
       } catch (error) {
-        console.error('Failed to connect NWC wallet:', error);
-        this.showLoadingScreen = false;
-        this.errorMessage = getUserFriendlyErrorMessage(error, 'connect', this.$t.bind(this));
+        console.error('Failed to add NWC wallet:', error);
+        // A reason BuhoGO knows (already added, saved wallets unavailable)
+        // replaces the generic title, which would blame the connection.
+        const t = this.$t.bind(this);
+        this.errorMessage = translateErrorCode(error, t) || getUserFriendlyErrorMessage(error, 'connect', t);
+        this.step = 'connect';
       } finally {
-        this.isConnecting = false;
+        this.isAdding = false;
       }
+    },
+
+    /** The wallet is already here: use it instead of adding it twice. */
+    async openExisting() {
+      await this.switchActiveWallet(this.duplicate.wallet.id);
+      this.$router.replace('/wallet');
     },
 
     async openScanner() {
@@ -306,6 +801,7 @@ export default {
 
     closeScanner() {
       this.stopQrScanner();
+      this.photoNote = '';
       this.nativeScannerActive = false;
       this.showScanner = false;
       this.cameraError = false;
@@ -314,8 +810,11 @@ export default {
     },
 
     async startQrScanner() {
+      // The photo picker is open: the camera comes back once it closes.
+      if (this.photoPause.paused) return;
       try {
-        if (!this.$refs.videoElement) {
+        const videoEl = this.$refs.videoElement;
+        if (!videoEl) {
           throw new Error('Video element not found');
         }
 
@@ -324,8 +823,8 @@ export default {
           throw new Error('No camera found on this device.');
         }
 
-        this.qrScanner = createQrScanner(
-          this.$refs.videoElement,
+        this.qrScanner = scannerFor(videoEl, this.qrScanner, () => createQrScanner(
+          videoEl,
           (result) => this.handleQrScan(result.data),
           {
             returnDetailedScanResult: false,
@@ -333,9 +832,11 @@ export default {
             highlightCodeOutline: true,
             preferredCamera: 'environment'
           }
-        );
+        ));
 
         await this.qrScanner.start();
+        // Choose photo was tapped while the camera was still starting.
+        if (this.photoPause.paused) pauseForPhoto(this.qrScanner);
         this.cameraLoading = false;
         this.cameraError = false;
 
@@ -346,6 +847,7 @@ export default {
     },
 
     stopQrScanner() {
+      this.photoPause.forget();
       if (this.qrScanner) {
         this.qrScanner.stop();
         this.qrScanner.destroy();
@@ -356,7 +858,7 @@ export default {
     handleQrScan(qrData) {
       if (isAddressRequest(qrData)) {
         this.closeScanner();
-        this.$q.notify({ type: 'info', message: this.$t('This code asks for your Lightning address. Scan it from Home after setting up your wallet.') });
+        this.$q.notify({ type: 'info', message: this.$t('This code asks for your payment address. Scan it from Home after setting up your wallet.') });
         return;
       }
       if (!qrData) return;
@@ -367,15 +869,10 @@ export default {
       // tailored message — users routinely confuse the two.
       const result = parseNwcConnection(qrData);
       if (result.ok) {
-        // Persist the canonical form, not the raw scan, so downstream
-        // code (store, provider) only ever sees one shape.
+        // The canonical form (every relay kept), then straight on to the test.
         this.nwcString = result.normalized;
         this.closeScanner();
-        this.$q.notify({
-          type: 'positive',
-          message: this.$t('NWC connection string scanned'),
-          timeout: 1500,
-        });
+        this.testConnection();
         return;
       }
 
@@ -385,6 +882,26 @@ export default {
         message: this.$t('Invalid QR code'),
         caption: this.$t(reasonKey),
       });
+    },
+
+    /** Choose photo: the camera goes off while the picker is open. */
+    onPhotoOpen() {
+      this.photoNote = '';
+      this.photoPause.pause();
+    },
+
+    onPhotoClosed() {
+      this.photoPause.resume();
+    },
+
+    onPhotoRead(text) {
+      this.handleQrScan(text);
+      this.photoPause.resume();
+    },
+
+    onPhotoFail({ message }) {
+      this.photoNote = message;
+      this.photoPause.resume();
     },
 
     onCameraError(error) {
@@ -423,16 +940,6 @@ export default {
   margin: 4px 0 14px;
 }
 
-/* Error Message */
-.error-message {
-  color: #FF4B4B;
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  text-align: center;
-  padding: 0.5rem;
-  background: rgba(255, 75, 75, 0.1);
-  border-radius: 8px;
-}
 
 /* Scanner Styles */
 .qr-scanner-container {

@@ -309,9 +309,9 @@ await test('extractDocContacts: an undecodable npub is treated as foreign', () =
   assert.equal(manual.length, 0);
 });
 
-await test('buildContactsDocEvent: signs kind 30078 with the frozen d tag', () => {
+await test('buildContactsDocEvent: signs kind 30078 with the frozen d tag', async () => {
   const doc = mergeEntriesIntoDoc({ doc: emptyDoc(), entries: [nostrEntry()] }).doc;
-  const event = buildContactsDocEvent({
+  const event = await buildContactsDocEvent({
     secretKey: ALICE_SECRET,
     pubkey: ALICE_PUBKEY,
     doc,
@@ -329,10 +329,10 @@ await test('buildContactsDocEvent: signs kind 30078 with the frozen d tag', () =
   assert.deepEqual(roundTripped, doc);
 });
 
-await test('buildContactsDocEvent: refuses an over-sized doc instead of truncating', () => {
+await test('buildContactsDocEvent: refuses an over-sized doc instead of truncating', async () => {
   const doc = emptyDoc();
   doc.contacts.push({ id: 'c-big', name: 'x'.repeat(MAX_DOC_PLAINTEXT_BYTES), npub: BOB_NPUB, updatedAt: 1 });
-  assert.throws(
+  await assert.rejects(
     () => buildContactsDocEvent({ secretKey: BOB_SECRET, pubkey: BOB_PUBKEY, doc }),
     (err) => err.code === 'CONTACTS_DOC_TOO_LARGE',
   );
@@ -474,6 +474,22 @@ await test('fetchContactsDoc: a connected relay gets the full window before empt
     timeoutMs: 9000,
   });
   assert.equal(relay.eoseTimeout, 9000);
+});
+
+await test('fetchContactsDoc: a connected relay that stays silent until the window ends is not "reached"', async () => {
+  // A socket can outlive the network: it stays open and simply never answers.
+  const pool = {
+    async ensureRelay() { return { connected: true }; },
+    querySync: (_urls, _filter, { maxWait }) => new Promise((resolve) => setTimeout(() => resolve([]), maxWait)),
+  };
+  const result = await fetchContactsDoc({
+    pool,
+    relays: ['wss://a.test', 'wss://b.test'],
+    pubkey: ALICE_PUBKEY,
+    secretKey: ALICE_SECRET,
+    timeoutMs: 40,
+  });
+  assert.equal(result.reachedRelays, 0);
 });
 
 await test('fetchContactsDoc: a pool without ensureRelay can never prove absence', async () => {

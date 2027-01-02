@@ -45,7 +45,7 @@
             <tbody>
               <tr v-for="tier in pricingRows" :key="tier.id">
                 <th scope="row">{{ tier.label }}</th>
-                <td>{{ formatSats(tier.priceSats) }} {{ $t('sats') }}</td>
+                <td>{{ formatSats(tier.priceSats) }}</td>
               </tr>
             </tbody>
           </table>
@@ -151,7 +151,7 @@
                     >
                       <q-item-section>
                         <q-item-label>{{ wallet.name }}</q-item-label>
-                        <q-item-label caption>{{ formatSats(wallet.balance) }} {{ $t('sats') }}</q-item-label>
+                        <q-item-label caption>{{ formatSats(wallet.balance) }}</q-item-label>
                       </q-item-section>
                       <q-item-section v-if="wallet.id === selectedWalletId" side>
                         <Icon icon="tabler:check" width="16" height="16" />
@@ -171,8 +171,8 @@
           <!-- Paying from another wallet: the code, and the sheet watching for it. -->
           <div v-if="external.open && invoice" class="claim-external">
             <vue-qrcode :value="invoice.invoice.toUpperCase()" :options="qrOptions" class="claim-qr" />
-            <button type="button" class="claim-code" :aria-label="$t('Copy payment code')" @click="copyInvoice">
-              <span class="claim-code-text">{{ truncatedInvoice }}</span>
+            <button type="button" class="claim-code" @click="copyInvoice">
+              <span class="claim-code-text">{{ $t('Copy payment code') }}</span>
               <Icon :icon="external.copied ? 'tabler:copy-check' : 'tabler:copy'" width="15" height="15" />
             </button>
             <div class="claim-waiting">
@@ -219,7 +219,7 @@
             @click="getWithWallet"
           >
             <q-spinner v-if="busy" size="18px" />
-            <span v-else>{{ $t('Get it for {sats} sats', { sats: formatSats(totalSats) }) }}</span>
+            <span v-else>{{ $t('Get it for {sats}', { sats: formatSats(totalSats) }) }}</span>
           </button>
           <button
             v-else-if="primaryAction === 'external'"
@@ -250,8 +250,10 @@
 
 <script>
 import { Icon } from '@iconify/vue';
+import { formatFiatAmount, formatNumber } from '../utils/amountFormatting.js';
 import VueQrcode from '@chenfengyuan/vue-qrcode';
 import { useIdentityStore } from '../stores/identity';
+import { payWithNwc } from '../services/nwcPayment.js';
 import { useProfileStore } from '../stores/profile';
 import { useWalletStore } from '../stores/wallet';
 import { useTransactionMetadataStore } from '../stores/transactionMetadata';
@@ -278,13 +280,13 @@ import {
 import { invoiceAmountMsat } from '../utils/addressUtils';
 import { fiatRatesService } from '../utils/fiatRates';
 import { formatCalendarDate } from '../utils/timeFormatting';
+import { feeReserveSats } from '../utils/payingWallets.js';
+import { isUnconfirmedPayment } from '../utils/paymentOutcome.js';
+import { buildPaymentError } from '../utils/userErrors.js';
 
 const SEARCH_DEBOUNCE_MS = 350;
 /** One uninterrupted wait for an in-app payment before "Almost ready". */
 const ACTIVATION_WAIT_MS = 90_000;
-/** Keep a fee reserve so a wallet that "has exactly enough" is not offered. */
-const FEE_RESERVE_RATIO = 0.01;
-const FEE_RESERVE_MIN_SATS = 10;
 
 export default {
   name: 'Nip05MarketplaceSheet',
@@ -387,7 +389,7 @@ export default {
         case 'mine': return this.$t('Already yours');
         case 'unavailable': return this.$t('Not available');
         case 'available':
-          return this.$t('Available · {sats} sats a year', { sats: this.formatSats(this.lookup.pricePerYear) });
+          return this.$t('Available · {sats} a year', { sats: this.formatSats(this.lookup.pricePerYear) });
         default: return this.$t('Type a name to check it.');
       }
     },
@@ -433,8 +435,8 @@ export default {
       const until = formatCalendarDate(expiresAtFor(Date.now(), this.years), this.$i18n.locale);
       const fiat = this.fiatFor(this.totalSats);
       const total = fiat
-        ? this.$t('{sats} sats · about {fiat}', { sats: this.formatSats(this.totalSats), fiat })
-        : this.$t('{sats} sats', { sats: this.formatSats(this.totalSats) });
+        ? this.$t('{sats} · about {fiat}', { sats: this.formatSats(this.totalSats), fiat })
+        : this.formatSats(this.totalSats);
       return this.$t('{years}, until {date} · {total}', { years: this.yearsLabel, date: until, total });
     },
 
@@ -445,7 +447,8 @@ export default {
     payableWallets() {
       const total = this.totalSats;
       if (!total) return [];
-      const reserve = Math.max(FEE_RESERVE_MIN_SATS, Math.ceil(total * FEE_RESERVE_RATIO));
+      // A wallet that "has exactly enough" is not offered (shared reserve rule).
+      const reserve = feeReserveSats(total);
       const activeId = this.walletStore.activeWalletId;
       return (this.walletStore.wallets || [])
         .filter((wallet) => this.walletStore.connectionStates?.[wallet.id]?.connected)
@@ -471,7 +474,7 @@ export default {
 
     selectedWalletLabel() {
       const wallet = this.selectedWallet;
-      return wallet ? `${wallet.name} · ${this.formatSats(wallet.balance)} ${this.$t('sats')}` : '';
+      return wallet ? `${wallet.name} · ${this.formatSats(wallet.balance)}` : '';
     },
 
     /** 'use' | 'get' | 'external' | '' (disabled) */
@@ -486,11 +489,6 @@ export default {
     secondaryAction() {
       if (this.external.open) return 'back';
       return this.primaryAction === 'get' ? 'external' : '';
-    },
-
-    truncatedInvoice() {
-      const code = this.invoice?.invoice || '';
-      return code.length > 30 ? `${code.slice(0, 18)}…${code.slice(-8)}` : code;
     },
 
     qrOptions() {
@@ -775,7 +773,7 @@ export default {
     async getWithWallet() {
       const wallet = this.selectedWallet;
       if (!wallet || this.busy) return;
-      const provider = this.walletStore.providers?.[wallet.id];
+      const provider = this.walletStore.getProvider(wallet.id);
       if (!provider) {
         this.notice = this.$t("That wallet isn't ready. Pick another or pay from another wallet.");
         return;
@@ -792,18 +790,24 @@ export default {
           ? this.$t('That name was just taken. Pick another.')
           : this.$t("Couldn't start the payment. Try again.");
       }
-      if (!invoice) {
+      if (!invoice || !await this.walletStore.authorizeSpending() || !this.modelValue
+        || invoice !== this.invoice || wallet.id !== this.selectedWallet?.id
+        || invoice.pubkey !== this.identity.nostrPubkeyHex) {
         this.busy = false;
         return;
       }
 
       try {
         // NWC takes the bare code; Spark and LNbits take an object.
-        if (wallet.type === 'nwc') await provider.sendPayment(invoice.invoice);
+        if (wallet.type === 'nwc') await payWithNwc(provider, invoice.invoice, this.walletStore.nwcPayOptions(wallet.id));
         else await provider.payInvoice({ invoice: invoice.invoice });
       } catch (err) {
         console.warn('[username] payment failed:', err);
-        this.notice = this.$t("Payment didn't go through. Try again or pay from another wallet.");
+        // A payment whose outcome is unknown may have gone through: paying
+        // again, from this wallet or another, could pay twice.
+        this.notice = isUnconfirmedPayment(err)
+          ? buildPaymentError(err, { context: 'payment', walletType: wallet.type, walletName: wallet.name }, this.$t.bind(this)).reason
+          : this.$t("Payment didn't go through. Try again or pay from another wallet.");
         this.busy = false;
         return;
       }
@@ -922,18 +926,14 @@ export default {
 
     formatSats(value) {
       if (value == null || !Number.isFinite(Number(value))) return '';
-      try {
-        return new Intl.NumberFormat(this.$i18n?.locale || undefined).format(Number(value));
-      } catch {
-        return String(value);
-      }
+      return formatNumber(value);
     },
 
     /** The total in the person's own currency, or '' without a rate. */
     fiatFor(sats) {
       const currency = this.walletStore.preferredFiatCurrency || 'USD';
       const fiat = fiatRatesService.convertSatsToFiatSync(sats, currency);
-      return fiat ? fiatRatesService.formatFiatAmount(fiat, currency) : '';
+      return fiat ? formatFiatAmount(fiat, currency) : '';
     },
   },
 };
@@ -1121,8 +1121,8 @@ body.body--dark .claim-status--muted { background: rgba(255, 255, 255, 0.06); co
   border-radius: 12px;
   background: var(--bg-input);
   color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 12.5px;
+  min-height: 44px;
+  font: 650 14px/1.4 'Manrope', sans-serif;
   text-align: left;
   cursor: pointer;
 }

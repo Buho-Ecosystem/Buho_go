@@ -3,8 +3,8 @@
  *
  * Synchronization used to belong to whichever page was mounted (the home
  * screen's 30 s tick, the Receive sheet's invoice watcher) and to whichever
- * wallet was selected. A wallet on another page, the unselected half of the
- * Business/Personal pair, or any wallet after a background/network blip
+ * wallet was selected. A wallet on another page, any Spark wallet that is
+ * not on screen, or any wallet after a background/network blip
  * waited for a page timer — and a provider could stay "connected" while its
  * stream was dead. This coordinator owns, per Spark wallet:
  *
@@ -28,8 +28,11 @@
  * Delivery in that state is #276 (push/wake), not this module.
  *
  * Everything external is injected, so the scheduling logic is testable in
- * plain Node (see __tests__/sparkLifecycle.spec.js).
+ * plain Node (see __tests__/sparkLifecycle.spec.js). Wallets of the other
+ * types follow the same rules in services/walletWatch.js.
  */
+
+import { catchUpReceipts } from './paymentReceipts.js';
 
 export const HEALTH = Object.freeze({
   DISCONNECTED: 'disconnected',
@@ -56,6 +59,8 @@ export function createSparkLifecycle({
   deliverReceipt = () => {},
   processDeposits = async () => {},
   onActivity = () => {},
+  /** (walletId): a sync may have found money the operators moved on-chain. */
+  onMovedFunds = () => {},
   now = () => Date.now(),
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (t) => clearTimeout(t),
@@ -142,15 +147,20 @@ export function createSparkLifecycle({
         store.noteSparkNetworkSync?.(r.walletId, r.lastSyncAt);
         setHealth(r, HEALTH.HEALTHY);
         publishCachedBalance(r, gen, 'event');
+        onMovedFunds(r.walletId);
+        break;
+      case 'recoverableFunds':
+        onMovedFunds(r.walletId);
         break;
       case 'paymentSucceeded':
       case 'paymentFailed':
       case 'paymentPending': {
         if (ledger && event.payment) {
-          const receipt = ledger.ingest(r.walletId, event.payment, {
-            origin: 'event',
-            internal: !!store.isInternalTransferReceipt?.(r.walletId, event.payment),
-          });
+          // Only a payment that could be announced is checked against the
+          // transfer notes: a pending event must not use one up.
+          const internal = (ledger.couldAnnounce?.(r.walletId, event.payment) ?? true)
+            && !!store.isInternalTransferReceipt?.(r.walletId, event.payment);
+          const receipt = ledger.ingest(r.walletId, event.payment, { origin: 'event', internal });
           if (receipt) deliverReceipt(receipt);
         }
         publishCachedBalance(r, gen, 'event');
@@ -165,6 +175,10 @@ export function createSparkLifecycle({
       case 'newDeposits':
       case 'unclaimedDeposits':
         trigger('event', [r.walletId]);
+        break;
+      case 'lightningAddressChanged':
+        // The address changed server-side (another device, a transfer).
+        Promise.resolve(store.noteSparkLightningAddress?.(r.walletId, event.lightningAddress?.lightningAddress || null)).catch(() => {});
         break;
       default:
         break;
@@ -206,39 +220,21 @@ export function createSparkLifecycle({
   // ---- Reconcile --------------------------------------------------------
 
   async function catchUpHistory(r, gen, provider) {
-    if (!ledger || typeof provider.getTransactions !== 'function') return;
-    const startedAt = Math.floor(now() / 1000);
-    // Page back until the checkpoint is covered: a long absence on a busy
-    // wallet can hold more than one page of payments (bounded).
-    const floor = (ledger.checkpoint?.(r.walletId) ?? startedAt) - 120;
-    const history = [];
-    for (let page = 0; page < maxHistoryPages; page += 1) {
-      const batch = await withDeadline(provider.getTransactions(page * historyLimit, historyLimit), ancillaryDeadlineMs, 'history');
-      if (!isCurrent(r, gen)) return;
-      history.push(...(batch || []));
-      if (!ledger.isPrimed(r.walletId)) break;
-      const oldest = batch?.[batch.length - 1];
-      const ts = Number(oldest?.timestamp ?? oldest?.settled_at ?? 0);
-      if (!batch || batch.length < historyLimit || !ts || ts < floor) break;
-    }
-    if (!ledger.isPrimed(r.walletId)) {
-      ledger.prime(r.walletId, history);
-      diag(r.walletId, 'receipts-primed', { n: history.length });
-      return;
-    }
-    let announced = 0;
-    let unseen = 0;
-    for (const payment of history) {
-      if (payment?.status !== 'pending' && ledger.isSeen && !ledger.isSeen(r.walletId, payment?.id)) unseen += 1;
-      const receipt = ledger.ingest(r.walletId, payment, {
-        origin: 'catchup',
-        internal: !!store.isInternalTransferReceipt?.(r.walletId, payment),
-      });
-      if (receipt) { announced += 1; deliverReceipt(receipt); }
-    }
-    ledger.markCaughtUp(r.walletId, startedAt);
-    if (announced) diag(r.walletId, 'receipts-caught-up', { n: announced });
-    return unseen;
+    if (!ledger || typeof provider.getTransactions !== 'function') return 0;
+    const result = await catchUpReceipts({
+      ledger,
+      walletId: r.walletId,
+      readPage: (offset, limit) => withDeadline(provider.getTransactions({ offset, limit }), ancillaryDeadlineMs, 'history'),
+      isCurrent: () => isCurrent(r, gen),
+      isInternal: (payment) => !!store.isInternalTransferReceipt?.(r.walletId, payment),
+      deliver: deliverReceipt,
+      pageSize: historyLimit,
+      maxPages: maxHistoryPages,
+      now,
+    });
+    if (result?.primed) diag(r.walletId, 'receipts-primed');
+    if (result?.announced) diag(r.walletId, 'receipts-caught-up', { n: result.announced });
+    return result?.unseen || 0;
   }
 
   async function discoverDeposits(r, gen, provider) {

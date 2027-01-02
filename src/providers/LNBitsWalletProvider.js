@@ -12,10 +12,16 @@
  *
  * API Endpoints used:
  * - GET  /api/v1/wallet - Get wallet info and balance
+ * - PATCH /api/v1/wallet - With an empty body: the wallet's read-only invoice
+ *   key, once (LNbits 0.12 to 1.6 change nothing but its "updated" time)
  * - POST /api/v1/payments - Create invoice (out: false) or pay invoice (out: true)
+ * - GET  /api/v1/payments/fee-reserve - What the server lets an invoice cost
+ *   on top of its amount (getFeeReserveSats)
  * - GET  /api/v1/payments/<hash> - Check payment status
  * - GET  /api/v1/payments - List payments
  * - POST /api/v1/payments/decode - Decode invoice
+ * - WS   /api/v1/ws/<invoice key> - Each settled payment, live (watchPayments).
+ *   Keyed by the invoice key, never the admin key: LNbits logs the path.
  *
  * Optional (lnurlp extension, feature-detected at runtime):
  * - GET  /lnurlp/api/v1/links - List pay links (lightning addresses when `username` is set)
@@ -33,7 +39,40 @@ const LN_ADDRESS_DEFAULTS = Object.freeze({
 });
 
 import { WalletProvider } from './WalletProvider';
+import { payLinksStatusOf } from '../utils/lnbitsAddress.js';
 import { SUCCESS_ACTION_MAX_CHARS } from '../utils/successAction.js';
+import { readInvoice } from '../utils/nwcWallet.js';
+import { wholeSats } from '../utils/lightningInvoice.js';
+import { PAYMENT_COMPLETION_TIMEOUT_MS, PAYMENT_FAILED, PAYMENT_LOOKUP_WAIT_MS, assertOnline, unconfirmedPayment, withinPaymentDeadline } from '../utils/paymentOutcome.js';
+
+/**
+ * True when LNbits itself turned a pay call down, so nothing was paid: a
+ * request it refused (4xx), or its own payment error (HTTP 520 with its
+ * reason) that does not call the payment pending. No answer at all, a
+ * proxy's error page, a timeout or any other server error says nothing
+ * about the payment: LNbits may have it and still be paying.
+ */
+export function lnbitsRefusedPayment(error) {
+  const status = error?.status;
+  if (!Number.isInteger(status) || error.paymentStatus === 'pending') return false;
+  if (status >= 400 && status < 500) return status !== 408;
+  return status === 520 && error.fromLnbits === true;
+}
+
+/**
+ * What one live message says: `{ paymentHash }` for a payment record, an
+ * empty hint for any other well-formed message, null for anything that is
+ * not LNbits' JSON. Read defensively: the channel takes posts from anyone
+ * who knows its key, so nothing here is trusted beyond "look now".
+ */
+export function lnbitsPaymentHint(data) {
+  if (typeof data !== 'string' || data.length > 100_000) return null;
+  let message;
+  try { message = JSON.parse(data); } catch { return null; }
+  if (!message || typeof message !== 'object') return null;
+  const hash = String(message.payment?.payment_hash || '').toLowerCase();
+  return /^[0-9a-f]{64}$/.test(hash) ? { paymentHash: hash } : {};
+}
 
 export class LNBitsWalletProvider extends WalletProvider {
   constructor(walletId, walletData) {
@@ -42,6 +81,13 @@ export class LNBitsWalletProvider extends WalletProvider {
     this.serverUrl = walletData.serverUrl;
     this.lnbitsWalletId = walletData.walletId; // LNBits internal wallet ID
     this.adminKey = walletData.adminKey;
+    // Read-only key for the live payment channel. Fetched once when missing;
+    // the store keeps it next to the admin key (`_onInvoiceKey`).
+    this.invoiceKey = walletData.invoiceKey || null;
+    this._onInvoiceKey = null;
+    this._invoiceKeyRequest = null;
+    // Live channels this provider opened; disconnect() closes them all.
+    this._watches = new Set();
     this.metadata = walletData.metadata || {};
     this.walletInfo = null;
   }
@@ -63,6 +109,10 @@ export class LNBitsWalletProvider extends WalletProvider {
    *   - `error.status`         : HTTP status code, when the server responded
    *   - `error.isNetworkError` : true when fetch itself rejected (offline,
    *                              DNS, TLS, refused). No status available.
+   *   - `error.fromLnbits`     : true when the error body was LNbits' own
+   *                              JSON reason, not a proxy's page
+   *   - `error.paymentStatus`  : the `status` LNbits put beside that reason
+   *                              ("failed" or "pending"), when it did
    */
   async _apiRequest(endpoint, options = {}) {
     const url = `${this.serverUrl}${endpoint}`;
@@ -90,14 +140,20 @@ export class LNBitsWalletProvider extends WalletProvider {
     if (!response.ok) {
       const errorText = await response.text().catch(() => '');
       let detail;
+      let fromLnbits = false;
+      let paymentStatus = null;
       try {
         const errorJson = JSON.parse(errorText);
         detail = errorJson.detail || errorJson.message || errorText;
+        fromLnbits = !!errorJson && typeof errorJson === 'object' && !!(errorJson.detail || errorJson.message);
+        paymentStatus = typeof errorJson?.status === 'string' ? errorJson.status.toLowerCase() : null;
       } catch {
         detail = errorText || `HTTP ${response.status}`;
       }
       const apiError = new Error(`LNBits API error: ${detail}`);
       apiError.status = response.status;
+      apiError.fromLnbits = fromLnbits;
+      apiError.paymentStatus = paymentStatus;
       throw apiError;
     }
 
@@ -129,6 +185,7 @@ export class LNBitsWalletProvider extends WalletProvider {
   }
 
   async disconnect() {
+    for (const watch of [...this._watches]) watch.stop();
     this.isConnected = false;
     this.walletInfo = null;
   }
@@ -206,44 +263,68 @@ export class LNBitsWalletProvider extends WalletProvider {
     }
   }
 
-  async payInvoice({ invoice, maxFee }) {
+  /**
+   * Pay an invoice. "completed" is returned only when LNbits says the
+   * payment is paid; one it marks failed is thrown as PAYMENT_FAILED;
+   * anything else is still on its way ("pending").
+   *
+   * Once the pay call has left, an error is a failure only when LNbits
+   * itself refused (lnbitsRefusedPayment). A dropped connection, a wait
+   * past PAYMENT_COMPLETION_TIMEOUT_MS or an answer that cannot be read
+   * is PAYMENT_UNCONFIRMED: LNbits may have paid.
+   *
+   * There is no fee limit to pass: the pay call has no field for one. The
+   * server holds the payment to its own fee reserve (getFeeReserveSats).
+   */
+  async payInvoice({ invoice, completionTimeoutMs = PAYMENT_COMPLETION_TIMEOUT_MS }) {
     this._ensureConnected();
 
     try {
       const payload = {
         out: true,
+        // The field every LNbits version reads. Newer servers also take
+        // `payment_request` and call this one legacy; older ones know no other.
         bolt11: invoice
       };
 
-      const response = await this._apiRequest('/api/v1/payments', {
-        method: 'POST',
-        body: JSON.stringify(payload)
-      });
-
-      if (!response) {
-        throw new Error('Payment failed: No response from LNBits');
+      // Without a network nothing leaves: a plain failure.
+      assertOnline();
+      let response;
+      try {
+        response = await withinPaymentDeadline(this._apiRequest('/api/v1/payments', {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        }), completionTimeoutMs);
+        if (!response) throw new Error('No answer to the pay call from LNBits');
+      } catch (error) {
+        // The invoice's hash is what History lists the payment under.
+        throw lnbitsRefusedPayment(error) ? error : unconfirmedPayment(error, { paymentHash: readInvoice(invoice)?.paymentHash ?? null });
       }
 
-      // Check payment status
+      // LNbits 1.x answers with the payment itself; older servers only with
+      // its hash, which says nothing about how it stands.
       const paymentHash = response.payment_hash;
-      let status = 'pending';
+      let status = this._outgoingStatus(response);
       let preimage = response.preimage || null;
       let fee = 0;
 
-      // Try to get payment details for more info
+      // The payment's own record says more, and is the newer word. A read
+      // that fails or takes too long changes nothing about the payment.
       try {
-        const paymentDetails = await this._apiRequest(`/api/v1/payments/${paymentHash}`);
-        if (paymentDetails) {
-          // LNBits uses status string: "pending", "success", "failed"
-          status = this._parsePaymentStatus(paymentDetails.status, paymentDetails.pending);
-          preimage = paymentDetails.preimage || preimage;
-          fee = paymentDetails.fee ? Math.floor(Math.abs(paymentDetails.fee) / 1000) : 0;
+        const record = await withinPaymentDeadline(this._apiRequest(`/api/v1/payments/${paymentHash}`), PAYMENT_LOOKUP_WAIT_MS);
+        if (record) {
+          const details = record.details && typeof record.details === 'object' ? record.details : record;
+          status = this._outgoingStatus(record);
+          preimage = record.preimage || details.preimage || preimage;
+          // A payment's fee is rounded up like its amount: never below what was charged.
+          fee = details.fee ? wholeSats(Math.abs(details.fee)) : 0;
         }
       } catch (e) {
-        // If we can't get details, check if payment response indicates success
-        if (response.preimage) {
-          status = 'completed';
-        }
+        // The record could not be read: the pay call's own answer stands.
+      }
+
+      if (status === 'failed') {
+        throw Object.assign(new Error('LNbits marked the payment as failed'), { code: PAYMENT_FAILED, paymentHash });
       }
 
       return {
@@ -258,7 +339,77 @@ export class LNBitsWalletProvider extends WalletProvider {
     }
   }
 
-  async lookupInvoice(paymentHash) {
+  /**
+   * The most LNbits lets this invoice cost on top of its amount, in sats:
+   * the fee reserve its server holds the payment to (the routing fee limit
+   * it hands its funding source, plus its own service fee where the operator
+   * charges one). The same figure is what the server wants in the wallet
+   * beyond the invoice's amount before it pays at all.
+   *
+   * Asked of the server, never worked out here: both parts are the
+   * operator's settings. Rounded up to whole sats, so the figure is never
+   * below what can be charged.
+   *
+   * Null means the server gave no figure: an invoice without an amount (it
+   * has none for one), a server from before this endpoint, an error, no
+   * answer within PAYMENT_LOOKUP_WAIT_MS, or an answer that is not a count.
+   * Never throws and never guesses.
+   * @param {string} invoice BOLT11
+   * @returns {Promise<number|null>}
+   */
+  async getFeeReserveSats(invoice) {
+    if (!this.isConnected || !(readInvoice(invoice)?.amountSats > 0)) return null;
+    try {
+      const answer = await withinPaymentDeadline(
+        this._apiRequest(`/api/v1/payments/fee-reserve?invoice=${encodeURIComponent(invoice)}`),
+        PAYMENT_LOOKUP_WAIT_MS
+      );
+      const msat = answer?.fee_reserve;
+      return Number.isSafeInteger(msat) && msat >= 0 ? Math.ceil(msat / 1000) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * How an outgoing payment stands, read from LNbits' record of it
+   * (`{ paid, status?, details? }`) or from the payment itself. Only
+   * `paid: true` or a "success" status says paid, and only "failed" says
+   * not paid. A record that says neither is a payment still on its way.
+   */
+  _outgoingStatus(record) {
+    if (!record || typeof record !== 'object') return 'pending';
+    if (record.paid === true) return 'completed';
+    const details = record.details && typeof record.details === 'object' ? record.details : record;
+    const said = [details.status, record.status].find((value) => typeof value === 'string');
+    const status = said === undefined ? null : this._parsePaymentStatus(said);
+    if (status === 'failed') return 'failed';
+    if (record.paid === false) return 'pending';
+    if (status) return status;
+    // Before LNbits had a status, a record carried only `pending`.
+    return details.pending === false ? 'completed' : 'pending';
+  }
+
+  /**
+   * How the server says an outgoing payment stands, by the hash of the
+   * invoice it paid: { status: 'completed' | 'pending' | 'failed', preimage,
+   * fee }. Throws when the server has no such payment or cannot be asked:
+   * neither says the payment was not made.
+   */
+  async outgoingPayment(paymentHash) {
+    this._ensureConnected();
+    const record = await this._apiRequest(`/api/v1/payments/${encodeURIComponent(paymentHash)}`);
+    if (!record) throw new Error('No answer to the payment lookup from LNbits');
+    const details = record.details && typeof record.details === 'object' ? record.details : record;
+    return {
+      status: this._outgoingStatus(record),
+      preimage: record.preimage || details.preimage || null,
+      // A payment's fee is rounded up like its amount: never below what was charged.
+      fee: details.fee ? wholeSats(Math.abs(details.fee)) : 0,
+    };
+  }
+
+  async lookupInvoice(paymentHash, { strict = false } = {}) {
     this._ensureConnected();
 
     try {
@@ -269,55 +420,180 @@ export class LNBitsWalletProvider extends WalletProvider {
       }
 
       // LNBits uses status string: "pending", "success", "failed"
-      const status = this._parsePaymentStatus(response.status, response.pending);
-      const isPaid = status === 'completed';
+      const details = response.details || response;
+      const status = this._parsePaymentStatus(details.status, details.pending);
+      const isPaid = response.paid === true || (response.paid !== false && status === 'completed');
+      const amount = details.amount != null ? Math.floor(Math.abs(details.amount) / 1000) : undefined;
+      const receiverFee = details.fee ? Math.floor(Math.abs(details.fee) / 1000) : 0;
 
       return {
         paid: isPaid,
         preimage: response.preimage || null,
-        amount: response.amount ? Math.floor(Math.abs(response.amount) / 1000) : 0
+        amount,
+        paymentHash: details.payment_hash || null,
+        transactionId: details.payment_hash || details.checking_id || null,
+        ...(isPaid && receiverFee > 0 ? { receivedSats: Math.max(0, amount - receiverFee) } : {}),
       };
     } catch (error) {
+      if (strict) throw error;
       // Payment not found or error - assume not paid
       console.warn('lookupInvoice error:', error.message);
       return { paid: false };
     }
   }
 
+  /**
+   * Payments newest first, as the app's transaction rows. Errors are
+   * thrown: a caller that must know whether it read anything (the payment
+   * watch) cannot take an empty list for "no payments".
+   */
+  async listPayments({ limit = 50, offset = 0 } = {}) {
+    this._ensureConnected();
+    const response = await this._apiRequest(`/api/v1/payments?limit=${limit}&offset=${offset}`);
+    return Array.isArray(response) ? response.map((tx) => this._toTransaction(tx)) : [];
+  }
+
   async getTransactions({ limit = 50, offset = 0 } = {}) {
     this._ensureConnected();
-
     try {
-      // LNBits payments endpoint with pagination
-      const response = await this._apiRequest(`/api/v1/payments?limit=${limit}&offset=${offset}`);
-
-      if (!response || !Array.isArray(response)) {
-        return [];
-      }
-
-      return response.map(tx => ({
-        id: tx.payment_hash || tx.checking_id,
-        paymentHash: tx.payment_hash || null,
-        type: tx.amount > 0 ? 'receive' : 'send',
-        amount: Math.floor(Math.abs(tx.amount) / 1000), // Convert msats to sats
-        timestamp: this._parseTimestamp(tx.time || tx.created_at),
-        // LNbits' /payments list only ever gives us one timestamp per
-        // record — there's no separate "settled at" — so created_at
-        // mirrors the same value rather than inventing a second one.
-        created_at: this._parseTimestamp(tx.created_at || tx.time),
-        description: tx.memo || '',
-        status: this._parsePaymentStatus(tx.status, tx.pending),
-        fee: tx.fee ? Math.floor(Math.abs(tx.fee) / 1000) : 0,
-        bolt11: tx.bolt11 || tx.payment_request || null,
-        preimage: tx.preimage || null,
-        expiry: tx.expiry ?? null,
-        tag: tx.tag || null,
-        extra: tx.extra || null
-      }));
+      return await this.listPayments({ limit, offset });
     } catch (error) {
       console.warn('getTransactions error:', error.message);
       return [];
     }
+  }
+
+  /**
+   * One payment of this wallet by its hash, as a transaction row, or null
+   * when LNbits does not know it as this wallet's.
+   */
+  async getPayment(paymentHash) {
+    this._ensureConnected();
+    const response = await this._apiRequest(`/api/v1/payments/${encodeURIComponent(paymentHash)}`);
+    // `details` comes only for this wallet's own payments (its key was sent).
+    const details = response?.details;
+    if (!details || typeof details !== 'object') return null;
+    const row = this._toTransaction(details);
+    if (response.paid === true) {
+      row.status = 'completed';
+      // When it was paid, for the receipt ledger: LNbits 1.x moves
+      // `updated_at` on settlement, while `time` stays when the invoice was
+      // made. Kept off the list rows, whose time the screens show as is.
+      row.settled_at = this._parseTimestamp(details.updated_at || details.time);
+      row.receiptTimeIsCreation = !details.updated_at;
+    }
+    return row;
+  }
+
+  /** One LNbits payment record as the app's transaction row. */
+  _toTransaction(tx) {
+    const status = this._parsePaymentStatus(tx.status, tx.pending);
+    return {
+      id: tx.payment_hash || tx.checking_id,
+      paymentHash: tx.payment_hash || null,
+      type: tx.amount > 0 ? 'receive' : 'send',
+      // LNbits counts in thousandths. What left the wallet is the whole
+      // figure the review showed, rounded up (utils/lightningInvoice.js);
+      // what arrived is rounded down, never above what came in.
+      amount: tx.amount > 0 ? Math.floor(tx.amount / 1000) : wholeSats(-tx.amount),
+      timestamp: this._parseTimestamp(tx.time || tx.created_at),
+      // Keep History's existing display time, but let receipts distinguish
+      // verified settlement from an invoice's creation-time fallback.
+      // updated_at can also change on a later metadata edit. Never promote
+      // a list update time into settlement proof or a ledger checkpoint.
+      receiptTimeIsCreation: true,
+      // LNbits' /payments list only ever gives us one timestamp per
+      // record — there's no separate "settled at" — so created_at
+      // mirrors the same value rather than inventing a second one.
+      created_at: this._parseTimestamp(tx.created_at || tx.time),
+      description: tx.memo || '',
+      status,
+      // The fee of what left is rounded up like its amount; a received payment costs nothing here.
+      fee: tx.fee ? (tx.amount > 0 ? Math.floor(Math.abs(tx.fee) / 1000) : wholeSats(Math.abs(tx.fee))) : 0,
+      bolt11: tx.bolt11 || tx.payment_request || null,
+      preimage: tx.preimage || null,
+      expiry: tx.expiry ?? null,
+      tag: tx.tag || null,
+      extra: tx.extra || null
+    };
+  }
+
+  /**
+   * The wallet's invoice key: read-only (it can list and receive, never
+   * spend). The admin key asks LNbits for it once; an empty PATCH returns
+   * the wallet with its keys and changes nothing but its "updated" time.
+   * Refused when LNbits answers for another wallet.
+   */
+  async getInvoiceKey() {
+    if (this.invoiceKey) return this.invoiceKey;
+    this._invoiceKeyRequest ||= (async () => {
+      const wallet = await this._apiRequest('/api/v1/wallet', { method: 'PATCH', body: '{}' });
+      const key = String(wallet?.inkey || '');
+      if (!/^[0-9a-f]{32}$/i.test(key)) throw new Error('LNbits did not return an invoice key');
+      if (this.lnbitsWalletId && wallet.id && wallet.id !== this.lnbitsWalletId) {
+        throw new Error('LNbits answered for another wallet');
+      }
+      this.invoiceKey = key;
+      try { this._onInvoiceKey?.(key); } catch { /* the key still works for this session */ }
+      return key;
+    })().finally(() => { this._invoiceKeyRequest = null; });
+    return this._invoiceKeyRequest;
+  }
+
+  /**
+   * Watch this wallet's payments live: LNbits pushes every settled payment
+   * over a websocket keyed by the invoice key. Each message only says
+   * "look now" (`onActivity({ paymentHash })`): anyone who knows the key
+   * can post into that channel, so the payment is read from the API before
+   * anything is believed.
+   *
+   * No replay: what settles while the socket is closed arrives through the
+   * caller's catch-up read. A closed socket stays closed until `revive()`,
+   * which the caller runs on its own schedule (services/walletWatch).
+   *
+   * @param {(hint: { paymentHash?: string }) => void} onActivity
+   * @param {{ WebSocket?: typeof WebSocket }} [deps]
+   * @returns {Promise<{ stop: () => void, revive: () => void }>}
+   */
+  async watchPayments(onActivity, { WebSocket: Socket = globalThis.WebSocket } = {}) {
+    this._ensureConnected();
+    if (typeof Socket !== 'function') throw new Error('No WebSocket in this environment');
+    const key = await this.getInvoiceKey();
+    const address = `${this.serverUrl.replace(/^http/i, 'ws')}/api/v1/ws/${key}`;
+    let socket = null;
+    let stopped = false;
+
+    const open = () => {
+      const ws = new Socket(address);
+      socket = ws;
+      ws.onmessage = (event) => {
+        const hint = lnbitsPaymentHint(event?.data);
+        if (hint && !stopped) onActivity(hint);
+      };
+      // The close that follows says enough; the address carries a key and
+      // is never logged.
+      ws.onerror = () => {};
+      ws.onclose = () => { if (socket === ws) socket = null; };
+    };
+
+    open();
+    const watch = {
+      stop: () => {
+        stopped = true;
+        this._watches.delete(watch);
+        const ws = socket;
+        socket = null;
+        try { ws?.close(); } catch { /* already closed */ }
+      },
+      // Open again when the socket is gone (closed by the server, the
+      // network or the OS). One that is open or opening is left alone.
+      revive: () => {
+        if (stopped || (socket && socket.readyState <= 1)) return;
+        try { open(); } catch { /* the next revive tries again */ }
+      },
+    };
+    this._watches.add(watch);
+    return watch;
   }
 
   /**
@@ -510,19 +786,26 @@ export class LNBitsWalletProvider extends WalletProvider {
   // ==========================================
 
   /**
-   * Check whether the lnurlp extension is installed and reachable on this server.
-   * Used to decide whether it's worth prompting the user to add a lightning address.
+   * Is the lnurlp extension ("Pay Links" in LNbits) usable for this wallet?
    *
-   * @returns {Promise<boolean>} true if the extension responds, false otherwise
+   * - 'available' — the extension answered.
+   * - 'off'       — the server answered that it is not there: 404 when it is
+   *                 not installed, 403 when it is installed but not enabled
+   *                 for this account. Someone can fix that in LNbits.
+   * - 'unknown'   — anything else (no network, server error, key refused).
+   *                 That says nothing about the extension, so callers must
+   *                 not tell the user it is off.
+   *
+   * A passive capability probe: never throws.
+   *
+   * @returns {Promise<'available'|'off'|'unknown'>}
    */
-  async checkLnurlpAvailable() {
+  async lnurlpStatus() {
     try {
       await this._apiRequest('/lnurlp/api/v1/links?all_wallets=false');
-      return true;
+      return 'available';
     } catch (error) {
-      // Any failure (extension missing, 404, network, auth) → treat as unavailable.
-      // We intentionally don't surface the error: this is a passive capability probe.
-      return false;
+      return payLinksStatusOf(error);
     }
   }
 
@@ -540,7 +823,7 @@ export class LNBitsWalletProvider extends WalletProvider {
     try {
       links = await this._apiRequest('/lnurlp/api/v1/links?all_wallets=false');
     } catch (error) {
-      // Caller should have already called checkLnurlpAvailable; but be defensive.
+      // Caller should have already called lnurlpStatus; but be defensive.
       return [];
     }
 

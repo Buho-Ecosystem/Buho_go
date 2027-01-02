@@ -44,6 +44,7 @@ export class PaymentMonitor {
     this.consecutiveErrors = 0;
     this.revision = 0;
     this.checking = false;
+    this.pendingCheck = null;
   }
 
   /**
@@ -75,7 +76,7 @@ export class PaymentMonitor {
 
     // Notify that monitoring has started
     this._notifyStatus(PaymentStatus.PENDING, {
-      message: 'Waiting for payment...',
+      message: 'Waiting for payment…',
       attempt: 0
     });
 
@@ -113,16 +114,21 @@ export class PaymentMonitor {
 
     clearTimeout(this.timeoutId);
     this.timeoutId = setTimeout(() => {
-      this._checkPayment();
+      this.checkNow();
     }, this.currentInterval);
   }
 
   /**
-   * Check payment status
-   * @private
+   * Check payment status now. A check already under way is the one to wait
+   * for, so awaiting this always waits for an answer.
+   * @returns {Promise<void>}
    */
-  checkNow() { return this._checkPayment(); }
+  checkNow() {
+    if (!this.checking) this.pendingCheck = this._checkPayment();
+    return this.pendingCheck;
+  }
 
+  /** @private */
   async _checkPayment() {
     if (!this.isMonitoring || this.checking) return;
     clearTimeout(this.timeoutId);
@@ -158,6 +164,7 @@ export class PaymentMonitor {
           message: 'Payment received',
           preimage: result.preimage,
           amount: result.amount || this.invoice.amount,
+          ...(result.receivedSats != null ? { receivedSats: result.receivedSats } : {}),
           attempt: this.attemptCount
         });
         this.stop();
@@ -176,7 +183,7 @@ export class PaymentMonitor {
 
       // Still pending - notify and schedule next check
       this._notifyStatus(PaymentStatus.PENDING, {
-        message: 'Waiting for payment...',
+        message: 'Waiting for payment…',
         attempt: this.attemptCount,
         nextCheckIn: Math.round(this.currentInterval / 1000)
       });
@@ -265,32 +272,30 @@ export function createPaymentMonitor(config = {}) {
 }
 
 /**
- * Check NWC payment status across different wallet implementations.
- * Handles various field names and formats used by different NWC wallets.
+ * Whether an NWC invoice record says it has been paid, across the field
+ * names different wallets use. Only a settlement field decides: `state`,
+ * `status`, `settled` / `paid`, or a `settled_at` time. A preimage alone
+ * proves nothing for an incoming invoice: NIP-47 lets a wallet return one
+ * before payment ("optional if unpaid"), and some return one, or a
+ * placeholder of zeros, for every invoice they created.
  * @param {Object} record - Transaction or invoice record from NWC
  * @returns {boolean} Whether the payment is settled/paid
  */
 export function checkNWCPaymentStatus(record) {
   if (!record) return false;
 
-  // Alby SDK v7 uses 'state' field with lowercase values
-  if (record.state === 'settled') return true;
-  if (record.state === 'SETTLED') return true;
+  // NIP-47 `state` is authoritative when present: settled | pending | failed | expired | accepted.
+  if (typeof record.state === 'string' && record.state) return record.state.toLowerCase() === 'settled';
 
-  // Legacy/fallback checks for different wallet implementations
-  if (record.settled === true) return true;
-  if (record.paid === true) return true;
+  // Older or wallet-specific status words.
+  if (typeof record.status === 'string' && record.status) {
+    return ['settled', 'complete', 'completed', 'paid'].includes(record.status.toLowerCase());
+  }
 
-  // Status field variants
-  if (record.status === 'SETTLED' || record.status === 'settled') return true;
-  if (record.status === 'complete' || record.status === 'completed') return true;
+  if (record.settled === true || record.paid === true) return true;
 
-  // settled_at timestamp (camelCase and snake_case)
-  if (typeof record.settled_at === 'number' && record.settled_at > 0) return true;
-  if (typeof record.settledAt === 'number' && record.settledAt > 0) return true;
-
-  // Preimage presence indicates payment was received
-  if (record.preimage && record.preimage.length > 0) return true;
+  // settled_at timestamp (snake_case and camelCase)
+  if (Number(record.settled_at) > 0 || Number(record.settledAt) > 0) return true;
 
   return false;
 }

@@ -23,6 +23,7 @@ import {
   detailsArm,
   paymentHashOf,
 } from '../../utils/breezPayments.js';
+import { getTxMessage } from '../../utils/txMessage.js';
 
 let passed = 0;
 let failed = 0;
@@ -106,6 +107,13 @@ test('sender comment outranks the bolt11 description (LUD-06 hash case)', () => 
   assert.equal(row.description, 'thanks for the coffee');
 });
 
+test('a Lightning-address receive without a comment shows no message, not the description hash', () => {
+  const p = lightningPayment();
+  p.details.description = 'a'.repeat(64);
+  const row = mapBreezPaymentToTx(p);
+  assert.equal(getTxMessage(row), '');
+});
+
 test('bolt11 description used when no sender comment exists', () => {
   const row = mapBreezPaymentToTx(lightningPayment());
   assert.equal(row.description, 'plain memo');
@@ -145,8 +153,10 @@ test('deposit and withdraw carry the chain txid and no hash', () => {
   const wd = mapBreezPaymentToTx({
     id: 'pay-4', paymentType: 'send', status: 'pending', amount: 40000n,
     fees: 300n, timestamp: 1757000003, method: 'withdraw',
-    details: { type: 'withdraw', txId: 'e'.repeat(64) },
+    details: { type: 'withdraw', txId: 'e'.repeat(64), vout: 0, destinationAddress: 'sp1address' },
   });
+  assert.equal(wd.destinationAddress, 'sp1address', 'the receipt can say where the money went');
+  assert.equal(dep.destinationAddress, null);
   assert.equal(wd.onchainTxId, 'e'.repeat(64));
   assert.equal(wd.rawType, 'WITHDRAWAL');
   assert.equal(wd.status, 'pending');

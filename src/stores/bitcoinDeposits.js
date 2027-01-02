@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { useWalletStore } from './wallet';
+import { useMovedFundsStore } from './movedFunds';
 import { useBitcoinPreferencesStore, BITCOIN_DEPOSIT_POLL_MS, CLASSIFICATION_FRESHNESS_MS, AUTO_CLAIM_THRESHOLDS } from './bitcoinPreferences';
 import { classifyFromMatureQuote } from '../utils/breezPayments.js';
 import { track } from '../utils/telemetry';
@@ -7,6 +8,14 @@ import { track } from '../utils/telemetry';
 const keyFor = (walletId, deposit) => `${walletId}:${deposit.txId}:${deposit.outputIndex || 0}`;
 // Harnesses without a wallet list cannot express removal; treat as present.
 const walletExists = (wallet, walletId) => !Array.isArray(wallet.wallets) || wallet.wallets.some(w => w.id === walletId);
+
+/**
+ * May a deposit be added without asking? The person's setting decides, except
+ * for the wallet's own money on its way back (services/movedFunds): there the
+ * question was answered when it was sent.
+ */
+const addsByItself = (walletId, deposit) => useBitcoinPreferencesStore().autoAddIncomingBitcoin
+  || useMovedFundsStore().isReturn(walletId, deposit.txId);
 
 /** Shared by home, Receive, History and the Spark lifecycle (which discovers
  * deposits for every Spark wallet, selected or not). Unknown fees never
@@ -21,7 +30,7 @@ export const useBitcoinDepositsStore = defineStore('bitcoinDeposits', {
       if (wallet.isDepositClaimed(deposit.txId, deposit.outputIndex)) return 'accepted';
       if (wallet.isDepositClaimInFlight(deposit.txId, deposit.outputIndex)) return 'claiming';
       if (!deposit.confirmed) return 'confirming';
-      if (!useBitcoinPreferencesStore().autoAddIncomingBitcoin) return 'manual';
+      if (!addsByItself(walletId, deposit)) return 'manual';
       return this.entries[keyFor(walletId, deposit)]?.phase || 'checking';
     },
 
@@ -40,7 +49,7 @@ export const useBitcoinDepositsStore = defineStore('bitcoinDeposits', {
     // A manually opened sheet fetches a fresh quote. If fees have fallen
     // back inside the limits, return to automatic handling immediately.
     reconsiderQuote(deposit, quote, walletId = useWalletStore().activeWalletId) {
-      if (!useBitcoinPreferencesStore().autoAddIncomingBitcoin || deposit.amount < AUTO_CLAIM_THRESHOLDS.MIN_DEPOSIT_SATS) return;
+      if (!addsByItself(walletId, deposit) || deposit.amount < AUTO_CLAIM_THRESHOLDS.MIN_DEPOSIT_SATS) return;
       const { category } = classifyFromMatureQuote({ depositAmountSats: deposit.amount, quote, thresholds: AUTO_CLAIM_THRESHOLDS });
       if (category === 'eligible' && this.needsManual(deposit, walletId)) {
         delete this.entries[keyFor(walletId, deposit)];
@@ -67,14 +76,13 @@ export const useBitcoinDepositsStore = defineStore('bitcoinDeposits', {
      */
     async processDeposit(deposit, walletId) {
       const wallet = useWalletStore();
-      const prefs = useBitcoinPreferencesStore();
       const vout = deposit?.outputIndex || 0;
       if (!walletId || !deposit?.confirmed || !walletExists(wallet, walletId)
         || wallet.isDepositClaimed(deposit.txId, vout) || wallet.isDepositClaimInFlight(deposit.txId, vout)) return;
       const key = keyFor(walletId, deposit);
       const previous = this.entries[key];
       if (previous && (['checking', 'claiming'].includes(previous.phase) || previous.retryAt > Date.now())) return;
-      if (!prefs.autoAddIncomingBitcoin) return;
+      if (!addsByItself(walletId, deposit)) return;
 
       // Operation guard: valid while the wallet exists, auto-add stays on and
       // nobody else claimed this output — independent of selection.
@@ -86,14 +94,13 @@ export const useBitcoinDepositsStore = defineStore('bitcoinDeposits', {
         const provider = await wallet.ensureSparkConnected(walletId);
         if (!current()) return;
         let classification = await provider.classifyConfirmedDeposit(deposit);
-        if (!current()) return;
-        if (!prefs.autoAddIncomingBitcoin) return;
+        if (!current() || !addsByItself(walletId, deposit)) return;
 
         // A slow request can outlive its quote. Reclassify the new quote too:
         // retaining an old "eligible" decision could exceed the user's limits.
         if (Date.now() - classification.classifiedAt > CLASSIFICATION_FRESHNESS_MS) {
           classification = await provider.classifyConfirmedDeposit(deposit);
-          if (!current() || !prefs.autoAddIncomingBitcoin) return;
+          if (!current() || !addsByItself(walletId, deposit)) return;
         }
         if (['needs_approval', 'too_small'].includes(classification.category)) {
           this.entries[key] = { walletId, phase: 'manual', retryAt: Date.now() + BITCOIN_DEPOSIT_POLL_MS };

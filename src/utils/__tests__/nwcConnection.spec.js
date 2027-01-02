@@ -189,5 +189,29 @@ test('isValidNwcConnection mirrors parseNwcConnection.ok', () => {
   assert.equal(isValidNwcConnection(''), false);
 });
 
+test('every relay survives parsing, in order (backups keep working)', () => {
+  const backup = 'wss://relay.backup.example';
+  const r = parseNwcConnection(`nostr+walletconnect://${PK}?relay=${RELAY_ENC}&relay=${encodeURIComponent(backup)}&secret=${SECRET}`);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.relays, [RELAY, backup]);
+  assert.equal(r.relay, RELAY, 'first relay stays the primary');
+  const again = parseNwcConnection(r.normalized);
+  assert.deepEqual(again.relays, [RELAY, backup], 'the normalised form keeps both');
+});
+
+test('one bad relay among several rejects the connection', () => {
+  const r = parseNwcConnection(`nostr+walletconnect://${PK}?relay=${RELAY_ENC}&relay=https%3A%2F%2Fnot-a-relay&secret=${SECRET}`);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, NwcParseReason.InvalidRelay);
+});
+
+test('upper-case hex is accepted and stored in lower case, the only form the SDK opens', () => {
+  const r = parseNwcConnection(`nostr+walletconnect://${PK.toUpperCase()}?relay=${RELAY_ENC}&secret=${SECRET.toUpperCase()}`);
+  assert.equal(r.ok, true);
+  assert.equal(r.secret, SECRET.toLowerCase());
+  assert.equal(r.pubkey, PK.toLowerCase());
+  assert.ok(!/[A-F]/.test(new URL(r.normalized.replace('nostr+walletconnect://', 'https://')).searchParams.get('secret')));
+});
+
 console.log(`\n  ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

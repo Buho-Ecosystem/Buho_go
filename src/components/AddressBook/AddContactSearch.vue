@@ -93,6 +93,8 @@
             </span>
             <span v-if="person.about" class="people-bio">{{ person.about }}</span>
           </span>
+          <!-- Someone already in the address book says so before the tap. -->
+          <span v-if="isSaved(person)" class="people-saved">{{ $t('Saved') }}</span>
           <q-icon name="chevron_right" size="20px" :aria-hidden="true" />
         </button>
       </li>
@@ -133,6 +135,7 @@ import { classifyIdentifier, lookupIdentifier, LOOKUP_ERROR, NIP05_ERROR } from 
 import { parseProfileContent } from '../../utils/nostrFetch.js';
 import { copyToClipboard } from 'quasar';
 import NostrContactPreview from './NostrContactPreview.vue';
+import { contactSaveError } from '../../utils/contactErrors.js';
 import ContactAvatar from './ContactAvatar.vue';
 import { classifyPeopleInput, searchProfiles, fetchPeopleProfile, PROFILE_SEARCH_DEBOUNCE_MS, PROFILE_SEARCH_TIMEOUT_MS } from '../../services/profileSearch.js';
 import { formatUsername, usernameAddressFromInput } from '../../services/nip05.js';
@@ -154,13 +157,17 @@ export default {
 
   components: { NostrContactPreview, ContactAvatar, NostrAddress },
 
-  props: { active: { type: Boolean, default: true } },
+  props: {
+    active: { type: Boolean, default: true },
+    /** Start with this text in the field (an npub from the chat's "Add contact"). */
+    initialQuery: { type: String, default: '' },
+  },
 
   emits: ['saved', 'open-existing', 'navigation-change', 'focus-back'],
 
   data() {
     return {
-      rawInput: '',
+      rawInput: this.initialQuery.trim(),
       results: [],
       resultEvents: [],
       searchLimit: 20,
@@ -339,12 +346,22 @@ export default {
     },
   },
 
+  mounted() {
+    // A field that starts filled (initialQuery) looks itself up like typed text.
+    if (this.rawInput) this.scheduleLookup();
+  },
+
   beforeUnmount() {
     this.cancelInFlight();
     if (this.debounceHandle) clearTimeout(this.debounceHandle);
   },
 
   methods: {
+    /** Whether this search result is someone already in the address book. */
+    isSaved(person) {
+      return !!person?.pubkey && !!useAddressBookStore().findContactByPubkey(person.pubkey);
+    },
+
     /** What to resolve: `@maria` becomes `maria@mybuho.de`, the rest as typed. */
     lookupQuery(input) {
       return usernameAddressFromInput(input) || input;
@@ -626,28 +643,8 @@ export default {
         this.$emit('saved', entry);
         this.reset();
       } catch (err) {
-        const msg = err?.message || '';
-        if (msg.includes('Lightning address')) {
-          this.$q.notify({
-            type: 'negative',
-            message: this.$t('No Lightning address'),
-            caption: this.$t('This profile cannot receive payments yet.'),
-            timeout: 4000,
-          });
-        } else if (msg.includes('already')) {
-          this.$q.notify({
-            type: 'warning',
-            message: this.$t('Already in your address book'),
-            timeout: 3000,
-          });
-        } else {
-          this.$q.notify({
-            type: 'negative',
-            message: this.$t("Couldn't save contact"),
-            caption: msg || this.$t('Please try again'),
-            timeout: 4000,
-          });
-        }
+        const { type, message, caption } = contactSaveError(err, this.$t.bind(this));
+        this.$q.notify({ type, message, caption: caption || undefined, timeout: 4000 });
       } finally {
         this.isSaving = false;
       }
@@ -779,6 +776,7 @@ export default {
 .people-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .people-name { font-size: 1rem; font-weight: 650; overflow-wrap: anywhere; }
 .people-handle { font-size: .8125rem; color: var(--text-secondary); overflow-wrap: anywhere; }
+.people-saved { flex-shrink: 0; font-size: .8125rem; color: var(--text-secondary); }
 .people-bio { font-size: .875rem; line-height: 1.4; color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .search-retry { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; min-height: 44px; padding: 8px 12px; border-radius: 12px; border: 0; background: var(--bg-input); color: var(--text-primary); font: 600 .875rem 'Manrope', sans-serif; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }

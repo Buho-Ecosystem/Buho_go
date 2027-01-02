@@ -1,5 +1,6 @@
 /**
- * Pure update-manifest parsing and version comparison.
+ * Pure update-manifest parsing and version comparison, and the web
+ * deployment check against an injected service-worker container.
  *
  * This module deliberately has no browser or Capacitor dependencies, which
  * keeps the security-sensitive comparison rules easy to unit test.
@@ -12,6 +13,9 @@ export const DEFAULT_UPDATE_URLS = Object.freeze({
   zapstore: 'https://zapstore.dev/apps/naddr1qqxk67tzw45x7tnzw45x7em0qgs83nn04fezvsu89p8xg7axjwye2u67errat3dx2um725fs7qnrqlgrqsqqqlstrk2q4u',
   apk: 'https://github.com/Buho-Ecosystem/Buho_go/releases/latest',
 })
+
+/** Signs the app on Zapstore and GitHub. Google Play signs what it delivers with a certificate of its own. */
+export const OWN_CERTIFICATE = '26c782ae11b155d6279cb672908b0df6f85a6fb5a92d3788b15b51bf28d9c7ec'
 
 const ALLOWED_UPDATE_HOSTS = Object.freeze({
   play: new Set(['play.google.com']),
@@ -147,6 +151,45 @@ export async function fetchUpdateManifest({ url, fetchImpl = fetch, signal } = {
   return normalizeUpdateManifest(await response.json())
 }
 
+/**
+ * Ask the service worker for a newer web deployment and resolve whether one
+ * is installed and waiting to take over. The whole check, asking included,
+ * gets `timeoutMs`: a stalled network must not hold the check open. `container`
+ * is `navigator.serviceWorker`, passed in so this module stays free of
+ * browser globals. Without a worker running this page (no service worker in
+ * this browser or build, or the very first visit) there is no update to offer.
+ *
+ * @returns {Promise<boolean>}
+ */
+export async function findWaitingWorker(container, { timeoutMs }) {
+  if (!container?.controller) return false
+  let timer
+  const deadline = new Promise(resolve => { timer = setTimeout(() => resolve(false), timeoutMs) })
+  try {
+    return await Promise.race([installedWorker(container), deadline])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function installedWorker(container) {
+  const registration = await container.getRegistration()
+  if (!registration) return false
+  if (registration.waiting) return true
+  await registration.update()
+  const worker = registration.installing
+  if (!worker) return Boolean(registration.waiting)
+  await new Promise(resolve => {
+    const onStateChange = () => {
+      if (worker.state === 'installing') return
+      worker.removeEventListener('statechange', onStateChange)
+      resolve()
+    }
+    worker.addEventListener('statechange', onStateChange)
+  })
+  return Boolean(registration.waiting)
+}
+
 export function compareVersions(left, right) {
   const a = asVersion(left, 'left version').split('.').map(Number)
   const b = asVersion(right, 'right version').split('.').map(Number)
@@ -170,6 +213,26 @@ export function isReleaseRequired(runtime, release) {
     && runtime.build < release.minimumBuild
 }
 
+/**
+ * Which part of the update flow to show, from the check's status and the
+ * Google Play download:
+ *
+ *   'ready'        a Play download finished; restarting installs it
+ *   'required'     this build is below the release's minimum
+ *   'downloading'  a Play download is under way
+ *   'available'    a newer release can be installed
+ *   null           nothing to show
+ *
+ * A finished download wins even when the latest check failed: Play recovers
+ * it on its own, offline included, and only a restart completes it.
+ */
+export function updateStage({ status, playUpdateStatus }) {
+  if (playUpdateStatus === 'downloaded') return 'ready'
+  if (status === 'required') return 'required'
+  if (status !== 'available') return null
+  return playUpdateStatus === 'downloading' ? 'downloading' : 'available'
+}
+
 export function releaseKey(release) {
   if (!release) return ''
   // Acknowledgement belongs to the channel release itself. The manifest-level
@@ -186,7 +249,17 @@ export function localizedReleaseNotes(release, locale = 'en-US') {
     || []
 }
 
-export function selectAndroidChannel(installSource, preferredChannel = '') {
+/**
+ * Where this copy gets its updates. The certificate comes first: Android only
+ * updates an app with the same one, and a copy a friend handed over was
+ * installed by neither store. Only Google Play can update what it signed.
+ *
+ * @param {string | null} installSource     the app that installed this copy
+ * @param {string} [preferredChannel]       set at build time, '' when not
+ * @param {string | null} [certificate]     SHA-256, lower-case hex; empty when unknown
+ */
+export function selectAndroidChannel(installSource, preferredChannel = '', certificate = '') {
+  if (certificate && certificate !== OWN_CERTIFICATE) return 'play'
   if (UPDATE_CHANNELS.includes(preferredChannel) && !['web', 'ios'].includes(preferredChannel)) {
     return preferredChannel
   }

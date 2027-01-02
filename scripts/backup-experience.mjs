@@ -1,4 +1,6 @@
-/** Browser regression using public test words. Run with the local Quasar dev server on port 9000. */
+/** Browser regression using public test words. Run with the local Quasar dev server on port 9000.
+ * Security lists one row per set of recovery words (Spark wallets, Arkade,
+ * Identity), each with its checked state, then the exit kit and Restore. */
 import { chromium } from '@playwright/test';
 // Published BIP-39 all-zero test vector, sealed with a fixed test-only AES key.
 // Never substitute real recovery words or credentials here.
@@ -23,8 +25,8 @@ await page.addInitScript(()=>{
  window.__AUDIT__={theme:'light'};
  localStorage.setItem('buho-theme-mode','light');
  localStorage.setItem('buhoGO_wallet_store',JSON.stringify({
-  wallets:[{id:'spark-personal-1',name:'Personal',type:'spark',balance:0,metadata:{},connectionData:{accountNumber:1,walletGroupId:'test'}},
-    {id:'spark-business-1',name:'Business',type:'spark',balance:0,metadata:{},connectionData:{accountNumber:2,walletGroupId:'test'}}],
+  wallets:[{id:'spark-personal-1',name:'Personal',type:'spark',balance:0,metadata:{},connectionData:{accountNumber:1}},
+    {id:'spark-business-1',name:'Business',type:'spark',balance:0,metadata:{},connectionData:{accountNumber:2}}],
   activeWalletId:'spark-personal-1', preferredFiatCurrency:'USD', defaultDisplayCurrency:'sats', denominationCurrency:'sats',
   exchangeRates:{USD:95000},exchangeRatesAvailable:true,exchangeRatesLastUpdate:Date.now(),hasBackedUp:false,biometricsEnabled:false,
  }));
@@ -35,6 +37,19 @@ await page.addInitScript(({key,seed,meta})=>{
  data.wallets.push({id:'arkade-test',name:'Arkade',type:'arkade',metadata:{hasBackedUp:false},connectionData:{encryptedMnemonic:seed}});
  localStorage.setItem('buhoGO_wallet_store',JSON.stringify(data));localStorage.setItem('buhoGO_device_key',key);localStorage.setItem('buhoGO_identity_seed_v1',seed);localStorage.setItem('buhoGO_identity_v1',JSON.stringify(meta));
 },{key:AUDIT_DEVICE_KEY,seed:AUDIT_SEED_ENVELOPE,meta:identityMeta()});
+// Finds a mounted component by name, for states a browser cannot reach by tapping.
+await page.addInitScript(()=>{
+ window.__component=name=>{
+  const find=vnode=>{
+   if(!vnode) return null;
+   if(vnode.component) return [vnode.component.type.name,vnode.component.type.__name].includes(name) ? vnode.component : find(vnode.component.subTree);
+   if(Array.isArray(vnode.children)) for(const child of vnode.children){const hit=find(child);if(hit) return hit;}
+   return null;
+  };
+  for(let owner=document.querySelector('.q-page').__vueParentComponent;owner;owner=owner.parent){const hit=find(owner.subTree);if(hit) return hit;}
+  throw new Error(name+' is not on this page');
+ };
+});
 async function shot(name){await page.waitForTimeout(400);await page.screenshot({path:out+'/'+name+'.png'});}
 async function route(path){await page.evaluate(p=>window.__audit.app.config.globalProperties.$router.push(p),path);await page.waitForTimeout(500);}
 async function writeAndCheck(prefix) {
@@ -82,19 +97,17 @@ try {
  await page.goto('http://127.0.0.1:9000/#/wallet');
  await page.locator('.backup-shortcut').waitFor({timeout:60000});
  assert.equal(await page.locator('.backup-banner-wrapper').count(),0);
- // Clipboard offer strip: native reads cannot run in the browser, so the strip is offered text directly.
+ // Clipboard offer strip: it only runs on Android, so the browser hands it the text and says Home is in view.
  await page.evaluate(()=>{
-  const find=(vnode)=>{ if(!vnode) return null; if(vnode.component){ if(vnode.component.type.name==='ClipboardSuggestion') return vnode.component; return find(vnode.component.subTree); } if(Array.isArray(vnode.children)){ for(const c of vnode.children){ const hit=find(c); if(hit) return hit; } } return null; };
-  let owner=document.querySelector('.q-page').__vueParentComponent; while(owner && owner.type.name!=='WalletPage') owner=owner.parent;
-  const strip=find(owner.subTree); if(!strip) throw new Error('ClipboardSuggestion missing'); strip.proxy.offer('alice@example.com');
+  window.__component('ClipboardSuggestion').proxy.offer('alice@example.com',()=>true);
  });
  await page.locator('.clipboard-strip').waitFor();
  assert.equal(await page.locator('.clipboard-strip-value').innerText(),'alice@example.com');
  await shot('00-clipboard-offer-light');
- await page.getByRole('button',{name:'Use',exact:true}).click();
+ await page.locator('.clipboard-strip').getByRole('button',{name:'Send',exact:true}).click();
  await page.locator('.clipboard-strip').waitFor({state:'detached'});
  await page.locator('.send-sheet-dialog textarea').waitFor();
- assert.equal(await page.locator('.send-sheet-dialog textarea').inputValue(),'alice@example.com','Use lands the text in the Send field');
+ assert.equal(await page.locator('.send-sheet-dialog textarea').inputValue(),'alice@example.com','Send lands the text in the Send field');
  await shot('00-clipboard-offer-send');
  await page.keyboard.press('Escape');
  await page.locator('.send-sheet-dialog').waitFor({state:'detached'});
@@ -107,15 +120,16 @@ try {
  await route('/wallet');
  await page.getByRole('button',{name:/^Menu/}).click();
  await page.locator('.menu-door').filter({hasText:/security/i}).waitFor();
- assert.equal(await page.locator('.menu-door').count(),6);
+ assert.equal(await page.locator('.menu-door').count(),7);
  await shot('00-menu-light');
  await page.locator('.menu-door').filter({hasText:/security/i}).click();
  await expectSecurityPage();
  await route('/wallet');
  await page.locator('.backup-shortcut').click();
  await expectSecurityPage();
- await page.getByRole('button',{name:/^Bitcoin Backup/}).first().waitFor();
- assert.equal(await page.getByRole('button',{name:/^Identity backup/}).count(),1);
+ await page.getByRole('button',{name:/^Spark wallets Personal and Business/}).waitFor();
+ assert.equal(await page.getByRole('button',{name:/^Arkade/}).count(),1);
+ assert.equal(await page.getByRole('button',{name:/^Identity Name, photo and contacts/}).count(),1);
  assert.equal(await page.getByRole('button',{name:/^Restore from backup/}).count(),1);
  await shot('01-security-light');
  await choose('Spark');
@@ -140,22 +154,22 @@ try {
  await shot('04-wallet-success-light');
  await page.getByRole('button',{name:'Done',exact:true}).click();
  await page.locator('.backup-choices').waitFor();
- assert.equal(await page.locator('.backup-choice').filter({hasText:'Spark'}).getByText('Words checked',{exact:true}).count(),1);
- assert.equal(await page.locator('.backup-choice').filter({hasText:'Identity backup'}).getByText('Not checked yet',{exact:true}).count(),1);
+ assert.equal(await page.locator('.backup-choice').filter({hasText:'Spark'}).getByText('Checked',{exact:true}).count(),1);
+ assert.equal(await page.locator('.backup-choice').filter({hasText:/^Identity/}).getByText('Not checked yet',{exact:true}).count(),1);
  await choose('Arkade');
  await writeAndCheck(); await finish();
  await page.getByRole('button',{name:'Done',exact:true}).click();
- await choose('Identity backup');
+ await choose(/^Identity/);
  await shot('05-identity-prepare-light');
  await writeAndCheck(); await finish();
  await shot('06-identity-success-light');
  await page.getByRole('button',{name:'Done',exact:true}).click();
  await page.locator('.backup-choices').waitFor();
- assert.equal(await page.locator('.backup-choice').filter({hasText:'Identity backup'}).getByText('Words checked',{exact:true}).count(),1);
+ assert.equal(await page.locator('.backup-choice').filter({hasText:/^Identity/}).getByText('Checked',{exact:true}).count(),1);
  // Every set checked: the reminder leaves the home screen entirely.
  await route('/wallet');
  assert.equal(await page.locator('.backup-shortcut').count(),0,'keyring hides once every backup is checked');
- // Settings carries no backup rows any more; Screen Privacy sits in Preferences.
+ // Settings carries no backup rows any more; Screen Privacy is a row of its own.
  await route('/settings');
  assert.equal(await page.locator('.settings-attention-strip').count(),0);
  assert.equal(await page.getByRole('button',{name:/^Backups/}).count(),0);
@@ -172,7 +186,7 @@ try {
  assert.equal(await page.getByRole('button',{name:/^Google Drive backup/}).count(),0,'Drive is not advertised on web');
  await page.evaluate(()=>{
   const cloud=window.__audit.app.config.globalProperties.$pinia._s.get('cloudBackup');
-  cloud.checkAvailability=async()=>true;
+  cloud.checkAvailability=async()=>({available:true,reason:null});
   cloud.refresh=async()=>{cloud.signedIn=true;cloud.signedInEmail='test@example.invalid';};
   cloud.backup=async()=>{throw new Error('Simulated offline transport');};
   let owner=document.querySelector('.q-page').__vueParentComponent;
@@ -194,47 +208,54 @@ try {
  await page.locator('.cb-primary').click();
  await route('/identity');
  assert.equal(await page.locator('.id-row').filter({hasText:'Identity backup'}).count(),0);
- await page.evaluate(()=>{window.__clipboard='';Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.__clipboard=value;}}});});
- await page.getByRole('button',{name:/^Copy public key/}).click();
+ // Plain text goes through writeText, secret keys through write with a ClipboardItem.
+ await page.evaluate(()=>{window.__clipboard='';Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+  writeText:async value=>{window.__clipboard=value;},
+  write:async([item])=>{window.__clipboard=await (await item.getType('text/plain')).text();},
+ }});});
+ await page.getByRole('button',{name:'Copy public code',exact:true}).click();
  assert.equal(await page.evaluate(()=>window.__clipboard),await page.evaluate(()=>window.__audit.app.config.globalProperties.$pinia._s.get('identity').nostrNpub));
  assert.equal(await page.locator('.id-row').filter({hasText:/^Keys/}).count(),0);
- await shot('10-profile-public-key');
+ await shot('10-profile-public-code');
+ // Secret keys live on each identity's detail page, behind its details button.
  await route('/identity/identities');
- await page.getByRole('button',{name:'Private key',exact:true}).click();
+ await page.getByRole('button',{name:/^Details for /}).first().click();
+ await page.getByText('Secret key',{exact:true}).click();
  await page.locator('.private-key-sheet').waitFor();
  assert.equal(await page.locator('.private-key-sheet').innerText().then(t=>t.includes('nsec1')),false);
- await shot('11-private-key');
- await page.getByRole('button',{name:'Copy private key',exact:true}).click();
- await page.getByText('Private key copied',{exact:true}).waitFor();
+ await shot('11-secret-key');
+ await page.getByRole('button',{name:'Copy secret key',exact:true}).click();
+ await page.getByText('Secret key copied',{exact:true}).waitFor();
  assert.match(await page.evaluate(()=>window.__clipboard),/^nsec1/);
  assert.equal(await page.locator('.private-key-sheet').innerText().then(t=>t.includes('nsec1')),false);
  const activeSecret=await page.evaluate(()=>window.__clipboard);
  await page.getByRole('button',{name:'Done',exact:true}).click();
- await page.getByRole('button',{name:'Private key for Identity 2',exact:true}).click();
- await page.getByRole('button',{name:'Copy private key',exact:true}).click();
- await page.getByText('Private key copied',{exact:true}).waitFor();
+ await route('/identity/identities');
+ await page.getByRole('button',{name:/^Details for /}).nth(1).click();
+ await page.getByText('Secret key',{exact:true}).click();
+ await page.getByRole('button',{name:'Copy secret key',exact:true}).click();
+ await page.getByText('Secret key copied',{exact:true}).waitFor();
  assert.notEqual(await page.evaluate(()=>window.__clipboard),activeSecret);
  assert.equal(await page.evaluate(()=>window.__audit.app.config.globalProperties.$pinia._s.get('identity').nostrAccountIndex),0);
  await page.getByRole('button',{name:'Done',exact:true}).click();
  assert.equal(await page.locator('.words-group').count(),0);
- // The optional photo picker must replace, then return to, identity setup.
- await page.evaluate(()=>{
-  let owner=document.querySelector('.q-page').__vueParentComponent;
-  while(owner && !Object.hasOwn(owner.data,'showProfileSetup')) owner=owner.parent;
-  owner.proxy.showProfileSetup=true;
- });
- await page.locator('.profile-setup-sheet .setup-avatar').click();
+ // The optional photo picker must replace, then return to, the new identity's setup.
+ await route('/identity/identities');
+ await page.evaluate(()=>{window.__component('NewIdentitySheet').setupState.showProfileSetup=true;});
+ const setup=page.locator('.account-sheet').filter({has:page.locator('.profile-setup-body')});
+ await setup.locator('.setup-avatar').click();
  await page.locator('.picker-sheet').waitFor();
- assert.equal(await page.locator('.profile-setup-sheet').count(),0);
+ assert.equal(await setup.count(),0);
  await page.locator('.picker-sheet').getByText('Cancel',{exact:true}).click();
- await page.locator('.profile-setup-sheet').waitFor();
- assert.equal(await page.locator('.picker-sheet').count(),0);
- await page.locator('.profile-setup-sheet').getByRole('button',{name:'Close',exact:true}).click();
+ await setup.waitFor();
+ await page.locator('.picker-sheet').waitFor({state:'detached'});
+ await setup.getByRole('button',{name:'Close',exact:true}).click();
+ await setup.waitFor({state:'detached'});
 
  await route('/identity/words');
  await expectSecurityPage();
  await shot('07-security-all-checked');
- await page.locator('.backup-choice').filter({hasText:'Identity backup'}).click();
+ await page.locator('.backup-choice').filter({hasText:/^Identity/}).click();
  await page.locator('.recovery-acknowledgement').click();
  await page.locator('.recovery-primary').click();
  await page.locator('.recovery-words').waitFor();

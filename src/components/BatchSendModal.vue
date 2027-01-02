@@ -55,7 +55,7 @@
                 no-caps
                 dense
                 size="sm"
-                :label="$t('Select All')"
+                :label="$t('Select all')"
                 class="action-link"
                 @click="selectAll"
                 :disable="selectableContacts.length === 0"
@@ -79,7 +79,7 @@
             <input
               v-model="searchQuery"
               type="text"
-              :placeholder="$t('Search contacts...')"
+              :placeholder="$t('Search contacts…')"
               class="search-input"
             />
             <Icon
@@ -96,36 +96,42 @@
               v-for="contact in filteredContacts"
               :key="contact.id"
               class="contact-item"
-              :class="{ 'contact-selected': isSelected(contact), 'contact-disabled': !canSelectContact(contact) }"
-              @click="toggleContact(contact)"
+              :class="{ 'contact-selected': isSelected(contact) }"
             >
-              <!-- Checkbox -->
-              <div class="contact-checkbox">
-                <div class="checkbox-box" :class="{ 'checkbox-checked': isSelected(contact) }">
+              <button
+                type="button"
+                class="contact-select"
+                :aria-pressed="isSelected(contact)"
+                :disabled="!canSelectContact(contact)"
+                @click="toggleContact(contact)"
+              >
+                <span class="checkbox-box" :class="{ 'checkbox-checked': isSelected(contact) }" aria-hidden="true">
                   <Icon v-if="isSelected(contact)" icon="tabler:check" />
-                </div>
-              </div>
-
-              <!-- Avatar with Type Indicator -->
-              <div class="avatar-wrap">
-                <ContactAvatar class="contact-avatar" :entry="contact" />
-                <div class="type-dot" :style="{ background: getTypeColor(contact.addressType) }">
-                  <svg v-if="contact.addressType === 'spark'" width="10" height="10" viewBox="0 0 135 128" fill="white">
-                    <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z"/>
-                  </svg>
-                  <Icon v-else-if="contact.addressType === 'bitcoin'" icon="tabler:currency-bitcoin" width="10" height="10" />
-                  <Icon v-else icon="tabler:bolt" width="10" height="10" />
-                </div>
-              </div>
-
-              <!-- Info -->
-              <div class="contact-info">
-                <div class="contact-name">
-                  {{ contact.name }}
-                  <Icon v-if="contact.isFavorite" icon="tabler:star-filled" width="12" height="12" class="favorite-star" />
-                </div>
-                <div class="contact-address">{{ truncateAddress(contact.address || contact.lightningAddress) }}</div>
-              </div>
+                </span>
+                <span class="avatar-wrap">
+                  <ContactAvatar class="contact-avatar" :entry="contact" />
+                  <ContactPaymentBadge :entry="contact" />
+                </span>
+                <span class="contact-info">
+                  <span class="contact-name">
+                    {{ contactDisplayName(contact, t) }}
+                    <Icon v-if="contact.isFavorite" icon="tabler:star-filled" width="12" height="12" class="favorite-star" />
+                  </span>
+                  <span v-if="!canSelectContact(contact)" class="contact-unavailable">
+                    {{ addressBookStore.isEntryPayable(contact) ? $t('Unavailable with this wallet') : $t('No payment address yet') }}
+                  </span>
+                </span>
+              </button>
+              <button
+                v-if="duplicateIds.has(contact.id) && canSelectContact(contact)"
+                type="button"
+                class="check-contact"
+                :aria-label="$t('Check address')"
+                aria-haspopup="dialog"
+                @click="inspecting = contact"
+              >
+                <Icon icon="tabler:info-circle" width="20" height="20" />
+              </button>
             </div>
 
             <!-- Empty: no contacts at all -->
@@ -168,13 +174,7 @@
                 :style="{ zIndex: 10 - idx }"
               >
                 <ContactAvatar class="mini-avatar" :entry="contact" />
-                <div class="mini-type-dot" :style="{ background: getTypeColor(contact.addressType) }">
-                  <svg v-if="contact.addressType === 'spark'" width="6" height="6" viewBox="0 0 135 128" fill="white">
-                    <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z"/>
-                  </svg>
-                  <Icon v-else-if="contact.addressType === 'bitcoin'" icon="tabler:currency-bitcoin" width="10" height="10" />
-                  <Icon v-else icon="tabler:bolt" width="10" height="10" />
-                </div>
+                <ContactPaymentBadge :entry="contact" :size="14" />
               </div>
               <div v-if="selectedContacts.length > 4" class="mini-avatar-wrap">
                 <div class="mini-avatar more-count">
@@ -214,32 +214,34 @@
               <div class="amount-input-wrap">
                 <input
                   ref="amountInput"
-                  v-model="amountDisplay"
+                  :value="amountFieldValue"
                   type="text"
                   inputmode="decimal"
                   class="amount-input"
-                  :placeholder="currency === 'sats' ? '0' : '0.00'"
+                  :placeholder="amountPlaceholder"
                   @input="onAmountInput"
                   @blur="formatAmount"
                 />
                 <button class="currency-toggle" @click="toggleCurrency">
-                  {{ currency === 'sats' ? 'sats' : fiatCurrency }}
+                  {{ currency === 'sats' ? bitcoinUnit : fiatCurrency }}
                 </button>
               </div>
               <div class="amount-conversion">
                 {{ currency === 'sats' ? fiatEquivalent : satsEquivalent }}
               </div>
+              <!-- No current exchange rate: the amount is typed in Bitcoin, and one line says why. -->
+              <div v-if="rateNotice" class="amount-conversion" role="status">{{ rateNotice }}</div>
             </div>
 
             <!-- Calculation Preview -->
             <div v-if="amountPerRecipient > 0" class="calc-preview">
               <div class="calc-breakdown">
-                <span class="calc-per-person">{{ formatSats(amountPerRecipient) }} sats</span>
+                <span class="calc-per-person">{{ amountText(amountPerRecipient) }}</span>
                 <span class="calc-multiply">× {{ selectedContacts.length }} {{ $t('recipients') }}</span>
               </div>
               <div class="calc-equals">=</div>
               <div class="calc-result">
-                <span class="calc-total-sats">{{ formatSats(totalAmount) }} sats</span>
+                <span class="calc-total-sats">{{ amountText(totalAmount) }}</span>
                 <span class="calc-total-fiat">{{ getFiatValue(totalAmount) }}</span>
               </div>
             </div>
@@ -278,15 +280,9 @@
                 <div class="custom-contact">
                   <div class="avatar-wrap">
                     <ContactAvatar class="custom-avatar" :entry="contact" />
-                    <div class="type-dot" :style="{ background: getTypeColor(contact.addressType) }">
-                      <svg v-if="contact.addressType === 'spark'" width="10" height="10" viewBox="0 0 135 128" fill="white">
-                        <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z"/>
-                      </svg>
-                      <Icon v-else-if="contact.addressType === 'bitcoin'" icon="tabler:currency-bitcoin" width="10" height="10" />
-                      <Icon v-else icon="tabler:bolt" width="10" height="10" />
-                    </div>
+                    <ContactPaymentBadge :entry="contact" />
                   </div>
-                  <span class="custom-name">{{ contact.name }}</span>
+                  <span class="custom-name">{{ contactDisplayName(contact, t) }}</span>
                 </div>
                 <div class="custom-input-wrap">
                   <input
@@ -297,7 +293,7 @@
                     placeholder="0"
                     @input="e => updateCustomAmount(contact.id, e.target.value)"
                   />
-                  <span class="custom-unit">sats</span>
+                  <span class="custom-unit">{{ bitcoinUnit }}</span>
                 </div>
               </div>
             </div>
@@ -305,7 +301,7 @@
             <!-- Custom Mode Total -->
             <div v-if="totalAmount > 0" class="custom-total-preview">
               <span class="custom-total-label">{{ $t('Total') }}:</span>
-              <span class="custom-total-value">{{ formatSats(totalAmount) }} sats</span>
+              <span class="custom-total-value">{{ amountText(totalAmount) }}</span>
               <span class="custom-total-fiat">{{ getFiatValue(totalAmount) }}</span>
             </div>
           </template>
@@ -314,22 +310,22 @@
           <div class="balance-card" :class="{ 'balance-warning': isOverSafeLimit, 'balance-error': isOverBalance }">
             <div class="balance-header">
               <Icon icon="tabler:wallet" />
-              <span>{{ $t('Wallet Balance') }}</span>
+              <span>{{ $t('Wallet balance') }}</span>
             </div>
             <div class="balance-details">
               <div class="balance-item">
                 <span class="balance-label">{{ $t('Available') }}</span>
-                <span class="balance-value">{{ formatSats(walletBalance) }} sats</span>
+                <span class="balance-value">{{ amountText(walletBalance) }}</span>
               </div>
               <div class="balance-item balance-sending">
                 <span class="balance-label">{{ $t('Sending') }}</span>
-                <span class="balance-value">-{{ formatSats(totalAmount) }} sats</span>
+                <span class="balance-value">-{{ amountText(totalAmount) }}</span>
               </div>
               <div class="balance-divider"></div>
               <div class="balance-item balance-remaining">
-                <span class="balance-label">{{ $t('Remaining') }}</span>
+                <span class="balance-label">{{ remainingLabel }}</span>
                 <span class="balance-value" :class="{ 'value-warning': isOverSafeLimit, 'value-error': isOverBalance }">
-                  {{ formatSats(Math.max(0, remainingBalance)) }} sats
+                  {{ amountText(Math.max(0, remainingBalance)) }}
                 </span>
               </div>
             </div>
@@ -342,7 +338,7 @@
           </div>
           <div v-else-if="isOverSafeLimit" class="warning-banner">
             <Icon icon="tabler:alert-triangle" />
-            <span>{{ $t('1% reserved for potential fees') }}</span>
+            <span>{{ $t('Fees come on top. Your balance may not cover every payment.') }}</span>
           </div>
 
           <!-- Custom Mode Validation -->
@@ -362,39 +358,48 @@
             >
               <div class="avatar-wrap">
                 <ContactAvatar class="review-avatar" :entry="contact" />
-                <div class="type-dot" :style="{ background: getTypeColor(contact.addressType) }">
-                  <svg v-if="contact.addressType === 'spark'" width="10" height="10" viewBox="0 0 135 128" fill="white">
-                    <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z"/>
-                  </svg>
-                  <Icon v-else-if="contact.addressType === 'bitcoin'" icon="tabler:currency-bitcoin" width="10" height="10" />
-                  <Icon v-else icon="tabler:bolt" width="10" height="10" />
-                </div>
+                <ContactPaymentBadge :entry="contact" />
               </div>
               <div class="review-info">
-                <div class="review-name">{{ contact.name }}</div>
-                <div class="review-address">{{ truncateAddress(contact.address || contact.lightningAddress) }}</div>
+                <div class="review-name">{{ contactDisplayName(contact, t) }}</div>
               </div>
               <div class="review-amount">
-                <div class="amount-sats">{{ formatSats(getContactAmount(contact)) }} sats</div>
+                <div class="amount-sats">{{ amountText(getContactAmount(contact)) }}</div>
                 <div class="amount-fiat">{{ getFiatValue(getContactAmount(contact)) }}</div>
               </div>
             </div>
           </div>
 
-          <!-- Fee Summary -->
+          <!-- What the batch costs, in the review's words: the sum of the
+               amounts, then the fees as a quote, a limit the sends are held
+               to ("Up to"), "Free", or one line saying the wallet cannot
+               tell beforehand. Never a guessed figure. -->
           <div class="fee-summary">
             <div class="fee-row">
               <span>{{ $t('Subtotal') }}</span>
-              <span>{{ formatSats(totalAmount) }} sats</span>
+              <span>{{ amountText(totalAmount) }}</span>
             </div>
-            <div class="fee-row">
-              <span>{{ $t('Est. fees') }}</span>
-              <span>~{{ formatSats(estimatedFees) }} sats</span>
+            <div v-if="batchCost.feeText || batchCost.feeNote" class="fee-row">
+              <template v-if="batchCost.feeText">
+                <span>{{ $t('Fees') }}</span>
+                <span>{{ batchCost.feeText }}</span>
+              </template>
+              <span v-else role="status">{{ batchCost.feeNote }}</span>
             </div>
-            <div class="fee-row fee-total">
+            <div v-if="batchCost.totalText" class="fee-row fee-total">
               <span>{{ $t('Total') }}</span>
-              <span>{{ formatSats(totalAmount + estimatedFees) }} sats</span>
+              <span>{{ batchCost.totalText }}</span>
             </div>
+          </div>
+
+          <div v-if="batchCost.blocked" class="error-banner">
+            <Icon icon="tabler:alert-circle" />
+            <span>{{ batchCost.blocked }}</span>
+            <q-btn v-if="batchCost.state === 'failed'" flat dense no-caps size="sm" class="action-link" :label="$t('Try again')" @click="loadOnchainQuotes" />
+          </div>
+          <div v-else-if="batchCost.warning" class="warning-banner">
+            <Icon icon="tabler:alert-triangle" />
+            <span>{{ batchCost.warning }}</span>
           </div>
         </section>
 
@@ -405,8 +410,8 @@
             <div class="progress-bar">
               <div class="progress-fill" :style="{ width: progressPercent + '%' }"></div>
             </div>
-            <div class="progress-text">
-              {{ completedCount }} / {{ selectedContacts.length }} {{ $t('payments sent') }}
+            <div class="progress-text" role="status">
+              {{ $t('{count} of {total} complete', { count: completedCount, total: selectedContacts.length }) }}
             </div>
           </div>
 
@@ -420,30 +425,23 @@
             >
               <div class="avatar-wrap avatar-wrap-sm">
                 <ContactAvatar class="exec-avatar" :entry="result.contact" />
-                <div class="type-dot type-dot-sm" :style="{ background: getTypeColor(result.contact.addressType) }">
-                  <svg v-if="result.contact.addressType === 'spark'" width="8" height="8" viewBox="0 0 135 128" fill="white">
-                    <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z"/>
-                  </svg>
-                  <Icon v-else-if="result.contact.addressType === 'bitcoin'" icon="tabler:currency-bitcoin" width="10" height="10" />
-                  <Icon v-else icon="tabler:bolt" width="10" height="10" />
-                </div>
+                <ContactPaymentBadge :entry="result.contact" :size="16" />
               </div>
               <div class="exec-info">
-                <div class="exec-name">{{ result.contact.name }}</div>
-                <div class="exec-status">
-                  <span v-if="result.status === 'pending'" class="status-text">{{ $t('Waiting...') }}</span>
-                  <span v-else-if="result.status === 'sending'" class="status-text">{{ $t('Sending...') }}</span>
-                  <span v-else-if="result.status === 'success'" class="status-text status-success">{{ $t('Sent') }}</span>
-                  <span v-else-if="result.status === 'failed'" class="status-text status-failed">{{ result.error }}</span>
+                <div class="exec-name">{{ contactDisplayName(result.contact, t) }}</div>
+                <div v-if="!progressLabel(result.status)" class="exec-status">
+                  <span v-if="result.status === 'failed'" class="status-text status-failed">{{ result.error }}</span>
                   <span v-else-if="result.status === 'skipped'" class="status-text status-skipped">{{ result.error }}</span>
+                  <span v-else-if="result.status === 'unconfirmed'" class="status-text status-skipped">{{ $t('Payment not confirmed') }}</span>
                 </div>
               </div>
-              <div class="exec-amount">{{ formatSats(result.amount) }}</div>
-              <div class="exec-icon">
+              <div class="exec-amount">{{ amountText(result.amount) }}</div>
+              <div class="exec-icon" :role="progressLabel(result.status) ? 'img' : null" :aria-label="progressLabel(result.status)">
                 <q-spinner-dots v-if="result.status === 'sending'" size="20px" color="brand-green" />
                 <Icon v-else-if="result.status === 'success'" icon="tabler:circle-check" class="icon-success" />
                 <Icon v-else-if="result.status === 'failed'" icon="tabler:circle-x" class="icon-failed" />
                 <Icon v-else-if="result.status === 'skipped'" icon="tabler:circle-minus" class="icon-skipped" />
+                <Icon v-else-if="result.status === 'unconfirmed'" icon="tabler:clock" class="icon-skipped" />
                 <Icon v-else icon="tabler:clock" class="icon-pending" />
               </div>
             </div>
@@ -457,7 +455,7 @@
             class="cancel-btn"
             @click="cancelBatch"
           >
-            {{ $t('Cancel Remaining') }}
+            {{ $t('Cancel remaining') }}
           </q-btn>
         </section>
 
@@ -485,12 +483,12 @@
             />
 
             <div class="summary-label">
-              {{ failedCount === 0 ? $t('Batch Complete') : $t('Batch Finished') }}
+              {{ failedCount === 0 ? $t('Batch complete') : $t('Batch finished') }}
             </div>
 
             <div class="summary-total">
-              <strong>{{ formatSats(totalSent) }}</strong>
-              <span class="summary-total-unit">{{ $t('sats sent') }}</span>
+              <strong>{{ amountText(totalSent) }}</strong>
+              <span class="summary-total-unit">{{ $t('sent') }}</span>
             </div>
 
             <div class="summary-stats">
@@ -519,7 +517,7 @@
                 class="link-item"
                 @click="openResultLink(result)"
               >
-                <span class="link-name">{{ result.contact.name }}</span>
+                <span class="link-name">{{ contactDisplayName(result.contact, t) }}</span>
                 <span class="link-url">{{ formatSuccessActionUrl(result.successAction.url, 28) }}</span>
                 <Icon icon="tabler:external-link" width="15" height="15" class="link-icon" />
               </button>
@@ -533,7 +531,20 @@
                 :key="result.contact.id"
                 class="failed-item"
               >
-                <span class="failed-name">{{ result.contact.name }}</span>
+                <span class="failed-name">{{ contactDisplayName(result.contact, t) }}</span>
+                <span class="failed-error">{{ result.error }}</span>
+              </div>
+            </div>
+
+            <!-- Not confirmed: may have gone through, so "Retry Failed" leaves these out. -->
+            <div v-if="unconfirmedResults.length > 0" class="failed-list">
+              <div class="failed-header">{{ $t('Payment not confirmed') }}:</div>
+              <div
+                v-for="result in unconfirmedResults"
+                :key="result.contact.id"
+                class="failed-item"
+              >
+                <span class="failed-name">{{ contactDisplayName(result.contact, t) }}</span>
                 <span class="failed-error">{{ result.error }}</span>
               </div>
             </div>
@@ -584,9 +595,10 @@
             unelevated
             no-caps
             class="btn-primary"
+            :disable="!batchCost.ready || isExecuting"
             @click="startBatch"
           >
-            {{ $t('Send {count} Payments', { count: selectedContacts.length }) }}
+            {{ $t('Send {count} payments', { count: selectedContacts.length }) }}
           </q-btn>
         </template>
 
@@ -601,7 +613,7 @@
             class="btn-secondary"
             @click="retryFailed"
           >
-            {{ $t('Retry Failed') }}
+            {{ $t('Retry failed') }}
           </q-btn>
           <q-btn unelevated no-caps class="btn-primary" @click="close">
             {{ $t('Done') }}
@@ -617,38 +629,58 @@
       <div class="confirm-icon">
         <Icon icon="tabler:alert-circle" />
       </div>
-      <h3 class="confirm-title">{{ $t('Cancel Batch?') }}</h3>
+      <h3 class="confirm-title">{{ $t('Cancel batch?') }}</h3>
       <p class="confirm-message">{{ $t('Your selection will be lost.') }}</p>
       <div class="confirm-actions">
         <button class="confirm-btn confirm-btn-cancel" @click="showConfirmClose = false">
-          {{ $t('Go Back') }}
+          {{ $t('Go back') }}
         </button>
         <button class="confirm-btn confirm-btn-confirm" @click="confirmAndClose">
-          {{ $t('Yes, Cancel') }}
+          {{ $t('Yes, cancel') }}
         </button>
       </div>
     </div>
   </q-dialog>
+  <PaymentAddressSheet
+    v-if="inspecting"
+    :model-value="!!inspecting"
+    :address="inspecting.address || inspecting.lightningAddress"
+    :address-type="inspecting.addressType"
+    :title="contactDisplayName(inspecting, t)"
+    @update:model-value="inspecting = null"
+  />
 </template>
 
 <script setup>
 import { assertPaymentInput } from '../utils/lud23.js';
 import { ref, computed, watch, nextTick, getCurrentInstance } from 'vue'
-import { canWalletPay } from '../utils/walletCapabilities'
+import { normalizePaymentAmountInput, formatPaymentAmountDraft } from '../utils/paymentAmountInput.js'
+import { approximately, formatNumber, formatPaymentAmount, fiatDecimals } from '../utils/amountFormatting.js'
+import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, feeReserveSats, paymentFeeText, paymentTotalText } from '../utils/payingWallets.js'
+import { canWalletPay, isPaidOnchain } from '../utils/walletCapabilities'
 import { useQuasar } from 'quasar'
 import { useWalletStore } from '../stores/wallet'
-import { fiatSymbol } from '../utils/fiatCurrencies.js'
+import { fiatRatesService } from '../utils/fiatRates.js'
+import { keptAmount, switchAmountUnit } from '../utils/amountSwitch.js'
 import { useAddressBookStore } from '../stores/addressBook'
 import { useTransactionMetadataStore } from '../stores/transactionMetadata'
-import LightningPaymentService, { resolveLUD17URL } from '../utils/lightning.js'
-import { lnurlGetJson } from '../utils/lnurlHttp.js'
-import { stripWrapperScheme } from '../utils/addressUtils'
-import { parseSuccessAction, resolveSuccessAction, formatSuccessActionUrl } from '../utils/successAction.js'
+import LightningPaymentService from '../utils/lightning.js'
+import { fetchAddressPayRequest, fetchPayRequest, lightningAddressUrl, linkAmountSats, requestPayInvoice } from '../utils/lnurlPay.js'
+import { lnurlToUrl } from '../utils/addressUtils'
+import { payRequestDescription } from '../utils/lnurlMetadata.js'
+import { paymentFollowup } from '../utils/paymentDestination.js'
+import { resolveSuccessAction, formatSuccessActionUrl } from '../utils/successAction.js'
 import { openInAppBrowser } from '../utils/inAppBrowser.js'
-import { bech32 } from 'bech32'
-import { getUserFriendlyError, formatInsufficientBalanceBreakdown } from '../utils/userErrors'
+import { buildPaymentError, formatInsufficientBalanceBreakdown } from '../utils/userErrors'
+import { isUnconfirmedPayment, PAYMENT_FAILED } from '../utils/paymentOutcome.js'
+import { describeSend } from '../utils/openSends.js'
+import { openSendFactsOf } from '../utils/nwcWallet.js'
 import ContactAvatar from './AddressBook/ContactAvatar.vue'
+import ContactPaymentBadge from './AddressBook/ContactPaymentBadge.vue'
+import PaymentAddressSheet from './PaymentAddressSheet.vue'
+import { contactDisplayName, duplicateContactIds } from '../utils/contactDisplay.js'
 import SuccessCheckmark from './SuccessCheckmark.vue'
+import { haptics } from '../utils/haptics.js'
 
 // ─────────────────────────────────────────────────────────────
 // Props / Emits
@@ -672,8 +704,6 @@ const transactionMetadataStore = useTransactionMetadataStore()
 // Constants
 // ─────────────────────────────────────────────────────────────
 const totalSteps = 5
-const FEE_BUFFER_PERCENT = 0.01 // 1% reserved for fees
-const DEFAULT_AVATAR_COLOR = '#3B82F6'
 const WALLET_TYPES = { SPARK: 'spark', ARKADE: 'arkade', LNBITS: 'lnbits', NWC: 'nwc' }
 
 // ─────────────────────────────────────────────────────────────
@@ -682,8 +712,11 @@ const WALLET_TYPES = { SPARK: 'spark', ARKADE: 'arkade', LNBITS: 'lnbits', NWC: 
 const step = ref(1)
 const searchQuery = ref('')
 const selectedContacts = ref([])
+const inspecting = ref(null)
 const amountDisplay = ref('')
 const currency = ref('sats')
+// What was typed before the unit was switched (utils/amountSwitch.js).
+const amountKept = ref(null)
 const paymentResults = ref([])
 const isExecuting = ref(false)
 const isCancelled = ref(false)
@@ -692,6 +725,19 @@ const customAmountsMode = ref(false)
 const customAmounts = ref({}) // { contactId: amountInSats }
 const quickFillAmount = ref('')
 const showConfirmClose = ref(false)
+// The moment exchange rates are judged at; read again on every amount edit
+// and step, so a rate that ages while the sheet is open stops converting.
+// The rates service is not reactive: every read of it follows this clock.
+const rateClock = ref(Date.now())
+// Fiat was asked for while no current rate exists.
+const fiatAsked = ref(false)
+// The amount each recipient gets, fixed when the review opens: what is
+// reviewed is what is sent, whatever the rates do afterwards.
+const reviewedAmount = ref(null)
+// The on-chain fee quotes the review shows, by row (quoteKey):
+// { status: 'loading' | 'ready' | 'failed', quote: { feeQuoteId, totalFee } }.
+const onchainQuotes = ref({})
+let quoteRun = 0
 
 // ─────────────────────────────────────────────────────────────
 // Computed - Visibility
@@ -712,10 +758,14 @@ const walletBalance = computed(() => walletStore.balances[walletStore.activeWall
 
 // Currency settings from wallet store
 const fiatCurrency = computed(() => walletStore.preferredFiatCurrency || 'USD')
-const exchangeRate = computed(() => {
-  const currency = fiatCurrency.value.toLowerCase()
-  return walletStore.exchangeRates?.[currency] || 0
-})
+// Only a rate the rates service judges current (fetched within the hour)
+// converts anything here: an older one is neither typed against nor shown.
+const exchangeRate = computed(() => fiatRatesService.freshRate(fiatCurrency.value, rateClock.value))
+const fiatDigits = computed(() => fiatDecimals(fiatCurrency.value.toUpperCase()))
+// Bitcoin amounts as Settings writes them: "₿ 1,234" or "1,234 sats".
+const bitcoinUnit = computed(() => (walletStore.useBip177Format ? '₿' : 'sats'))
+const rateNotice = computed(() => (fiatAsked.value && !exchangeRate.value
+  ? t('No current exchange rate. Enter the amount in Bitcoin.') : ''))
 
 // ─────────────────────────────────────────────────────────────
 // Computed - Contacts
@@ -728,6 +778,8 @@ const allContacts = computed(() => {
     return a.name.localeCompare(b.name)
   })
 })
+
+const duplicateIds = computed(() => duplicateContactIds(allContacts.value, t))
 
 const selectableContacts = computed(() => {
   return allContacts.value.filter(c => canSelectContact(c))
@@ -743,24 +795,46 @@ const filteredContacts = computed(() => {
 })
 
 const hasBitcoinSelected = computed(() => {
-  return selectedContacts.value.some(c => c.addressType === 'bitcoin')
+  return selectedContacts.value.some(c => isPaidOnchain(c.addressType))
 })
 
 const hasSparkOnlySelected = computed(() => {
-  return selectedContacts.value.some(c => c.addressType === 'spark' || c.addressType === 'bitcoin')
+  return selectedContacts.value.some(c => c.addressType === 'spark' || isPaidOnchain(c.addressType))
 })
 
 // ─────────────────────────────────────────────────────────────
 // Computed - Amount
 // ─────────────────────────────────────────────────────────────
+/** What was typed before the unit was switched, while the field still shows its conversion. */
+const typedBeforeSwitch = computed(() => keptAmount(amountKept.value, { value: amountDisplay.value, unit: currency.value }))
+/** An amount below fiat's last digit converts to "0.00": the field says "less than" instead. */
+const showsTinyAmount = computed(() => !!typedBeforeSwitch.value && currency.value === 'fiat' && !(Number(amountDisplay.value) > 0))
+const amountPlaceholder = computed(() => formatNumber(0, { digits: currency.value === 'sats' ? 0 : fiatDigits.value }))
+/**
+ * The field in the phone's number format: a draft that reads one way only
+ * ("2.50") is written with the phone's decimal mark, as the send field does.
+ * Anything else stays exactly as typed.
+ */
+const amountFieldValue = computed(() => {
+  if (showsTinyAmount.value) return `<\u00a0${formatPaymentAmountDraft((10 ** -fiatDigits.value).toFixed(fiatDigits.value))}`
+  const typed = amountDisplay.value
+  const read = normalizePaymentAmountInput(typed, { locales: [proxy.$i18n?.locale, undefined], precision: currency.value === 'sats' ? 0 : fiatDigits.value })
+  return !read.error && read.value === typed ? formatPaymentAmountDraft(typed) : typed
+})
+
 const amountPerRecipient = computed(() => {
-  const val = parseFloat(amountDisplay.value.replace(/,/g, '')) || 0
+  if (reviewedAmount.value !== null) return reviewedAmount.value
+  // A conversion into fiat is rounded: the amount is still what was typed
+  // before the switch.
+  if (typedBeforeSwitch.value && currency.value === 'fiat') return typedBeforeSwitch.value.sats
+  const typed = typedAmountText()
+  if (typed === null) return 0
   if (currency.value === 'sats') {
-    return Math.floor(val)
+    const sats = Number(typed)
+    return Number.isSafeInteger(sats) ? sats : 0
   }
-  // Convert fiat to sats using exchange rate
-  if (!exchangeRate.value) return 0
-  return Math.floor((val / exchangeRate.value) * 100000000)
+  // The rates service's rule: only at a current rate, in exact arithmetic.
+  return fiatRatesService.convertFiatToSatsSync(typed, fiatCurrency.value, rateClock.value) || 0
 })
 
 const totalAmount = computed(() => {
@@ -773,16 +847,27 @@ const totalAmount = computed(() => {
   return selectedContacts.value.length * amountPerRecipient.value
 })
 
-const maxSendable = computed(() => {
-  return Math.floor(walletBalance.value * (1 - FEE_BUFFER_PERCENT))
-})
-
 const remainingBalance = computed(() => {
   return walletBalance.value - totalAmount.value
 })
 
+// The fees are not part of this figure, and the label says so unless every
+// payment of the batch is one that is sent only without a fee.
+const batchIsFeeFree = computed(() => selectedContacts.value.length > 0
+  && selectedContacts.value.every(contact => rowCost(contact).kind === 'free'))
+const remainingLabel = computed(() => (batchIsFeeFree.value ? t('Remaining') : t('Remaining before fees')))
+
 const isOverBalance = computed(() => totalAmount.value > walletBalance.value)
-const isOverSafeLimit = computed(() => totalAmount.value > maxSendable.value && !isOverBalance.value)
+// The amounts fit, but with the app's fee reserve for each paying row
+// (feeReserveSats, for a Spark wallet the limit its sends are held to) they
+// may not: said as a warning, without a figure.
+const isOverSafeLimit = computed(() => {
+  if (isOverBalance.value || batchIsFeeFree.value || totalAmount.value <= 0) return false
+  const reserve = selectedContacts.value.reduce((sum, contact) => (
+    rowCost(contact).kind === 'free' ? sum : sum + feeReserveSats(getContactAmount(contact))
+  ), 0)
+  return totalAmount.value + reserve > walletBalance.value
+})
 
 const allContactsHaveAmount = computed(() => {
   return selectedContacts.value.every(c => {
@@ -798,34 +883,91 @@ const canProceedFromAmount = computed(() => {
   return amountPerRecipient.value > 0 && !isOverBalance.value
 })
 
-const fiatEquivalent = computed(() => {
-  if (!exchangeRate.value) return ''
-  const fiatVal = (amountPerRecipient.value / 100000000) * exchangeRate.value
-  const symbol = fiatSymbol(fiatCurrency.value)
-  return `~${symbol}${fiatVal.toFixed(2)}`
-})
+const fiatEquivalent = computed(() => getFiatValue(amountPerRecipient.value))
 
-const satsEquivalent = computed(() => {
-  return `~${formatSats(amountPerRecipient.value)} sats`
-})
+const satsEquivalent = computed(() => (amountPerRecipient.value > 0 ? `≈\u00a0${amountText(amountPerRecipient.value)}` : ''))
 
 // ─────────────────────────────────────────────────────────────
 // Computed - Fees
 // ─────────────────────────────────────────────────────────────
-const estimatedFees = computed(() => {
-  let fees = 0
-  for (const contact of selectedContacts.value) {
-    const type = contact.addressType || 'lightning'
-    const contactAmount = getContactAmount(contact)
-    if (type === 'spark' || type === 'arkade') {
-      fees += 0 // Zero fee (native ark1 / sp1 transfer)
-    } else if (type === 'lightning' || type === 'lnurl') {
-      fees += Math.ceil(contactAmount * 0.01) // ~1% (LNURL pays over Lightning)
-    } else if (type === 'bitcoin') {
-      fees += 500 // Rough estimate for on-chain
+const isSparkPayer = () => walletStore.activeWalletType === WALLET_TYPES.SPARK
+const quoteKey = (contact) => `${contact.id}|${contact.address || contact.lightningAddress}|${getContactAmount(contact)}`
+
+/**
+ * What one row can cost on top of its amount, by what the send is held to.
+ * Never a guess:
+ *   exact    an on-chain row: the quote on the review. The same quote is
+ *            submitted, and the wallet refuses a fee above it.
+ *   limit    a wallet the app holds to a fee limit (feeLimitHolder: a Spark
+ *            wallet) paying an address or a link: at most
+ *            unquotedFeeLimitSats of the amount; the wallet refuses a
+ *            dearer route.
+ *   free     a Spark wallet paying a Spark address: sent only when no fee
+ *            is quoted for it.
+ *   unknown  every other wallet: nothing can be said before sending. A limit
+ *            the wallet's server holds is stated for an invoice, and a row's
+ *            invoice is asked for when it is sent.
+ *   loading / failed  an on-chain quote that is not on the review (yet).
+ */
+function rowCost(contact) {
+  const type = contact.addressType || 'lightning'
+  if (isSparkPayer()) {
+    if (type === 'spark') return { kind: 'free', sats: 0 }
+    if (isPaidOnchain(type)) {
+      const entry = onchainQuotes.value[quoteKey(contact)]
+      if (entry?.status === 'ready') return { kind: 'exact', sats: entry.quote.totalFee }
+      return { kind: entry?.status === 'failed' ? 'failed' : 'loading', sats: null }
     }
   }
-  return fees
+  if ((type === 'lightning' || type === 'lnurl') && feeLimitHolder(walletStore.activeWalletType) === FEE_LIMIT_HOLDER.APP) {
+    return { kind: 'limit', sats: unquotedFeeLimitSats(getContactAmount(contact)) }
+  }
+  return { kind: 'unknown', sats: null }
+}
+
+/**
+ * The review's fee and total, worded by the payment review's own functions
+ * (payingWallets): a quote as a figure, "Up to" for a limit the sends are
+ * held to, "Free" where nothing can be charged, and one line where the
+ * wallet cannot tell. The batch can be sent (`ready`) once every figure
+ * it shows is known.
+ */
+const batchCost = computed(() => {
+  const rows = selectedContacts.value.map(rowCost)
+  const subtotal = totalAmount.value
+  const none = { state: '', feeText: '', feeNote: '', totalText: '', blocked: '', warning: '', ready: false }
+  // The batch is paid from the wallet in view. One whose emergency exit is
+  // under way sends nothing until that is done (utils/sendingHold).
+  if (walletStore.exitingWalletIds.includes(walletStore.activeWalletId)) {
+    return { ...none, blocked: t('{wallet} cannot send while its emergency exit runs.', { wallet: walletStore.activeWallet?.name || t('Wallet') }) }
+  }
+  if (rows.some(row => row.kind === 'loading')) {
+    return { ...none, state: 'loading', feeNote: t('Calculating the fee…') }
+  }
+  if (rows.some(row => row.kind === 'failed')) {
+    return { ...none, state: 'failed', blocked: t('The fee could not be calculated.') }
+  }
+  if (rows.some(row => row.kind === 'unknown')) {
+    return {
+      ...none, state: 'unknown', ready: true,
+      feeNote: t('Fee calculated when sending.'),
+      totalText: paymentTotalText(subtotal, null, false, amountText, t, { several: true }),
+      warning: isOverSafeLimit.value ? t('Fees come on top. Your balance may not cover every payment.') : '',
+    }
+  }
+  // Quotes and limits add up; one limit among them makes the sum a limit.
+  const fees = rows.reduce((sum, row) => sum + row.sats, 0)
+  const isLimit = rows.some(row => row.kind === 'limit')
+  const covered = subtotal + fees <= walletBalance.value
+  return {
+    ...none, state: isLimit ? 'limit' : 'exact',
+    feeText: paymentFeeText(fees, isLimit, amountText, t),
+    totalText: paymentTotalText(subtotal, fees, isLimit, amountText, t),
+    // A limit is the most, not what will be charged: it warns. A quote is charged: it holds the send.
+    ready: isLimit || covered,
+    warning: isLimit && !covered ? t('Fees come on top. Your balance may not cover every payment.') : '',
+    blocked: !isLimit && !covered ? t('The amount plus fees exceeds your balance.') : '',
+  }
 })
 
 // ─────────────────────────────────────────────────────────────
@@ -833,10 +975,10 @@ const estimatedFees = computed(() => {
 // ─────────────────────────────────────────────────────────────
 const stepTitle = computed(() => {
   const titles = {
-    1: t('Select Contacts'),
-    2: t('Set Amount'),
+    1: t('Select contacts'),
+    2: t('Set amount'),
     3: t('Review'),
-    4: t('Sending...'),
+    4: t('Batch payment'),
     5: t('Complete')
   }
   return titles[step.value]
@@ -847,7 +989,7 @@ const stepTitle = computed(() => {
 // ─────────────────────────────────────────────────────────────
 const completedCount = computed(() => {
   return paymentResults.value.filter(r =>
-    r.status === 'success' || r.status === 'failed' || r.status === 'skipped'
+    r.status === 'success' || r.status === 'failed' || r.status === 'skipped' || r.status === 'unconfirmed'
   ).length
 })
 
@@ -861,6 +1003,11 @@ const failedCount = computed(() => {
 
 const failedResults = computed(() => {
   return paymentResults.value.filter(r => r.status === 'failed' || r.status === 'skipped')
+})
+
+// Handed to the wallet with no word back: listed apart, never retried.
+const unconfirmedResults = computed(() => {
+  return paymentResults.value.filter(r => r.status === 'unconfirmed')
 })
 
 const totalSent = computed(() => {
@@ -892,6 +1039,7 @@ const isComplete = computed(() => {
 // Watch
 // ─────────────────────────────────────────────────────────────
 watch(isVisible, async (val) => {
+  inspecting.value = null
   if (val) {
     resetState()
     await addressBookStore.initialize()
@@ -904,30 +1052,50 @@ watch(step, (newStep) => {
       amountInput.value?.focus()
     })
   }
+  // The review fixes the amounts and gets the on-chain quotes it shows;
+  // leaving it lets both go, and the amounts convert at the rate of now again.
+  if (newStep === 3) {
+    if (!customAmountsMode.value) reviewedAmount.value = amountPerRecipient.value
+    loadOnchainQuotes()
+  } else if (newStep < 3) {
+    reviewedAmount.value = null
+    quoteRun += 1
+    onchainQuotes.value = {}
+    rateClock.value = Date.now()
+  }
 })
+
+// A rate that went out of date: the amount is typed in Bitcoin from here on.
+watch(exchangeRate, (rate) => {
+  if (rate || currency.value !== 'fiat' || reviewedAmount.value !== null) return
+  fiatAsked.value = true
+  // An amount typed in Bitcoin and only shown in fiat is still known.
+  const typed = typedBeforeSwitch.value
+  currency.value = 'sats'
+  amountDisplay.value = typed ? String(typed.sats) : ''
+  amountKept.value = null
+}, { flush: 'sync' })
 
 // ─────────────────────────────────────────────────────────────
 // Methods - Helpers
 // ─────────────────────────────────────────────────────────────
-function getInitial(name) {
-  return name ? name.charAt(0).toUpperCase() : '?'
+// Routine states use icons. Failures and uncertain payments keep their text.
+function progressLabel(status) {
+  if (status === 'pending') return t('Waiting…')
+  if (status === 'sending') return t('Sending…')
+  if (status === 'success') return t('Sent')
+  return null
 }
 
-function truncateAddress(addr) {
-  if (!addr) return ''
-  if (addr.length <= 20) return addr
-  return `${addr.slice(0, 8)}...${addr.slice(-6)}`
+/** A Bitcoin amount in the person's format, through the app's formatter. */
+function amountText(sats) {
+  return formatPaymentAmount(sats || 0, { kind: 'sats', bip177: !!walletStore.useBip177Format })
 }
 
-function formatSats(sats) {
-  return new Intl.NumberFormat().format(sats || 0)
-}
-
+/** The amount's value in fiat, marked as a conversion; nothing without a current rate. */
 function getFiatValue(sats) {
-  if (!exchangeRate.value) return ''
-  const fiat = (sats / 100000000) * exchangeRate.value
-  const symbol = fiatSymbol(fiatCurrency.value)
-  return `${symbol}${fiat.toFixed(2)}`
+  const value = sats > 0 ? fiatRatesService.formatSatsAsFiat(sats, fiatCurrency.value, rateClock.value) : ''
+  return approximately(value)
 }
 
 function getContactAmount(contact) {
@@ -952,25 +1120,6 @@ function updateCustomAmount(contactId, value) {
 //   }
 // }
 
-function getTypeLabel(type) {
-  const labels = { lightning: 'Lightning', spark: 'Spark', bitcoin: 'Bitcoin', arkade: 'Arkade' }
-  return labels[type] || labels.lightning
-}
-
-function getTypeColor(type) {
-  const colors = {
-    lightning: '#F7931A',  // Orange
-    spark: '#000',         // Black
-    bitcoin: '#F7931A',    // Orange
-    arkade: '#F14317'      // Arkade brand orange
-  }
-  return colors[type] || colors.lightning
-}
-
-function getAvatarColor(contact) {
-  return contact?.color || DEFAULT_AVATAR_COLOR
-}
-
 function getStepClass(n) {
   if (n < step.value) return 'step-completed'
   if (n === step.value) return 'step-current'
@@ -978,16 +1127,12 @@ function getStepClass(n) {
 }
 
 function canSelectContact(contact) {
-  // Identity-only Nostr contact — no resolved Lightning address yet,
-  // so it can't be a batch recipient. Still rendered in the list
-  // (dimmed via the existing `contact-disabled` class) so the user
-  // sees it's saved; it just isn't selectable until a refresh lands
-  // a lud16.
+  // Keep identity-only contacts visible but disabled until a payment address resolves.
   if (!addressBookStore.isEntryPayable(contact)) {
     return false
   }
   // Bitcoin and Spark contacts only available with Spark wallet
-  if ((contact.addressType === 'bitcoin' || contact.addressType === 'spark') && !isSparkWallet.value) {
+  if ((isPaidOnchain(contact.addressType) || contact.addressType === 'spark') && !isSparkWallet.value) {
     return false
   }
   // ark1 contacts only payable with an Arkade wallet
@@ -1032,51 +1177,111 @@ function clearSelection() {
 // ─────────────────────────────────────────────────────────────
 // Methods - Amount
 // ─────────────────────────────────────────────────────────────
+/**
+ * The typed amount as plain decimal text (and as a number), or null when it
+ * cannot be read with certainty. A comma is a decimal where the phone or
+ * the app language says so; it is never dropped (2,5 must not become 25).
+ */
+function typedAmountText() {
+  const result = normalizePaymentAmountInput(amountDisplay.value, {
+    locales: [proxy.$i18n?.locale, undefined],
+    precision: currency.value === 'sats' ? 0 : fiatDigits.value
+  })
+  return result.error || !result.complete || !result.value ? null : result.value
+}
+
+function typedAmount() {
+  const text = typedAmountText()
+  return text === null ? null : Number(text)
+}
+
 function onAmountInput(e) {
-  // Allow only numbers and decimal point
-  let val = e.target.value.replace(/[^0-9.]/g, '')
-  // Only one decimal point
-  const parts = val.split('.')
-  if (parts.length > 2) {
-    val = parts[0] + '.' + parts.slice(1).join('')
-  }
-  amountDisplay.value = val
+  rateClock.value = Date.now()
+  // "< 0.01" is not a draft to edit: the first key starts a new amount.
+  const text = showsTinyAmount.value ? (e.inputType === 'insertText' ? e.data || '' : '') : e.target.value
+  // An edit makes the figure on screen the amount.
+  amountKept.value = null
+  // Digits and the separators an amount is written with; the reading happens in typedAmount.
+  amountDisplay.value = text.replace(/[^0-9.,\u00a0\u202f ]/g, '')
+  // The field shows the draft, not what the filter dropped.
+  if (e.target.value !== amountDisplay.value) e.target.value = amountDisplay.value
 }
 
 function formatAmount() {
   if (!amountDisplay.value) return
-  const val = parseFloat(amountDisplay.value)
-  if (isNaN(val)) {
-    amountDisplay.value = ''
-    return
-  }
+  const val = typedAmount()
+  // Unreadable as typed: left in place for correction, counted as nothing.
+  if (val === null) return
   if (currency.value === 'sats') {
     amountDisplay.value = Math.floor(val).toString()
   } else {
-    amountDisplay.value = val.toFixed(2)
+    amountDisplay.value = val.toFixed(fiatDigits.value)
   }
 }
 
 function toggleCurrency() {
-  const currentSats = amountPerRecipient.value
-  currency.value = currency.value === 'sats' ? 'fiat' : 'sats'
-
-  if (currentSats > 0 && exchangeRate.value) {
-    if (currency.value === 'sats') {
-      amountDisplay.value = currentSats.toString()
-    } else {
-      const fiat = (currentSats / 100000000) * exchangeRate.value
-      amountDisplay.value = fiat.toFixed(2)
-    }
+  rateClock.value = Date.now()
+  // Fiat is offered only with a current rate. Without one the amount stays
+  // in Bitcoin, one line says why, and the rates are asked for again.
+  if (currency.value === 'sats' && !exchangeRate.value) {
+    fiatAsked.value = true
+    fiatRatesService.getRates().catch(() => {}).then(() => { rateClock.value = Date.now() })
+    return
   }
+  // The amount is kept: written in the new unit, and restored exactly as
+  // typed when switching back without an edit.
+  const next = currency.value === 'sats' ? 'fiat' : 'sats'
+  const switched = switchAmountUnit(
+    { value: amountDisplay.value, unit: currency.value, sats: amountPerRecipient.value, kept: amountKept.value },
+    next,
+    (sats) => (next === 'sats' ? String(sats) : ((sats / 100000000) * exchangeRate.value).toFixed(fiatDigits.value)),
+  )
+  currency.value = switched.unit
+  amountDisplay.value = switched.value
+  amountKept.value = switched.kept
 }
 
 // ─────────────────────────────────────────────────────────────
 // Methods - Navigation
 // ─────────────────────────────────────────────────────────────
 function nextStep() {
+  // The amounts go to the review as they convert now, not as they did when typed.
+  if (step.value === 2) {
+    rateClock.value = Date.now()
+    if (!canProceedFromAmount.value) return
+  }
   if (step.value < totalSteps) {
     step.value++
+  }
+}
+
+/**
+ * The real fee of every on-chain row, asked before the review can be
+ * confirmed. The send submits these same quotes: a quote nobody saw is
+ * never paid. One at a time, as the sends go.
+ */
+async function loadOnchainQuotes() {
+  const run = ++quoteRun
+  const rows = isSparkPayer() ? selectedContacts.value.filter(contact => isPaidOnchain(contact.addressType)) : []
+  onchainQuotes.value = Object.fromEntries(rows.map(contact => [quoteKey(contact), { status: 'loading', quote: null }]))
+  for (const contact of rows) {
+    const key = quoteKey(contact)
+    let entry
+    try {
+      const provider = walletStore.getActiveProvider()
+      const tiers = await provider.getWithdrawalFeeQuote(getContactAmount(contact), contact.address || contact.lightningAddress)
+      // Medium speed, as before: batch rows have no fee picker.
+      const quote = tiers?.medium
+      if (!quote?.feeQuoteId || !Number.isSafeInteger(quote.totalFee) || quote.totalFee < 0) {
+        throw new Error('No withdrawal fee quote available right now. Please try again.')
+      }
+      entry = { status: 'ready', quote: { feeQuoteId: quote.feeQuoteId, totalFee: quote.totalFee } }
+    } catch (error) {
+      console.error('Batch send fee quote failed:', error)
+      entry = { status: 'failed', quote: null }
+    }
+    if (run !== quoteRun) return
+    onchainQuotes.value = { ...onchainQuotes.value, [key]: entry }
   }
 }
 
@@ -1099,6 +1304,11 @@ function resetState() {
   customAmounts.value = {}
   quickFillAmount.value = ''
   showConfirmClose.value = false
+  rateClock.value = Date.now()
+  fiatAsked.value = false
+  reviewedAmount.value = null
+  quoteRun += 1
+  onchainQuotes.value = {}
 }
 
 function close() {
@@ -1128,13 +1338,15 @@ function onBeforeHide() {
 // Methods - Execution Helpers
 // ─────────────────────────────────────────────────────────────
 /**
- * Resolve a Lightning address to a payable invoice.
+ * The invoice for a Lightning address, asked for and checked by
+ * utils/lnurlPay.js like every other send: a refusal keeps the service's
+ * reason, and the invoice must be for the row's amount.
  *
  * Returns the LUD-09 `successAction` alongside the invoice because the raw
  * callback response is the only place it exists — the caller pays a bare
  * bolt11 and would otherwise never see the recipient's post-payment message.
- * It is parsed (validated) here and resolved after the payment settles, since
- * an `aes` secret needs the preimage.
+ * It is parsed (validated) there and resolved after the payment settles,
+ * since an `aes` secret needs the preimage.
  *
  * @returns {Promise<{pr: string, successAction: object|null}>}
  */
@@ -1142,123 +1354,39 @@ async function fetchLightningAddressInvoice(address, amountSats) {
   // LUD-11 (`disposable`) is ignored here on purpose: a batch fans out to
   // addresses that are already durable, and there is no per-payment surface
   // to offer a repeat from. The single-send path in Wallet.vue reads it.
-  const [username, domain] = address.split('@')
-  if (!username || !domain) {
+  if (!lightningAddressUrl(address)) {
     throw new Error('Invalid Lightning address')
   }
-
-  // Fetch LNURL endpoint info
-  const endpoint = `https://${domain}/.well-known/lnurlp/${username}`
-  const response = await lnurlGetJson(endpoint)
-
-  if (!response.ok) {
-    throw new Error('Failed to fetch Lightning address info')
-  }
-
-  const data = response.data
-  if (!data || data.tag !== 'payRequest' || !data.callback || data.status === 'ERROR') {
-    throw new Error(data?.reason || 'Lightning address error')
-  }
-
-  // Validate amount
-  const amountMs = amountSats * 1000
-  if (data.minSendable && amountMs < data.minSendable) {
-    throw new Error(`Minimum: ${Math.ceil(data.minSendable / 1000)} sats`)
-  }
-  if (data.maxSendable && amountMs > data.maxSendable) {
-    throw new Error(`Maximum: ${Math.floor(data.maxSendable / 1000)} sats`)
-  }
-
-  // Request invoice - use & if callback already has query params
-  const separator = data.callback.includes('?') ? '&' : '?'
-  const callbackUrl = `${data.callback}${separator}amount=${amountMs}`
-  const invoiceResponse = await lnurlGetJson(callbackUrl)
-  if (!invoiceResponse.ok) {
-    throw new Error('Failed to get invoice')
-  }
-
-  const invoiceData = invoiceResponse.data
-  if (!invoiceData || invoiceData.status === 'ERROR') {
-    throw new Error(invoiceData?.reason || 'Invoice error')
-  }
-
-  return {
-    pr: invoiceData.pr,
-    successAction: parseSuccessAction(invoiceData.successAction, data.callback),
-  }
+  const { payRequest } = await fetchAddressPayRequest(address)
+  const { pr, successAction } = await requestPayInvoice(payRequest, { amountSats })
+  return { pr, successAction }
 }
 
 // Resolve an LNURL-pay link (bech32 LNURL1… or LUD-17 lnurlp://…) to a payable
-// BOLT11 invoice. Same callback flow as fetchLightningAddressInvoice, differing
-// in two ways:
+// BOLT11 invoice. Same request as fetchLightningAddressInvoice, differing in
+// two ways:
 //   1. a Lightning address derives its endpoint from user@domain, whereas an
 //      LNURL must be decoded to its endpoint URL first;
-//   2. fixed-amount links (minSendable === maxSendable) are honored — the
-//      server dictates the amount, so `requestedSats` is overridden by the
-//      fixed amount rather than rejected.
-// Returns { pr, amountSats, successAction } so the caller can record the amount
-// actually sent and surface the recipient's LUD-09 message.
+//   2. a fixed-amount link (minSendable === maxSendable) is paid its fixed
+//      amount when that is no more than the row's: the person confirmed the
+//      row's amount in the total, so a link never takes more than that. One
+//      that asks for more is refused with what it accepts.
+// Returns { pr, amountSats, successAction, description } so the caller can
+// record the amount actually sent, surface the recipient's LUD-09 message and
+// keep what the link says the payment is for.
 async function fetchLnurlInvoice(lnurl, requestedSats) {
-  assertPaymentInput(lnurl);
-  const clean = stripWrapperScheme(lnurl)
-
-  // LUD-17 scheme (lnurlp://…) maps straight to https; otherwise bech32-decode.
-  let endpoint = resolveLUD17URL(clean)
-  if (!endpoint) {
-    try {
-      const decoded = bech32.decode(clean.toLowerCase(), 2000)
-      const bytes = bech32.fromWords(decoded.words)
-      endpoint = new TextDecoder().decode(new Uint8Array(bytes))
-    } catch (error) {
-      throw new Error(`Failed to decode LNURL: ${error.message}`)
-    }
+  assertPaymentInput(lnurl)
+  const url = lnurlToUrl(lnurl)
+  if (!url) {
+    throw new Error('Invalid LNURL')
   }
-
-  const response = await lnurlGetJson(endpoint)
-  if (!response.ok) {
-    throw new Error('Failed to fetch LNURL info')
-  }
-
-  const data = response.data
-  if (!data || data.status === 'ERROR') {
-    throw new Error(data?.reason || 'LNURL error')
-  }
-  if (data.tag !== 'payRequest') {
-    throw new Error('Not an LNURL-pay link')
-  }
-
-  // Honor fixed-amount links: when min === max the server fixes the amount, so
-  // we send exactly that and ignore the batch amount the user entered.
-  const isFixedAmount = data.minSendable === data.maxSendable
-  const amountSats = isFixedAmount
-    ? Math.floor(data.minSendable / 1000)
-    : requestedSats
-
-  const amountMs = amountSats * 1000
-  if (data.minSendable && amountMs < data.minSendable) {
-    throw new Error(`Minimum: ${Math.ceil(data.minSendable / 1000)} sats`)
-  }
-  if (data.maxSendable && amountMs > data.maxSendable) {
-    throw new Error(`Maximum: ${Math.floor(data.maxSendable / 1000)} sats`)
-  }
-
-  // Request invoice - use & if callback already has query params
-  const separator = data.callback.includes('?') ? '&' : '?'
-  const callbackUrl = `${data.callback}${separator}amount=${amountMs}`
-  const invoiceResponse = await lnurlGetJson(callbackUrl)
-  if (!invoiceResponse.ok) {
-    throw new Error('Failed to get invoice')
-  }
-
-  const invoiceData = invoiceResponse.data
-  if (!invoiceData || invoiceData.status === 'ERROR') {
-    throw new Error(invoiceData?.reason || 'Invoice error')
-  }
-
+  const payRequest = await fetchPayRequest(url)
+  const invoice = await requestPayInvoice(payRequest, { amountSats: linkAmountSats(payRequest, requestedSats) })
   return {
-    pr: invoiceData.pr,
-    amountSats,
-    successAction: parseSuccessAction(invoiceData.successAction, data.callback),
+    pr: invoice.pr,
+    amountSats: invoice.amountSats,
+    successAction: invoice.successAction,
+    description: payRequestDescription(payRequest.metadata),
   }
 }
 
@@ -1273,16 +1401,27 @@ function getActiveWalletType() {
   return walletStore.activeWalletType || null
 }
 
-function getActiveWalletNwcString() {
-  const wallet = getActiveWallet()
-  // NWC wallets store the connection URL as 'nwcUrl'
-  return wallet?.nwcUrl || wallet?.nwcString || null
+/** The field of a payment that names a batch row's recipient, by its address type (utils/openSends.sendTargetOf). */
+const BATCH_TARGET_FIELD = Object.freeze({ spark: 'sparkAddress', arkade: 'arkadeAddress', lightning: 'lightningAddress', bitcoin: 'bitcoinAddress', silent_payment: 'bitcoinAddress', lnurl: 'lnurl' })
+
+/**
+ * Payments from the active NWC wallet, over its one relay connection: every
+ * row of a batch shares it instead of opening its own (#395).
+ */
+async function nwcPaymentService(walletId, hand) {
+  const nwc = await walletStore.nwcConnection(walletId)
+  return new LightningPaymentService(nwc, {
+    ...walletStore.nwcPayOptions(walletId),
+    // The invoice about to be paid: what the payment is looked up by later.
+    onInvoice: (invoice) => hand.noteInvoice?.(openSendFactsOf(invoice)),
+  })
 }
 
 // ─────────────────────────────────────────────────────────────
 // Methods - Execution
 // ─────────────────────────────────────────────────────────────
 async function startBatch() {
+  if (isExecuting.value || step.value !== 3) return
   // Pre-flight balance check.
   //
   // The step-2 review already disables the "Review" button when the
@@ -1297,7 +1436,14 @@ async function startBatch() {
   // every subsequent iteration hits the same wall, and the user lands
   // on step 5 with N identical row-level errors and no clean overall
   // message. Catching it at the door yields one clear modal instead.
-  const totalRequired = totalAmount.value
+  // Nothing is sent before every figure of the review is on it.
+  if (!batchCost.value.ready) return
+  // The amounts plus the fees that were quoted (on-chain rows).
+  const quotedFees = selectedContacts.value.reduce((sum, contact) => {
+    const cost = rowCost(contact)
+    return cost.kind === 'exact' ? sum + cost.sats : sum
+  }, 0)
+  const totalRequired = totalAmount.value + quotedFees
   const currentBalance = Number(walletBalance.value) || 0
   if (totalRequired > currentBalance) {
     const breakdown = formatInsufficientBalanceBreakdown(
@@ -1319,19 +1465,28 @@ async function startBatch() {
     return
   }
 
-  step.value = 4
-  isExecuting.value = true
-  isCancelled.value = false
-
-  // Initialize results with correct amount per contact
-  paymentResults.value = selectedContacts.value.map(contact => ({
-    contact,
+  // Keep the reviewed wallet, destinations and amounts for the entire batch.
+  const walletId = walletStore.activeWalletId
+  const rows = selectedContacts.value.map(contact => ({
+    contact: { ...contact },
     amount: getContactAmount(contact),
+    // The on-chain quote this row showed on the review, the only one it may pay.
+    feeQuote: rowCost(contact).kind === 'exact' ? onchainQuotes.value[quoteKey(contact)].quote : null,
     status: 'pending',
     error: null,
     // LUD-09 message this recipient returned, once the payment settles.
     successAction: null
   }))
+
+  isExecuting.value = true
+  const approved = await walletStore.authorizeSpending(t('Confirm batch payment'))
+  if (!approved || !isVisible.value || step.value !== 3 || walletStore.activeWalletId !== walletId) {
+    isExecuting.value = false
+    return
+  }
+  step.value = 4
+  isCancelled.value = false
+  paymentResults.value = rows
 
   const walletType = getActiveWalletType()
   const provider = walletStore.getActiveProvider()
@@ -1354,9 +1509,11 @@ async function startBatch() {
     // LUD-09: the branches below each record what this recipient returned —
     // `action` is the parsed successAction (only an LNURL-pay callback carries
     // one) and `payment` is the settled payment, whose preimage decrypts an
-    // `aes` secret. Both are consumed once, after the branch succeeds.
+    // `aes` secret. `linkDescription` is what a payment link says it is for.
+    // All are consumed once, after the branch succeeds.
     let action = null
     let payment = null
+    let linkDescription = ''
 
     try {
       if (!provider) {
@@ -1370,127 +1527,139 @@ async function startBatch() {
       const address = result.contact.address || result.contact.lightningAddress
       const addressType = result.contact.addressType || 'lightning'
 
-      // Handle Spark address type (only works with Spark wallet)
-      if (addressType === 'spark') {
-        if (walletType !== WALLET_TYPES.SPARK) {
-          result.status = 'skipped'
-          result.error = t('Requires Spark')
-        } else {
-          await provider.transferToSparkAddress(address, result.amount)
-          result.status = 'success'
-        }
-      }
-      // Handle Arkade address type (only works with Arkade wallet)
-      else if (addressType === 'arkade') {
-        if (walletType !== WALLET_TYPES.ARKADE) {
-          result.status = 'skipped'
-          result.error = t('Requires Arkade')
-        } else {
-          await provider.transferToArkadeAddress({ arkadeAddress: address, amount: result.amount })
-          result.status = 'success'
-        }
-      }
-      // Handle Lightning address type
-      else if (addressType === 'lightning') {
-        if (walletType === WALLET_TYPES.SPARK) {
-          // Spark has native payLightningAddress, which parses the
-          // successAction at its own callback boundary.
-          payment = await provider.payLightningAddress(address, result.amount)
-          action = payment?.successAction || null
-          result.status = 'success'
-        } else if (walletType === WALLET_TYPES.LNBITS) {
-          // LNbits: fetch invoice then pay. Route through ensureLNBitsConnected
-          // per-iteration so a mid-batch credential failure self-heals (or
-          // surfaces cleanly) rather than every remaining payment throwing
-          // "wallet is not connected".
-          const lnbitsProvider = await walletStore.ensureLNBitsConnected()
-          const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
-          action = successAction
-          payment = await lnbitsProvider.payInvoice({ invoice })
-          result.status = 'success'
-        } else if (walletType === WALLET_TYPES.ARKADE) {
-          // Arkade pays the LN address via a Boltz submarine swap.
-          const arkadeProvider = await walletStore.ensureArkadeConnected()
-          const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
-          action = successAction
-          payment = await arkadeProvider.payInvoice({ invoice })
-          result.status = 'success'
-        } else if (walletType === WALLET_TYPES.NWC) {
-          // NWC: create service and pay. Its payLightningAddress parses the
-          // successAction at its own callback boundary.
-          const nwcString = getActiveWalletNwcString()
-          if (!nwcString) {
-            throw new Error('NWC connection not found')
+      // Written down before the wallet is asked, and handed over through the
+      // one tracked send: a row tried again never pays twice, also after the
+      // app was in the background or closed mid-batch (services/trackedSend).
+      const openSend = describeSend({
+        payment: { [BATCH_TARGET_FIELD[addressType]]: address },
+        walletId, walletType, amountSats: result.amount, context: 'batch',
+      })
+      const earlier = await walletStore.trackedSend(openSend, async (hand) => {
+        // Handle Spark address type (only works with Spark wallet)
+        if (addressType === 'spark') {
+          if (walletType !== WALLET_TYPES.SPARK) {
+            result.status = 'skipped'
+            result.error = t('Requires Spark')
+          } else {
+            await provider.transferToSparkAddress(address, result.amount, { idempotencyKey: hand.key })
+            result.status = 'success'
           }
-          const lightningService = new LightningPaymentService(nwcString)
-          const paymentData = await lightningService.processPaymentInput(address)
-          payment = await lightningService.sendPayment(paymentData, result.amount)
-          action = payment?.successAction || null
-          result.status = 'success'
-        } else {
-          throw new Error('Unsupported wallet type')
         }
-      }
-      // Handle Bitcoin address type (only works with Spark wallet)
-      else if (addressType === 'bitcoin') {
-        if (walletType !== WALLET_TYPES.SPARK) {
-          result.status = 'skipped'
-          result.error = t('Requires Spark')
-        } else {
-          // An on-chain send from Spark is a withdrawal request: quote the
-          // fee, then submit at medium speed (batch rows have no fee picker).
-          // The fee rides on top so the recipient gets the row's amount, and
-          // "success" means the request was accepted - the broadcast follows
-          // on the service's schedule, same as the single-send flow.
-          const feeQuote = await provider.getWithdrawalFeeQuote(result.amount, address)
-          const quote = feeQuote?.medium
-          if (!quote?.feeQuoteId) {
-            throw new Error('No withdrawal fee quote available right now. Please try again.')
+        // Handle Arkade address type (only works with Arkade wallet)
+        else if (addressType === 'arkade') {
+          if (walletType !== WALLET_TYPES.ARKADE) {
+            result.status = 'skipped'
+            result.error = t('Requires Arkade')
+          } else {
+            await provider.transferToArkadeAddress({ arkadeAddress: address, amount: result.amount })
+            result.status = 'success'
           }
-          payment = await provider.withdrawToL1({
-            amountSats: result.amount,
-            destinationAddress: address,
-            speed: 'medium',
-            feeQuoteId: quote.feeQuoteId,
-            feeAmountSats: quote.totalFee,
-            deductFeeFromWithdrawalAmount: false
-          })
-          result.status = 'success'
         }
-      }
-      // Handle LNURL static pay link. Resolve it to a BOLT11 invoice first —
-      // this honors fixed-amount links (overriding the batch amount) and the
-      // resulting invoice has the amount baked in, so every wallet type can
-      // settle it the same way: pay the invoice.
-      else if (addressType === 'lnurl') {
-        const { pr: invoice, amountSats, successAction } = await fetchLnurlInvoice(address, result.amount)
-        // Record the amount actually sent — a fixed-amount link overrides the
-        // batch amount, so the summary must reflect what really went out.
-        result.amount = amountSats
-        action = successAction
+        // Handle Lightning address type
+        else if (addressType === 'lightning') {
+          if (walletType === WALLET_TYPES.SPARK) {
+            // Spark has native payLightningAddress, which parses the
+            // successAction at its own callback boundary.
+            payment = await provider.payLightningAddress(address, result.amount, '', null, { idempotencyKey: hand.key })
+            action = payment?.successAction || null
+            result.status = 'success'
+          } else if (walletType === WALLET_TYPES.LNBITS) {
+            // LNbits: fetch invoice then pay. Route through ensureLNBitsConnected
+            // per-iteration so a mid-batch credential failure self-heals (or
+            // surfaces cleanly) rather than every remaining payment throwing
+            // "wallet is not connected".
+            const lnbitsProvider = await walletStore.ensureLNBitsConnected(walletId)
+            const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
+            action = successAction
+            hand.noteInvoice(openSendFactsOf(invoice))
+            payment = await lnbitsProvider.payInvoice({ invoice })
+            result.status = 'success'
+          } else if (walletType === WALLET_TYPES.ARKADE) {
+            // Arkade pays the LN address via a Boltz submarine swap.
+            const arkadeProvider = await walletStore.ensureArkadeConnected(walletId)
+            const { pr: invoice, successAction } = await fetchLightningAddressInvoice(address, result.amount)
+            action = successAction
+            payment = await arkadeProvider.payInvoice({ invoice })
+            result.status = 'success'
+          } else if (walletType === WALLET_TYPES.NWC) {
+            // NWC: pay over the wallet's connection. Its payLightningAddress
+            // parses the successAction at its own callback boundary.
+            const lightningService = await nwcPaymentService(walletId, hand)
+            const paymentData = await lightningService.processPaymentInput(address)
+            payment = await lightningService.sendPayment(paymentData, result.amount)
+            action = payment?.successAction || null
+            result.status = 'success'
+          } else {
+            throw new Error('Unsupported wallet type')
+          }
+        }
+        // Handle addresses paid on-chain (only works with Spark wallet)
+        else if (isPaidOnchain(addressType)) {
+          if (walletType !== WALLET_TYPES.SPARK) {
+            result.status = 'skipped'
+            result.error = t('Requires Spark')
+          } else {
+            // An on-chain send from Spark is a withdrawal request, submitted
+            // at medium speed (batch rows have no fee picker) with the quote
+            // the review showed: the wallet refuses a fee above it, so what
+            // was confirmed is the most that is paid. The fee rides on top so
+            // the recipient gets the row's amount, and "success" means the
+            // request was accepted - the broadcast follows on the service's
+            // schedule, same as the single-send flow.
+            const quote = result.feeQuote
+            if (!quote?.feeQuoteId) {
+              throw new Error('No withdrawal fee quote available right now. Please try again.')
+            }
+            payment = await provider.withdrawToL1({
+              amountSats: result.amount,
+              destinationAddress: address,
+              speed: 'medium',
+              feeQuoteId: quote.feeQuoteId,
+              feeAmountSats: quote.totalFee,
+              deductFeeFromWithdrawalAmount: false,
+              idempotencyKey: hand.key
+            })
+            if (payment?.status === 'failed') throw Object.assign(new Error('Withdrawal failed'), { code: PAYMENT_FAILED })
+            result.status = 'success'
+          }
+        }
+        // Handle LNURL static pay link. Resolve it to a BOLT11 invoice first —
+        // this honors fixed-amount links (overriding the batch amount) and the
+        // resulting invoice has the amount baked in, so every wallet type can
+        // settle it the same way: pay the invoice.
+        else if (addressType === 'lnurl') {
+          const { pr: invoice, amountSats, successAction, description } = await fetchLnurlInvoice(address, result.amount)
+          // Record the amount actually sent: a fixed-amount link may take less
+          // than the row (never more), and the summary says what went out.
+          result.amount = amountSats
+          action = successAction
+          linkDescription = description
 
-        if (walletType === WALLET_TYPES.NWC) {
-          const nwcString = getActiveWalletNwcString()
-          if (!nwcString) {
-            throw new Error('NWC connection not found')
+          if (walletType === WALLET_TYPES.NWC) {
+            const lightningService = await nwcPaymentService(walletId, hand)
+            payment = await lightningService.payInvoice(invoice)
+          } else if (walletType === WALLET_TYPES.LNBITS) {
+            const lnbitsProvider = await walletStore.ensureLNBitsConnected(walletId)
+            hand.noteInvoice(openSendFactsOf(invoice))
+            payment = await lnbitsProvider.payInvoice({ invoice })
+          } else {
+            payment = await provider.payInvoice(walletType === WALLET_TYPES.SPARK ? { invoice, idempotencyKey: hand.key } : { invoice })
           }
-          const lightningService = new LightningPaymentService(nwcString)
-          payment = await lightningService.payInvoice(invoice)
-        } else if (walletType === WALLET_TYPES.LNBITS) {
-          const lnbitsProvider = await walletStore.ensureLNBitsConnected()
-          payment = await lnbitsProvider.payInvoice({ invoice })
+          result.status = 'success'
         } else {
-          payment = await provider.payInvoice({ invoice })
+          result.status = 'skipped'
+          result.error = t('Unknown type')
         }
+      })
+      // An earlier try of this row turned out to be made: nothing was sent now.
+      if (earlier) {
+        payment = earlier
         result.status = 'success'
-      } else {
-        result.status = 'skipped'
-        result.error = t('Unknown type')
       }
 
-      // Update last used on success
+      // Quick pay: a contact paid in the batch was paid.
       if (result.status === 'success') {
-        await addressBookStore.updateLastUsed(result.contact.id)
+        await addressBookStore.recordPayment(result.contact.id).catch(() => {})
 
         // LUD-09: resolve the recipient's message now that the payment has
         // settled (an `aes` secret needs the preimage). Never throws — a
@@ -1508,20 +1677,32 @@ async function startBatch() {
             amountSats: result.amount,
             successAction: result.successAction,
             source: 'batch',
-            walletId: walletStore.activeWalletId || null,
+            walletId,
           })
+          const followup = paymentFollowup({ walletId, walletType, result: payment })
+          if (linkDescription && followup?.transactionId) {
+            await transactionMetadataStore.setDescriptionForTransaction(followup.transactionId, walletId, linkDescription)
+          }
         } catch (metaError) {
           console.warn('Batch send metadata link failed:', metaError)
         }
       }
     } catch (error) {
+      if (error?.code === 'PAYMENT_REVIEW_CLOSED') {
+        result.status = 'skipped'
+        result.error = t('Payment skipped')
+        continue
+      }
       console.error('Batch send payment failed:', error)
-      result.status = 'failed'
+      // A payment whose outcome is unknown may have gone through: it is
+      // neither counted as failed nor offered by "Retry Failed", which
+      // would pay it a second time.
+      result.status = isUnconfirmedPayment(error) ? 'unconfirmed' : 'failed'
       // Show the upstream reason on the row so a 20-recipient batch
       // summary lists what actually went wrong per address, not 20
       // copies of "Payment failed". Fires no global dialog: batch
       // failures are surfaced inline in the summary step.
-      result.error = getUserFriendlyError(error, 'payment', t).description
+      result.error = buildPaymentError(error, { context: 'payment', useBip177Format: walletStore.useBip177Format }, t).reason
     }
 
     // Small delay for UI feedback
@@ -1530,15 +1711,20 @@ async function startBatch() {
 
   isExecuting.value = false
 
+  // The batch's outcome, felt once; a cancel was the user's own doing.
+  if (isComplete.value && !isCancelled.value) {
+    if (failedCount.value === 0) haptics.success()
+    else if (successCount.value > 0) haptics.warning()
+    else haptics.error()
+  }
+
   // Auto-advance to summary
   if (isComplete.value || isCancelled.value) {
     step.value = 5
   }
 
   // Refresh wallet balance
-  if (walletStore.activeWalletId) {
-    walletStore.refreshWalletData(walletStore.activeWalletId)
-  }
+  if (walletId) walletStore.refreshWalletData(walletId)
 }
 
 function cancelBatch() {
@@ -1802,11 +1988,9 @@ function openResultLink(result) {
 .contact-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px;
+  padding: 0 12px;
   background: var(--c-bg2);
   border-radius: 12px;
-  cursor: pointer;
   transition: all 0.15s ease;
 }
 
@@ -1819,17 +2003,38 @@ function openResultLink(result) {
   border: 1px solid rgba(21, 222, 114, 0.3);
 }
 
-.contact-disabled {
-  opacity: 0.4;
+.contact-select,
+.check-contact {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.contact-select {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 0;
+  gap: 12px;
+  text-align: left;
+}
+
+.contact-select:disabled {
+  opacity: 0.65;
   cursor: not-allowed;
 }
 
-/* Checkbox */
-.contact-checkbox {
-  flex-shrink: 0;
+.check-contact {
+  min-width: 44px;
+  justify-content: center;
+  color: var(--c-text2);
 }
 
 .checkbox-box {
+  flex-shrink: 0;
   width: 22px;
   height: 22px;
   border-radius: 6px;
@@ -1868,43 +2073,6 @@ function openResultLink(result) {
   font-weight: 600;
 }
 
-.type-dot {
-  position: absolute;
-  bottom: -2px;
-  right: -2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid var(--c-bg);
-  color: #fff;
-}
-
-.type-dot i {
-  font-size: 10px;
-}
-
-.type-dot svg {
-  width: 10px;
-  height: 10px;
-}
-
-.type-dot-sm {
-  width: 16px;
-  height: 16px;
-}
-
-.type-dot-sm i {
-  font-size: 8px;
-}
-
-.type-dot-sm svg {
-  width: 8px;
-  height: 8px;
-}
-
 /* Info */
 .contact-info {
   flex: 1;
@@ -1925,10 +2093,13 @@ function openResultLink(result) {
   font-size: 12px;
 }
 
-.contact-address {
-  font-size: 12px;
-  color: var(--c-text3);
-  font-family: var(--font-mono);
+.contact-unavailable {
+  font-size: 13px;
+  color: var(--c-text2);
+}
+
+.contact-name, .review-name, .exec-name {
+  overflow-wrap: anywhere;
 }
 
 /* Empty State */
@@ -2041,29 +2212,6 @@ function openResultLink(result) {
   font-size: 12px;
   font-weight: 600;
   border: 2px solid var(--c-bg);
-}
-
-.mini-type-dot {
-  position: absolute;
-  bottom: -1px;
-  right: -1px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid var(--c-bg);
-  color: #fff;
-}
-
-.mini-type-dot i {
-  font-size: 7px;
-}
-
-.mini-type-dot svg {
-  width: 6px;
-  height: 6px;
 }
 
 .more-count {
@@ -2559,12 +2707,6 @@ function openResultLink(result) {
   font-size: 14px;
   font-weight: 500;
   color: var(--c-text);
-}
-
-.review-address {
-  font-size: 11px;
-  color: var(--c-text3);
-  font-family: var(--font-mono);
 }
 
 .review-amount {

@@ -1,0 +1,8 @@
+"Scan a QR code with ${applicationName}" = "Escanea un código QR con ${applicationName}";
+"Open the scanner in ${applicationName}" = "Abre el escáner de ${applicationName}";
+"Open Send in ${applicationName}" = "Abre Enviar en ${applicationName}";
+"Start a payment in ${applicationName}" = "Inicia un pago en ${applicationName}";
+"Open Receive in ${applicationName}" = "Abre Recibir en ${applicationName}";
+"Receive money with ${applicationName}" = "Recibe dinero con ${applicationName}";
+"Open contacts in ${applicationName}" = "Abre mis contactos en ${applicationName}";
+"Show my contacts in ${applicationName}" = "Muéstrame mis contactos en ${applicationName}";

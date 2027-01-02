@@ -64,6 +64,8 @@
       Images live in public/og/ at 1200x630 and must stay under ~300 KB:
       WhatsApp silently drops larger og:images and shows no picture at all.
       URLs are absolute because preview scrapers do not resolve relative ones.
+      The ?v= suffix is a cache key: chat apps and X cache a preview image by
+      URL for days, so bump it whenever an image under public/og/ changes.
     -->
     <title>BuhoGO</title>
     <meta name="title" content="BuhoGO"/>
@@ -75,17 +77,17 @@
     <meta property="og:url" content="https://go.mybuho.de/"/>
     <meta property="og:title" content="BuhoGO"/>
     <meta property="og:description" content="The simple Bitcoin wallet. Pay people by name, share your card, and keep your keys."/>
-    <meta property="og:image" content="https://go.mybuho.de/og/site-card.jpg"/>
+    <meta property="og:image" content="https://go.mybuho.de/og/site-card.jpg?v=2"/>
     <meta property="og:image:width" content="1200"/>
     <meta property="og:image:height" content="630"/>
-    <meta property="og:image:alt" content="BuhoGO. The simple Bitcoin wallet."/>
+    <meta property="og:image:alt" content="BuhoGO. Pay people by name."/>
 
     <!-- X (Twitter) -->
     <meta property="twitter:card" content="summary_large_image"/>
     <meta property="twitter:url" content="https://go.mybuho.de/"/>
     <meta property="twitter:title" content="BuhoGO"/>
     <meta property="twitter:description" content="The simple Bitcoin wallet. Pay people by name, share your card, and keep your keys."/>
-    <meta property="twitter:image" content="https://go.mybuho.de/og/site-card.jpg"/>
+    <meta property="twitter:image" content="https://go.mybuho.de/og/site-card.jpg?v=2"/>
 
     <!--
       Clean links for shared profile cards.
@@ -94,25 +96,29 @@
       should read as `go.mybuho.de/p/maria`, not `go.mybuho.de/#/p/maria`.
       Netlify serves index.html for any path, so this rewrites the path form
       into the hash form before the router ever runs. It fires only for /p/
-      and only in a browser, so the packaged Android build (whose path is
-      always /) is untouched.
+      (and /get and a Hub's return to /nwc/connected) and only in a browser, so the
+      packaged Android build (whose path is always /) is untouched.
     -->
     <script>
       (function () {
+        // Card links, a Hub's return address after approving BuhoGO, and
+        // the page a shared BuhoGO code opens.
+        var inApp = function (p) { return p.indexOf('/p/') === 0 || p === '/nwc/connected' || p === '/get'; };
+
         // The card page shows the clean /p/… address once it has loaded
         // (PublicProfilePage.vue, issue #301). Going back to that history
         // entry must hand the router its hash again, before the router reads
         // the location: a capturing listener on window runs first.
         window.addEventListener('popstate', function () {
           var p = window.location.pathname || '';
-          if (p.indexOf('/p/') !== 0 || window.location.hash) return;
+          if (!inApp(p) || window.location.hash) return;
           try {
             window.history.replaceState(window.history.state, '', '/#' + p + window.location.search);
           } catch (e) { /* the router then shows its default route */ }
         }, true);
 
         var path = window.location.pathname || '';
-        if (path.indexOf('/p/') !== 0) return;
+        if (!inApp(path)) return;
         if (window.location.hash) return;
         var target = path + window.location.search;
         window.location.replace('/#' + target);
@@ -154,8 +160,39 @@
       })();
     </script>
 
+    <!--
+      Launch frame: what shows until the app has drawn its first screen.
+
+      The mark, centred, 72 px wide, on the home screen's background in the
+      theme the user chose (boot/theme.js stores it as `buho.theme`; light
+      when nothing is stored). On Android it is the same picture as the
+      native splash, so the splash, this frame and the app's first frame are
+      one image. The app removes it (src/utils/launch.js); it never blocks
+      input once the app runs, and the stylesheet below needs no bundle.
+    -->
+    <script>
+      (function () {
+        var dark = false;
+        try { dark = window.localStorage.getItem('buho.theme') === 'dark'; } catch (e) { /* light */ }
+        document.documentElement.setAttribute('data-launch', dark ? 'dark' : 'light');
+      })();
+    </script>
+    <style>
+      html { background: #FAF7EF; }
+      html[data-launch="dark"] { background: #171717; }
+      #launch-frame { position: fixed; inset: 0; z-index: 7000; display: grid; place-items: center; background: #FAF7EF; }
+      html[data-launch="dark"] #launch-frame { background: #171717; }
+      #launch-frame svg { width: 72px; height: 76.8px; display: block; }
+    </style>
 </head>
 <body>
 <!-- quasar:entry-point -->
+<div id="launch-frame" aria-hidden="true">
+  <svg viewBox="0 0 30 32" fill="none">
+    <path d="M0 13.4423C0 6.01833 6.01833 0 13.4423 0V18.5577C13.4423 25.9817 7.42399 32 0 32V13.4423Z" fill="#059573"/>
+    <path d="M15.3906 7.30444C15.3906 3.27031 18.6609 0 22.6951 0C26.7292 0 29.9995 3.27031 29.9995 7.30444V7.72091C29.9995 11.755 26.7292 15.0253 22.6951 15.0253C18.6609 15.0253 15.3906 11.755 15.3906 7.72091V7.30444Z" fill="#78D53C"/>
+    <path d="M15.3906 24.281C15.3906 20.2469 18.6609 16.9766 22.6951 16.9766C26.7292 16.9766 29.9995 20.2469 29.9995 24.281V24.6975C29.9995 28.7316 26.7292 32.0019 22.6951 32.0019C18.6609 32.0019 15.3906 28.7316 15.3906 24.6975V24.281Z" fill="#43B65B"/>
+  </svg>
+</div>
 </body>
 </html>

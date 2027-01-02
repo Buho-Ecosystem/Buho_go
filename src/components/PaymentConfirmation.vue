@@ -6,6 +6,7 @@
     transition-show="fade"
     transition-hide="fade"
     class="payment-confirmation"
+    @hide="$emit('hidden')"
   >
     <!--
       The whole surface is the dismiss target: one tap anywhere closes it.
@@ -24,16 +25,26 @@
           `showAnimation` flag so the entrance is synced with the
           rest of this surface's fade-in sequence.
         -->
-        <SuccessCheckmark :animate="showAnimation" :accent="accentColor" />
+        <!-- A payment still on its way is not a paid one: a neutral mark,
+             never the success check. The label says what it is. -->
+        <div
+          v-if="pending"
+          class="pending-mark"
+          :class="[{ 'fade-in': showAnimation }, $q.dark.isActive ? 'pending-mark--dark' : 'pending-mark--light']"
+          aria-hidden="true"
+        >
+          <Icon icon="tabler:clock" width="52" height="52" />
+        </div>
+        <SuccessCheckmark v-else :animate="showAnimation" :accent="accentColor" />
 
         <!-- Amount Display. The amount + fiat lines are hidden when we
              can't determine the paid amount (zero-amount invoice paid via
              the Spark event path, which carries no amount info). The
-             "Payment Received" label still shows so the user gets clear
+             "Bitcoin received" label still shows so the user gets clear
              confirmation. -->
         <div class="amount-section" :class="{ 'fade-in': showAmount }">
           <div class="amount-label" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-6'">
-            {{ label || $t('Payment Received') }}
+            {{ label || $t('Bitcoin received') }}
           </div>
           <div v-if="amount > 0" class="amount-value" :class="$q.dark.isActive ? 'text-white' : 'text-grey-9'">
             {{ formatAmount(amount) }}
@@ -41,17 +52,46 @@
           <div v-if="amount > 0 && fiatAmount" class="fiat-value" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'">
             {{ fiatAmount }}
           </div>
+          <!-- What the payment cost, when the paying wallet reported it. -->
+          <div v-if="amount > 0 && feeSats > 0" class="fiat-value" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'">
+            {{ $t('Network fee') }} · {{ formatAmount(feeSats) }}
+          </div>
           <!--
             Recipient line. Renders just below the amount because it's
             context for the *amount*, not a footer afterthought. Used by
             the send-success flow; receive/withdraw don't pass it.
           -->
+          <!-- A verified business: named as on the sheet and the receipt,
+               with its mark and the seal. -->
+          <div v-if="verifiedRecipient" class="verified-recipient">
+            <BrantaMerchantMark :verification="verifiedRecipient" :size="28" decorative />
+            <span class="verified-recipient-name">{{ namedRecipient(verifiedRecipient.name) }}</span>
+            <span class="verified-recipient-seal" role="img" :aria-label="$t('Verified business')">
+              <Icon icon="tabler:rosette-discount-check-filled" width="16" height="16" />
+            </span>
+          </div>
           <div
-            v-if="recipient"
+            v-else-if="recipient"
             class="recipient-line"
             :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'"
           >
-            {{ recipientPrefix }}{{ recipient }}
+            {{ namedRecipient(recipient) }}
+          </div>
+          <div v-if="payingWallet && (pending || (!verifiedRecipient && !recipient))" class="payment-followup">
+            <span>{{ $t('From {wallet}', { wallet: payingWallet }) }}</span>
+            <button type="button" @click.stop="viewPayment">
+              {{ hasReceipt ? $t('View receipt') : $t('View history') }}
+              <Icon icon="tabler:chevron-right" width="16" height="16" />
+            </button>
+          </div>
+          <!-- Where a payment that is still on its way can be followed. -->
+          <div
+            v-if="pending"
+            class="pending-note"
+            :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'"
+            role="status"
+          >
+            {{ $t('It is not confirmed yet. History shows when it has arrived.') }}
           </div>
         </div>
 
@@ -199,10 +239,19 @@
         </div>
       </div>
 
-      <!-- Bottom area: dismissal hint + description. The hint is the whole
-           affordance — the screen closes on its own, and any tap closes it
-           sooner, so a button would only add chrome. -->
+      <!-- Bottom area: the close button, the dismissal hint and the
+           description. The screen closes on its own and any tap closes it
+           sooner; the button is the way to close it for a keyboard, a switch
+           or a screen reader, none of which can tap "anywhere". -->
       <div class="bottom-area">
+        <button
+          type="button"
+          class="done-btn"
+          :class="{ 'fade-in': showFooter }"
+          @click.stop="closeNow"
+        >
+          {{ $t('Done') }}
+        </button>
         <div
           class="dismiss-hint"
           :class="[{ 'fade-in': showFooter }, $q.dark.isActive ? 'text-grey-6' : 'text-grey-5']"
@@ -235,6 +284,7 @@ import { formatAmount as formatAmountUtil } from '../utils/amountFormatting.js';
 import { useWalletStore } from '../stores/wallet';
 import { copySensitive } from '../utils/sensitiveClipboard.js';
 import SuccessCheckmark from './SuccessCheckmark.vue';
+import BrantaMerchantMark from './BrantaMerchantMark.vue';
 import { openInAppBrowser } from '../utils/inAppBrowser.js';
 import { formatSuccessActionUrl } from '../utils/successAction.js';
 
@@ -244,7 +294,7 @@ const AUTO_CLOSE_SECONDS = 6.3;
 
 export default {
   name: 'PaymentConfirmation',
-  components: { Icon, SuccessCheckmark },
+  components: { Icon, SuccessCheckmark, BrantaMerchantMark },
   props: {
     modelValue: {
       type: Boolean,
@@ -257,6 +307,15 @@ export default {
     fiatAmount: {
       type: String,
       default: ''
+    },
+    /**
+     * The fee the paying wallet reported for this payment, in sats. Shown
+     * in one line only for a figure above zero: several wallets answer 0
+     * when they report no fee, so a zero never reads as "Free" here.
+     */
+    feeSats: {
+      type: Number,
+      default: null
     },
     description: {
       type: String,
@@ -271,8 +330,19 @@ export default {
       default: 'green'
     },
     /**
+     * The payment is still on its way: the wallet has it but has not said
+     * it is paid. The screen then shows a neutral mark in place of the
+     * success check and says where the payment can be followed.
+     */
+    pending: {
+      type: Boolean,
+      default: false
+    },
+    payingWallet: { type: String, default: '' },
+    hasReceipt: { type: Boolean, default: false },
+    /**
      * Counterparty for this transaction (display string, e.g. a
-     * Lightning address, contact name, or truncated address). Renders
+     * Lightning address or contact name). Renders
      * as "To {recipient}" by default. The send flow passes this; the
      * receive and withdraw flows leave it empty.
      */
@@ -281,13 +351,22 @@ export default {
       default: ''
     },
     /**
-     * Prefix shown before `recipient`. Defaults to "To " (with trailing
-     * space) but callers can override (e.g. "From " for an inbound
-     * variant later, or '' to render the recipient bare).
+     * Words before `recipient`. Left out, the line reads "To {name}" in the
+     * app's language. A caller can pass its own prefix, or '' to show the
+     * recipient bare.
      */
     recipientPrefix: {
       type: String,
-      default: 'To '
+      default: null
+    },
+    /**
+     * The business that was paid, as its check was saved ({ name, logoUrl,
+     * logoLightUrl, environment }). Named in place of the plain recipient
+     * line; the receipt keeps the saved check.
+     */
+    verifiedRecipient: {
+      type: Object,
+      default: null
     },
     /**
      * Shows a "Save to Contacts" button below the amount. The click is
@@ -324,7 +403,7 @@ export default {
       default: null
     }
   },
-  emits: ['update:modelValue', 'closed', 'save-contact-clicked'],
+  emits: ['update:modelValue', 'closed', 'hidden', 'view-payment', 'save-contact-clicked'],
   setup() {
     const walletStore = useWalletStore();
     return {
@@ -338,7 +417,7 @@ export default {
       showFooter: false,
       showConfetti: false,
       closeTimer: null,
-      animationTimeout: null
+      animationTimeout: null,
     }
   },
   computed: {
@@ -391,6 +470,11 @@ export default {
     this.cleanup()
   },
   methods: {
+    /** "To Anna": the recipient with the words before it (see `recipientPrefix`). */
+    namedRecipient(name) {
+      return this.recipientPrefix === null ? this.$t('To {name}', { name }) : `${this.recipientPrefix}${name}`
+    },
+
     startAnimationSequence() {
       this.showAnimation = false
       this.showAmount = false
@@ -424,6 +508,11 @@ export default {
         clearTimeout(this.closeTimer)
         this.closeTimer = null
       }
+    },
+
+    viewPayment() {
+      this.cleanup()
+      this.$emit('view-payment')
     },
 
     closeNow() {
@@ -570,6 +659,41 @@ export default {
   transform: translateY(0);
 }
 
+/* The mark of a payment still on its way: the success mark's size, no colour of success. */
+.pending-mark {
+  width: 110px;
+  height: 110px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.pending-mark.fade-in {
+  opacity: 1;
+}
+
+.pending-mark--dark {
+  background: rgba(255, 255, 255, 0.08);
+  color: #d1d5db;
+}
+
+.pending-mark--light {
+  background: rgba(0, 0, 0, 0.06);
+  color: #4b5563;
+}
+
+.pending-note {
+  font-family: 'Manrope', sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  margin: 0.75rem auto 0;
+  max-width: 280px;
+}
+
 .amount-label {
   font-family: 'Manrope', sans-serif;
   font-size: 14px;
@@ -600,6 +724,45 @@ export default {
   styling so the amount stays the visual anchor. Truncates with
   ellipsis on narrow viewports rather than wrapping into the layout.
 */
+.verified-recipient {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 300px;
+  margin: 0.9rem auto 0;
+  font-family: 'Manrope', sans-serif;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.verified-recipient-name { min-width: 0; overflow-wrap: anywhere; }
+.verified-recipient-seal { display: inline-flex; flex: none; color: var(--brand-accent-text); }
+
+.payment-followup {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-top: 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.payment-followup button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--brand-accent-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .recipient-line {
   font-family: 'Manrope', sans-serif;
   font-size: 14px;
@@ -687,6 +850,33 @@ export default {
   opacity: 0.75;
   transform: translateY(0);
 }
+
+/* Close button: a real control, at least 44pt tall, in the neutral tone so
+   the checkmark stays the one accent on the screen. */
+.done-btn {
+  min-width: 168px;
+  min-height: 48px;
+  padding: 10px 28px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  font-family: 'Manrope', sans-serif;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.4s cubic-bezier(0.2, 0.7, 0.2, 1),
+              transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.done-btn.fade-in {
+  opacity: 1;
+  transform: translateY(0);
+}
+.backdrop-dark .done-btn { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.backdrop-light .done-btn { background: var(--btn-neutral-bg); color: var(--btn-neutral-fg); }
+.done-btn:focus-visible { outline-offset: 3px; }
+.backdrop-dark .done-btn:focus-visible { outline: 2px solid #fff; }
+.backdrop-light .done-btn:focus-visible { outline: 2px solid var(--btn-neutral-bg); }
 
 /* Description (e.g. "BuhoGO Payment") — centered footer */
 .description-section {
@@ -918,7 +1108,9 @@ export default {
 @media (prefers-reduced-motion: reduce) {
   .success-animation,
   .amount-section,
+  .pending-mark,
   .success-action-area,
+  .done-btn,
   .dismiss-hint,
   .description-section {
     transition: none !important;

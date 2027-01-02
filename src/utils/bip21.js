@@ -14,7 +14,9 @@
  * Values are URL-decoded; `+` is treated as a space for form-encoded labels.
  */
 
+import { isSparkPaymentRequest } from './sparkPayment.js';
 import { isValidBolt12Offer } from './bolt12.js';
+import { isSilentPaymentAddress, payableSilentPaymentAddress } from './silentPayment.js';
 
 const SCHEME = 'bitcoin:';
 
@@ -100,12 +102,17 @@ export function parseBip21(input) {
  * then to the on-chain address. The offer is deliberately returned as its own
  * kind so callers can explain that BuhoGO does not pay offers yet; routing to
  * the on-chain fallback would risk sending to the wrong destination.
+ * A silent payment address (`sp=`) is the destination alone and over an offer.
+ * Next to an on-chain address it is a choice for the wallet that pays
+ * (clipboardSuggestion.silentPaymentInstead).
  * Returns `null` if the URI carries no usable destination.
  *
  * @param {ReturnType<typeof parseBip21>} parsed
  * @returns {({ kind: 'lightning_invoice', value: string, bip21: object })
+ *         | ({ kind: 'spark_invoice',   value: string, bip21: object })
  *         | ({ kind: 'bolt12_offer',      value: string, bip21: object })
  *         | ({ kind: 'bitcoin_address',   value: string, bip21: object })
+ *         | ({ kind: 'silent_payment',    value: string, bip21: object })
  *         | null}
  */
 export function selectBip21Destination(parsed) {
@@ -113,11 +120,21 @@ export function selectBip21Destination(parsed) {
   if (parsed.lightning && looksLikeBolt11(parsed.lightning)) {
     return { kind: 'lightning_invoice', value: parsed.lightning, bip21: parsed };
   }
+  const silent = payableSilentPaymentAddress(parsed.params?.sp);
   if (parsed.lno && isValidBolt12Offer(parsed.lno)) {
+    if (silent) return { kind: 'silent_payment', value: silent, bip21: parsed };
     return { kind: 'bolt12_offer', value: parsed.lno, bip21: parsed };
+  }
+  // A Spark-only request has no on-chain fallback. Keep the existing
+  // wallet-specific route choice when several methods are available.
+  if (!parsed.address && parsed.params?.spark && isSparkPaymentRequest(parsed.params.spark)) {
+    return { kind: 'spark_invoice', value: parsed.params.spark.trim(), bip21: parsed };
   }
   if (parsed.address) {
     return { kind: 'bitcoin_address', value: parsed.address, bip21: parsed };
+  }
+  if (isSilentPaymentAddress(parsed.params?.sp)) {
+    return { kind: 'silent_payment', value: silent || parsed.params.sp.trim(), bip21: parsed };
   }
   return null;
 }

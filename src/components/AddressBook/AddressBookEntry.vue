@@ -3,30 +3,32 @@
     A split payee row: tapping the ROW navigates to the contact's
     page, and the capsule button on the right performs the primary
     action (pay) with its own distinct hit target. Two zones, one
-    row, no chevron — the capsule anchors the right edge. No badges,
-    no action clusters.
+    row, no chevron — the capsule anchors the right edge. The method and unread count share the avatar.
   -->
   <div class="payee-row">
     <button
       type="button"
       class="payee-open"
-      :aria-label="entry.name"
       @click="$emit('open', entry)"
     >
-      <!-- Avatar — real picture for nostr-sourced contacts, the
-           app-wide grey silhouette otherwise. -->
-      <ContactAvatar
-        class="payee-avatar"
-        :entry="entry"
-      />
+      <!-- Avatar: their picture, else the first character of their name. -->
+      <span class="payee-avatar-wrap">
+        <ContactAvatar
+          class="payee-avatar"
+          :entry="entry"
+        />
+        <ContactPaymentBadge v-if="isPayable" :entry="entry" />
+        <!-- Unread chat messages: a pin on the avatar's corner, so the
+             row keeps its layout. -->
+        <span v-if="unread > 0" class="payee-unread" role="img" :aria-label="`${$t('New messages')}: ${unread}`">{{ unreadBadge }}</span>
+      </span>
 
       <span class="payee-copy">
-        <span class="payee-name">{{ entry.name }}</span>
-        <span v-if="isPayable" class="payee-addr">{{ truncatedAddress }}</span>
+        <span class="payee-name">{{ displayName }}</span>
         <!-- Identity-only Nostr contact: saved (or restored) without a
              current address. Calm, not an error — their page explains
              and re-checks. -->
-        <span v-else class="payee-addr payee-addr--plain">{{ $t('No address yet') }}</span>
+        <span v-if="!isPayable" class="payee-unavailable">{{ $t('No address yet') }}</span>
       </span>
 
     </button>
@@ -35,7 +37,7 @@
       v-if="isPayable"
       type="button"
       class="payee-pay"
-      :aria-label="$t('Pay {name}', { name: entry.name })"
+      :aria-label="$t('Pay {name}', { name: displayName })"
       @click.stop="$emit('pay', entry)"
     >
       {{ $t('Pay') }}
@@ -45,19 +47,31 @@
 
 <script>
 import ContactAvatar from './ContactAvatar.vue'
-import { serviceAddressLine } from '../../utils/lnurlMetadata.js'
+import ContactPaymentBadge from './ContactPaymentBadge.vue'
+import { contactDisplayName } from '../../utils/contactDisplay.js'
 
 export default {
   name: 'AddressBookEntry',
-  components: { ContactAvatar },
+  components: { ContactAvatar, ContactPaymentBadge },
   props: {
     entry: {
       type: Object,
       required: true
+    },
+    /** Unread chat messages from this contact (0: no badge). */
+    unread: {
+      type: Number,
+      default: 0
     }
   },
   emits: ['pay', 'open'],
   computed: {
+    unreadBadge() {
+      return this.unread > 99 ? '99+' : String(this.unread)
+    },
+    displayName() {
+      return contactDisplayName(this.entry, this.$t)
+    },
     displayAddress() {
       return this.entry.address || this.entry.lightningAddress || ''
     },
@@ -68,19 +82,6 @@ export default {
      */
     isPayable() {
       return !!this.displayAddress
-    },
-    truncatedAddress() {
-      const address = this.displayAddress
-      if (!address) return ''
-      // A service pay link (LUD-11) is a bech32 blob nobody reads: say
-      // where it points and what it is instead.
-      if (this.entry.addressType === 'lnurl') return serviceAddressLine(address, this.$t)
-      // Short addresses (user@domain.com) show whole; long strings
-      // (Spark, on-chain) truncate in the middle, domain-preserving.
-      if (address.length <= 34) return address
-      const start = address.slice(0, 12)
-      const end = address.slice(-10)
-      return `${start}…${end}`
     }
   }
 }
@@ -135,6 +136,30 @@ export default {
   background: rgba(127, 127, 127, 0.06);
 }
 
+.payee-avatar-wrap {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+
+.payee-unread {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  border: 2px solid var(--bg-primary);
+  border-radius: 999px;
+  background: var(--brand-accent);
+  color: #04150b;
+  font: 800 9px/1 'Manrope', sans-serif;
+  pointer-events: none;
+}
+
 .payee-avatar {
   width: 40px;
   height: 40px;
@@ -153,22 +178,15 @@ export default {
 }
 
 .payee-name {
-  font-size: 0.9375rem;
+  font-size: 1rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 
-.payee-addr {
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
+.payee-unavailable {
+  font-size: 0.75rem;
   color: var(--text-secondary);
-  overflow-wrap: anywhere;
-}
-
-.payee-addr--plain {
-  font-family: 'Manrope', sans-serif;
-  font-size: 0.71875rem;
 }
 
 /* The capsule action: its own pressable target on the row's right

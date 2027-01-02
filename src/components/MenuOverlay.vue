@@ -5,6 +5,7 @@
     transition-show="fade"
     transition-hide="fade"
     class="menu-overlay-dialog"
+    data-replaceable
   >
     <!-- The frosted material IS the surface: the home never moves, this
          layer fades in over it and a tap anywhere that is not a door
@@ -34,7 +35,7 @@
       </button>
 
       <!-- --last is the final door's --d; the exit stagger counts down from it. -->
-      <nav class="menu-doors" :aria-label="$t('Menu')" style="--last: 350ms">
+      <nav class="menu-doors" :aria-label="$t('Menu')" style="--last: 420ms">
         <button
           type="button"
           class="menu-door"
@@ -85,25 +86,38 @@
           type="button"
           class="menu-door"
           style="--d: 280ms"
+          :aria-label="addressBookDoorLabel"
           @click.stop="go('/address-book')"
         >
-          <span class="menu-door-word">{{ $t('Address Book') }}</span>
+          <span class="menu-door-word">
+            {{ $t('Address Book') }}
+            <span
+              v-if="unreadMessages > 0"
+              class="menu-door-pill menu-door-pill--money"
+              aria-hidden="true"
+            >{{ unreadBadge }}</span>
+          </span>
         </button>
 
         <button
           type="button"
           class="menu-door"
           style="--d: 350ms"
+          @click.stop="shareApp"
+        >
+          <span class="menu-door-word">{{ $t('Share BuhoGO') }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="menu-door"
+          style="--d: 420ms"
           :aria-label="aboutDoorLabel"
           @click.stop="go('/about')"
         >
           <span class="menu-door-word">
             {{ $t('About') }}
-            <span
-              v-if="updateStore.hasUpdate"
-              class="menu-door-pill menu-door-pill--update"
-              aria-hidden="true"
-            >+1</span>
+            <span v-if="updateStore.stage" class="menu-door-dot" aria-hidden="true"></span>
           </span>
         </button>
       </nav>
@@ -119,13 +133,15 @@
 import { version } from '../../package.json';
 import { useUpdateStore } from '../stores/update';
 import { useSocialBucketStore } from '../stores/socialBucket';
+import { useMessagesStore } from '../stores/messages';
+import { useChatRuntime } from '../composables/useChatRuntime';
 
 /* Timing of the exit, mirrored from the CSS below: every door takes
    DOOR_MS to leave, the last door to arrive is the first to go, and the
    surface starts its SURFACE_FADE_MS fade so that it finishes exactly as
    the final door does. Keep these in step with the keyframes. */
 const DOOR_MS = 460;
-const LAST_DOOR_DELAY_MS = 350;
+const LAST_DOOR_DELAY_MS = 420;
 const SURFACE_FADE_MS = 220;
 const SURFACE_FADE_AT_MS = LAST_DOOR_DELAY_MS + DOOR_MS - SURFACE_FADE_MS;
 
@@ -136,11 +152,11 @@ function prefersReducedMotion() {
 }
 
 /**
- * Full-screen menu behind the wallet toolbar's single trigger. Six doors,
+ * Full-screen menu behind the wallet toolbar's single trigger. Seven doors,
  * one attention vocabulary: the Profile door carries the social-bucket
- * money pill, the About door carries the update pill, and both reuse the
- * exact signals the rest of the app already trusts (paymentCount and
- * updateStore.hasUpdate). The doors glide in from the right and stop dead
+ * money pill, the About door the update dot, and both reuse the exact
+ * signals the rest of the app already trusts (paymentCount and
+ * updateStore.stage). The doors glide in from the right and stop dead
  * on their final position, and leave the same way they came; the version
  * line at the foot is informational and untappable.
  */
@@ -149,11 +165,13 @@ export default {
   props: {
     modelValue: { type: Boolean, default: false },
   },
-  emits: ['update:modelValue'],
+  emits: ['update:modelValue', 'share-app'],
   setup() {
     return {
       updateStore: useUpdateStore(),
       socialBucketStore: useSocialBucketStore(),
+      messagesStore: useMessagesStore(),
+      chatAvailable: useChatRuntime().available,
     };
   },
   computed: {
@@ -179,6 +197,20 @@ export default {
       return count > 99 ? '99+' : `+${count}`;
     },
 
+    /** Unread messages from contacts; the chat lives behind the Address Book door. Strangers light no badge. */
+    unreadMessages() {
+      return this.chatAvailable ? this.messagesStore.knownUnread : 0;
+    },
+
+    unreadBadge() {
+      return this.unreadMessages > 99 ? '99+' : `${this.unreadMessages}`;
+    },
+
+    addressBookDoorLabel() {
+      if (this.unreadMessages <= 0) return this.$t('Address Book');
+      return `${this.$t('Address Book')}, ${this.$t('New messages')}: ${this.unreadMessages}`;
+    },
+
     profileDoorLabel() {
       if (!this.socialBucketStore.hasUnseenPayments) return this.$t('Profile');
       const count = this.socialBucketStore.paymentCount;
@@ -186,7 +218,7 @@ export default {
     },
 
     aboutDoorLabel() {
-      if (!this.updateStore.hasUpdate) return this.$t('About');
+      if (!this.updateStore.stage) return this.$t('About');
       return `${this.$t('About')}, ${this.$t('A newer version is ready')}`;
     },
   },
@@ -228,6 +260,13 @@ export default {
       if (this.closeTimer) clearTimeout(this.closeTimer);
       this.closeTimer = null;
       this.closing = false;
+    },
+
+    /** The one door that is a sheet on Home, not a page: it rises while the menu leaves. */
+    shareApp() {
+      if (this.navigating || this.closing) return;
+      this.$emit('share-app');
+      this.close();
     },
 
     async go(path) {
@@ -342,6 +381,13 @@ body.body--dark .menu-surface {
   gap: 32px;
 }
 
+/* Keeps the last door clear of the version line on a short screen. */
+@media (max-height: 640px) {
+  .menu-doors {
+    gap: 16px;
+  }
+}
+
 /* The arrival: 150px glide on an expo-out curve, full stop on the final
    position with no counter-movement, 70ms cadence via --d. */
 .menu-door {
@@ -422,8 +468,8 @@ body.body--dark .menu-surface {
   transition: transform 0.1s ease;
 }
 
-/* Same pill recipe as the toolbar (money) and the logo (update), worn as
-   a superscript on the door's word. */
+/* Same pill recipe as the toolbar (money), worn as a superscript on the
+   door's word. */
 .menu-door-pill {
   position: absolute;
   top: -8px;
@@ -446,10 +492,17 @@ body.body--dark .menu-surface {
   color: #07140f;
 }
 
-.menu-door-pill--update {
+/* An update is a status, not a count: the logo's dot, not a pill. */
+.menu-door-dot {
+  position: absolute;
+  top: -4px;
+  right: -16px;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--bg-primary);
+  border-radius: 50%;
   background: var(--brand-accent);
-  color: #08291a;
-  box-shadow: 0 2px 7px rgba(5, 149, 115, 0.32);
+  box-sizing: border-box;
 }
 
 .menu-foot {
@@ -468,7 +521,7 @@ body.body--dark .menu-surface {
   color: var(--text-muted);
   opacity: 0;
   animation: menu-fade-in 0.5s ease both;
-  animation-delay: 750ms;
+  animation-delay: 820ms;
 }
 
 @keyframes menu-fade-in {

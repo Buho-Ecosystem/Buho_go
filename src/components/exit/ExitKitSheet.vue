@@ -20,7 +20,7 @@
                 <span v-if="summaryCaption(entry)" class="exit-kit-summary-caption">{{ summaryCaption(entry) }}</span>
                 <span class="exit-kit-summary-hint">{{ $t('Kit details') }}</span>
               </span>
-              <Icon icon="tabler:chevron-down" class="exit-kit-chevron" width="18" height="18" aria-hidden="true" />
+              <Icon icon="tabler:chevron-down" class="exit-kit-chevron" width="18" height="18" />
             </summary>
             <div class="exit-kit-detail-rows">
               <IdentityRow
@@ -55,7 +55,7 @@
               />
               <IdentityRow
                 :label="refreshing(entry) ? $t('Refreshing') : $t('Refresh kit')"
-                :caption="connected(entry) ? '' : $t('Switch to this wallet on the home screen to connect it.')"
+                :caption="connected(entry) ? '' : $t('This wallet is offline. Reconnect it on its page in Settings to save its kit.')"
                 icon="tabler:refresh"
                 :interactive="connected(entry) && !refreshing(entry)"
                 :chevron="false"
@@ -89,15 +89,17 @@ import { useWalletStore } from '../../stores/wallet';
 import { useExitKitStore } from '../../stores/exitKit';
 import { exitKitService } from '../../services/exitKit.js';
 import { kitState, kitCopies } from '../../utils/exitKit.js';
-import { formatSats, relativeDay } from '../../composables/useExitFormat.js';
+import { relativeDay } from '../../composables/useExitFormat.js';
+import { formatAmount } from '../../utils/amountFormatting.js';
 import { WALLET_TYPES } from '../../providers/WalletFactory';
 import { isCloudBackupPlatform } from '../../services/cloudStorage.js';
 
 /**
  * The receipt: per Spark wallet, when the kit was last checked, what could
  * leave, where copies live, and the door to the exit itself. Maintenance
- * details start collapsed; kit problems stay visible. Opened from
- * Settings → Advanced; it changes nothing on its own.
+ * details start collapsed; kit problems stay visible. Opened from the
+ * backup area under Security, its only home (#381); it changes nothing on
+ * its own.
  */
 export default {
   name: 'ExitKitSheet',
@@ -143,7 +145,7 @@ export default {
         return this.$t('Could not refresh since {date}. Payments after that date are not covered yet.', { date: this.day(meta.failedSince) });
       }
       if (state === 'none') {
-        return this.connected(entry) ? this.$t('No kit saved yet') : this.$t('Switch to this wallet on the home screen to connect it.');
+        return this.connected(entry) ? this.$t('No kit saved yet') : this.$t('This wallet is offline. Reconnect it on its page in Settings to save its kit.');
       }
       if (!meta.driveAt && !meta.sharedAt) return this.$t('This phone only');
       if (Math.max(meta.driveAt || 0, meta.sharedAt || 0) < meta.exportedAt) {
@@ -158,8 +160,8 @@ export default {
         const reason = meta.lastError ? ` (${String(meta.lastError).slice(0, 80)})` : '';
         return this.$t('Could not refresh since {date}. Payments after that date are not covered yet.', { date: this.day(meta.failedSince) }) + reason;
       }
-      if (state === 'checked') return this.$t('{amount} sats could leave without Spark', { amount: formatSats(meta.recoverableSat, this.$i18n.locale) });
-      if (state === 'none' && !this.connected(entry)) return this.$t('Switch to this wallet on the home screen to connect it.');
+      if (state === 'checked') return this.$t('{amount} could leave without Spark', { amount: formatAmount(Math.round(meta.recoverableSat || 0), this.wallet.useBip177Format !== false) });
+      if (state === 'none' && !this.connected(entry)) return this.$t('This wallet is offline. Reconnect it on its page in Settings to save its kit.');
       return '';
     },
     hasDriveCopy(entry) { return !!this.meta(entry)?.driveAt; },
@@ -207,6 +209,7 @@ export default {
 </script>
 
 <style scoped>
+.exit-kit-sheet { padding-bottom: var(--safe-bottom, 0px); }
 .exit-kit-body { display: flex; flex-direction: column; gap: 16px; }
 .exit-kit-summary {
   display: flex;

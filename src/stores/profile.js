@@ -24,12 +24,17 @@ import {
   publishToRelaysEager,
 } from '../utils/nostrRelays.js';
 import {
-  buildKind0Event,
-  buildKind10002Event,
+  kind0Template,
+  kind10002Template,
+  foreignProfileFields,
 } from '../utils/nostrProfile.js';
+import { hasRelayList } from '../utils/nostrContactsDoc.js';
+
+/** Keys known to have a relay list this session: no need to ask again. */
+const keysWithRelayList = new Set();
 import { nip05AddressFor, ownUsernameFrom, splitNip05, isFreeShapeHandle } from '../services/nip05.js';
 import {
-  fetchProfile as fetchProfileFromRelays,
+  fetchProfileChecked,
   parseProfileContent,
   compareEventFreshness,
 } from '../utils/nostrFetch.js';
@@ -193,6 +198,19 @@ export const useProfileStore = defineStore('profile', {
     eventVersion: null,
     /** Signed outbox entry. Retries send the same event until the content changes. */
     pendingEvent: null,
+    /**
+     * Fields of the published profile that BuhoGO does not edit (set by
+     * other apps), published back unchanged so an edit here never deletes
+     * them (utils/nostrProfile.js, foreignProfileFields).
+     */
+    extraContent: {},
+    /**
+     * The published profile of this key has been read (or proven absent), or
+     * an event of ours was accepted. Persisted. An identity brought from
+     * another app publishes nothing before this, so the profile it already has
+     * is never replaced by what this phone holds.
+     */
+    remoteChecked: false,
     /** Receipt written atomically with a claimed username; closes interrupted handoffs. */
     lastUsernameClaim: '',
     /** Invalidates asynchronous work when this store loads a different session. */
@@ -290,6 +308,8 @@ export const useProfileStore = defineStore('profile', {
       this.pendingFields = {};
       this.eventVersion = null;
       this.pendingEvent = null;
+      this.extraContent = {};
+      this.remoteChecked = false;
       this.lastUsernameClaim = '';
       this.session += 1;
       this.isPublishing = false;
@@ -362,6 +382,9 @@ export const useProfileStore = defineStore('profile', {
               this.pendingEvent = pending;
             }
             this.lastUsernameClaim = typeof parsed.lastUsernameClaim === 'string' ? parsed.lastUsernameClaim : '';
+            this.extraContent = foreignProfileFields(parsed.extraContent);
+            // Saved before the flag existed: a published or recovered profile was checked.
+            this.remoteChecked = parsed.remoteChecked === true || this.lastPublishedAt !== null;
           }
         }
       } catch (err) {
@@ -397,6 +420,8 @@ export const useProfileStore = defineStore('profile', {
         pendingEvent: this.pendingEvent,
         lastUsernameClaim: this.lastUsernameClaim,
       };
+      if (Object.keys(this.extraContent).length) payload.extraContent = this.extraContent;
+      if (this.remoteChecked) payload.remoteChecked = true;
       if (this.lastPublishedAt !== null) {
         payload.lastPublishedAt = this.lastPublishedAt;
       }
@@ -676,17 +701,15 @@ export const useProfileStore = defineStore('profile', {
 
       this.isUploadingAvatar = true;
       try {
-        const secretKey = await identity.getNostrSecretKeyBytes();
+        const { signer, release } = await identity.acquireSigner();
         let upshot;
         try {
           if (!scope.current()) return { ok: false, code: 'IDENTITY_CHANGED' };
-          upshot = await upload(file, secretKey, uploadOpts);
+          upshot = await upload(file, signer, uploadOpts);
         } finally {
-          // Wipe the key bytes regardless of whether the upload
-          // succeeded — the helper signs once before any network I/O
-          // so the key is no longer needed by the time we hit this
-          // line.
-          secretKey.fill(0);
+          // Wipes any key bytes the signer holds, whether or not the
+          // upload succeeded: it signs once before any network I/O.
+          release();
         }
 
         // Success: commit the new URL into `picture` and mark dirty
@@ -745,6 +768,8 @@ export const useProfileStore = defineStore('profile', {
      * Return shape:
      *   `{ ok: true,  acceptedRelay, settled }` — first relay accepted
      *   `{ ok: false, results, settled }`      — every kind:0 relay refused
+     *   `{ ok: false, reason: 'unchecked', results: [], settled }` — an
+     *     imported identity whose published profile was not read yet
      *
      * `settled` is a promise that resolves with the full per-relay
      * result array once every WebSocket settles. UI callers can
@@ -762,7 +787,7 @@ export const useProfileStore = defineStore('profile', {
      * }} [opts]
      * @returns {Promise<
      *   | { ok: true,  acceptedRelay: string, settled: Promise<Array<{relay,ok,error}>> }
-     *   | { ok: false, results: Array<{relay,ok,error}>, settled: Promise<Array<{relay,ok,error}>> }
+     *   | { ok: false, results: Array<{relay,ok,error}>, settled: Promise<Array<{relay,ok,error}>>, reason?: 'unchecked' }
      *   | null
      * >}
      */
@@ -777,6 +802,13 @@ export const useProfileStore = defineStore('profile', {
         err.code = 'IDENTITY_NOT_BOOTSTRAPPED';
         throw err;
       }
+      // An identity brought from another app already has a profile. Until it
+      // has been read, publishing would replace all of it (name, picture,
+      // address) with what this phone holds. The edit stays pending and
+      // profileSync publishes it on top once the read succeeds.
+      if (identity.activeExternalId && !this.remoteChecked) {
+        return { ok: false, reason: 'unchecked', results: [], settled: Promise.resolve([]) };
+      }
 
       const pool = opts.pool ?? getRelayPool();
       const relays = Array.isArray(opts.relays) ? opts.relays : DEFAULT_RELAYS;
@@ -790,12 +822,17 @@ export const useProfileStore = defineStore('profile', {
 
       this.isPublishing = true;
       try {
-        // Sign first, publish second — keep the secret-key window as
-        // narrow as we can. The finally below wipes the buffer even
-        // if signing throws (which the builders don't for valid input).
-        const secretKey = await identity.getNostrSecretKeyBytes();
+        // Sign first, publish second, keeping the signer's window as
+        // narrow as we can. A relay list is published only when this key
+        // has none yet: publishing one replaces the person's own list,
+        // which their other apps rely on to find them.
+        const listed = keysWithRelayList.has(scope.pubkey)
+          || await hasRelayList({ pool, relays, pubkey: scope.pubkey, timeoutMs: opts.timeoutMs });
+        if (listed === true) keysWithRelayList.add(scope.pubkey);
+        const publishRelayList = listed === false;
+        const { signer, release } = await identity.acquireSigner();
         let profileEvent;
-        let relayListEvent;
+        let relayListEvent = null;
         try {
           if (!scope.current() || this.revision !== revision) return null;
           const createdAt = Math.max(
@@ -804,32 +841,29 @@ export const useProfileStore = defineStore('profile', {
           );
           profileEvent = this.pendingEvent?.revision === revision
             ? this.pendingEvent.event
-            : buildKind0Event(payload, secretKey, { createdAt });
-          if (profileEvent.pubkey !== scope.pubkey) return null;
-          relayListEvent = buildKind10002Event(relays, secretKey, {
-            createdAt: profileEvent.created_at,
-          });
+            : await signer.signEvent(kind0Template(payload, { createdAt, extra: this.extraContent }));
+          if (profileEvent.pubkey !== scope.pubkey || !scope.current()) return null;
+          if (publishRelayList) {
+            relayListEvent = await signer.signEvent(kind10002Template(relays, { createdAt: profileEvent.created_at }));
+            keysWithRelayList.add(scope.pubkey);
+          }
           this.eventVersion = { created_at: profileEvent.created_at, id: profileEvent.id };
           this.pendingEvent = { revision, event: profileEvent };
           this._persistMetadata();
         } finally {
-          // Best-effort wipe. V8 may still hold finalised copies of
-          // the buffer, but our reference is gone and the array
-          // itself is zeroed before falling out of scope.
-          secretKey.fill(0);
+          release();
         }
 
         // Fire both events in parallel. kind:10002 is genuinely
         // background — we log its outcome but never gate the UI on
         // it. kind:0 drives the success/failure decision.
         const profileFanout = publishToRelaysEager(pool, relays, profileEvent, publishOpts);
-        const relayListFanout = publishToRelaysEager(pool, relays, relayListEvent, publishOpts);
-
-        // Background log for the relay-list fan-out so we have
-        // visibility without making the user wait.
-        relayListFanout.allSettled.then((results) => {
-          console.info('[profile] relay list publish settled:', results);
-        }).catch(() => { /* allSettled never rejects */ });
+        if (relayListEvent) {
+          // Background: logged for visibility, never awaited by the UI.
+          publishToRelaysEager(pool, relays, relayListEvent, publishOpts).allSettled.then((results) => {
+            console.info('[profile] relay list publish settled:', results);
+          }).catch(() => { /* allSettled never rejects */ });
+        }
 
         // Combined "settle" promise: resolves with the full kind:0
         // per-relay results AND updates `lastPublishResult` as a
@@ -845,6 +879,7 @@ export const useProfileStore = defineStore('profile', {
         if (firstAccept) {
           if (scope.current() && compareEventFreshness(profileEvent, this.eventVersion) <= 0) {
             this.lastPublishedAt = Date.now();
+            this.remoteChecked = true;
             for (const [field, editedAt] of Object.entries(this.pendingFields)) {
               if (editedAt <= revision) delete this.pendingFields[field];
             }
@@ -885,7 +920,7 @@ export const useProfileStore = defineStore('profile', {
      * local edits. An account/session or revision change during the fetch
      * invalidates the response. Recovery never acknowledges local work.
      *
-     * Test injection: `fetcher` swaps in a fake `fetchProfile` for
+     * Test injection: `fetcher` swaps in a fake `fetchProfileChecked` for
      * unit tests; `pool`, `relays`, `timeoutMs` are forwarded to the
      * default fetcher. Production callers pass `{ identityStore }`
      * and nothing else.
@@ -895,11 +930,11 @@ export const useProfileStore = defineStore('profile', {
      *   pool?:         import('nostr-core').RelayPool,
      *   relays?:       readonly string[],
      *   timeoutMs?:    number,
-     *   fetcher?:      typeof fetchProfileFromRelays,
+     *   fetcher?:      typeof fetchProfileChecked,
      * }} opts
      * @returns {Promise<{
      *   ok: boolean,
-     *   reason?: 'identity-not-bootstrapped' | 'fetch-failed',
+     *   reason?: 'identity-not-bootstrapped' | 'fetch-failed' | 'unreachable',
      *   hadRemote: boolean,
      *   applied: number,
      *   fields: string[],
@@ -935,18 +970,19 @@ export const useProfileStore = defineStore('profile', {
         };
       }
 
-      const fetchOne = typeof fetcher === 'function' ? fetcher : fetchProfileFromRelays;
+      const fetchOne = typeof fetcher === 'function' ? fetcher : fetchProfileChecked;
       const fetchOpts = {};
       if (pool) fetchOpts.pool = pool;
       if (Array.isArray(relays) && relays.length > 0) fetchOpts.relays = relays;
       if (Number.isFinite(timeoutMs)) fetchOpts.timeoutMs = timeoutMs;
 
       let event;
+      let checked;
       try {
-        event = await fetchOne(identityKeys.pubkeyHex, fetchOpts);
+        ({ event, checked } = await fetchOne(identityKeys.pubkeyHex, fetchOpts));
       } catch (err) {
-        // Pool failures already collapse to `null` inside
-        // `fetchProfile`. Reaching this branch means something
+        // Relay failures already count as unreached inside
+        // `fetchProfileChecked`. Reaching this branch means something
         // upstream of the network call broke (e.g. a programming
         // bug). Log it and surface a typed failure so the caller
         // can show a "couldn't reach relays" hint without crashing
@@ -961,22 +997,40 @@ export const useProfileStore = defineStore('profile', {
         };
       }
 
-      if (!event) {
-        return { ok: true, hadRemote: false, applied: 0, fields: [] };
+      // Too few relays answered: nothing found proves nothing, and what one
+      // relay holds may be an old profile.
+      if (!checked) {
+        return { ok: false, reason: 'unreachable', hadRemote: false, applied: 0, fields: [] };
       }
 
       if (!scope.current()) return skipped('identity-changed');
+      if (!event) {
+        if (!this.remoteChecked) {
+          this.remoteChecked = true;
+          this._persistMetadata();
+        }
+        return { ok: true, hadRemote: false, applied: 0, fields: [] };
+      }
+
+      // A local edit made during the read: the remote fields are not merged
+      // in, so the published profile stays unknown until the next read.
       if (this.revision !== revision) return skipped('local-changed');
-      if (this.eventVersion && compareEventFreshness(event, this.eventVersion) >= 0) return skipped('stale-event');
-      // Older builds only saved a wall-clock timestamp. It cannot establish an
-      // exact event version, but must not permit a clearly older profile rollback.
-      if (!this.eventVersion && this.lastPublishedAt && event.created_at < Math.floor(this.lastPublishedAt / 1000)) {
-        return skipped('stale-event');
+      // Until the published profile has been seen, a local version proves
+      // nothing (it may be an event no relay ever accepted), so the remote
+      // one is merged in below whatever its age.
+      if (this.remoteChecked) {
+        if (this.eventVersion && compareEventFreshness(event, this.eventVersion) >= 0) return skipped('stale-event');
+        // Older builds only saved a wall-clock timestamp. It cannot establish an
+        // exact event version, but must not permit a clearly older profile rollback.
+        if (!this.eventVersion && this.lastPublishedAt && event.created_at < Math.floor(this.lastPublishedAt / 1000)) {
+          return skipped('stale-event');
+        }
       }
 
       // Remote omissions clear synchronized fields. Pending local edits,
       // including explicit removals, survive and are published on top.
       const content = parseProfileContent(event);
+      this.extraContent = foreignProfileFields(content);
       const patch = {};
       const applied = [];
       for (const field of PROFILE_FIELDS) {
@@ -1003,6 +1057,7 @@ export const useProfileStore = defineStore('profile', {
       }
       this.eventVersion = { created_at: event.created_at, id: event.id };
       this.pendingEvent = null;
+      this.remoteChecked = true;
 
       // This is the remote event's time, not a local acknowledgment. Pending
       // fields retain their revisions until their own event is accepted.

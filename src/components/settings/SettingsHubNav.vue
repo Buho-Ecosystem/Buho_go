@@ -29,7 +29,6 @@
 <script>
 import { Icon } from '@iconify/vue';
 import BackupKeyringGlyph from '../BackupKeyringGlyph.vue';
-import { haptics } from '../../utils/haptics';
 
 /**
  * Floating bottom navigation for the Settings / Security / Identity / Spend
@@ -73,9 +72,6 @@ export default {
   methods: {
     navigate(tab) {
       if (this.$route.path === tab.route) return;
-      // Fire-and-forget: a native haptic tap gives the bar a proper
-      // tactile feel on iOS/Android and is a silent no-op on web.
-      haptics.tap();
       this.$router.push(tab.route);
     },
   },
@@ -103,8 +99,9 @@ export default {
   pointer-events: none; /* only the nav pill receives events */
 }
 
-/* Floating pill container. Translucent + backdrop blur gives the
-   modern "glass" look you see in current iOS and Android apps. */
+/* The tint alone carries legibility, in every WebView. At this opacity a
+   backdrop blur would not be seen and would only cost a compositing layer,
+   so there is none. */
 .hub-nav {
   pointer-events: auto;
   display: flex;
@@ -113,13 +110,11 @@ export default {
   width: fit-content;
   padding: 5px;
   border-radius: 28px;
-  backdrop-filter: blur(32px) saturate(1.9);
-  -webkit-backdrop-filter: blur(32px) saturate(1.9);
   transition: background 0.2s ease;
 }
 
 .hub-nav-light {
-  background: rgba(255, 255, 255, 0.52);
+  background: rgba(255, 255, 255, 0.95);
   border: 1px solid rgba(255, 255, 255, 0.5);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.6),
@@ -128,7 +123,7 @@ export default {
 }
 
 .hub-nav-dark {
-  background: rgba(18, 20, 24, 0.46);
+  background: rgba(18, 20, 24, 0.95);
   border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.08),

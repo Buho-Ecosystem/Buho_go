@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Quick access (issues #445, #446): the Quick Settings tiles and the launcher
+  shortcuts. The tile names here are what Android shows before the app has
+  set them in its own language (QuickAccessState), and in the panel's edit
+  list.
+-->
+<resources>
+    <string name="quick_access_brand" translatable="false">BuhoGO</string>
+    <string name="quick_access_tile_scan">Scan QR</string>
+    <string name="quick_access_tile_send">Send</string>
+    <string name="quick_access_tile_receive">Receive</string>
+
+    <color name="quick_access_green">#143C32</color>
+    <color name="quick_access_lime">#B5ED83</color>
+    <color name="quick_access_mint">#F4FFFB</color>
+    <color name="quick_access_blue">#E1F6FB</color>
+    <color name="quick_access_placeholder_background">#F3EFE3</color>
+    <color name="quick_access_placeholder_glyph">#928D83</color>
+</resources>

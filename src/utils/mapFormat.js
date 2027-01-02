@@ -1,3 +1,5 @@
+import { formatNumber } from './amountFormatting.js'
+
 // Locale-aware formatting helpers for the Bitcoin map: distance and freshness.
 // Kept framework-free (pure functions taking an explicit locale) so they're
 // trivially unit-testable and reusable across the list row and detail sheet.
@@ -18,7 +20,8 @@ function usesImperial(locale, unit) {
  *
  * Metric: "<100 m" / "340 m" / "1.2 km" / "14 km"
  * Imperial: "150 ft" / "0.4 mi" / "12 mi"
- * Decimal separator follows the locale (de/es use a comma).
+ * The number is written as the phone writes numbers; `locale` only picks
+ * miles or kilometres.
  *
  * @param {number|null} meters
  * @param {string} locale e.g. 'de', 'en-US'
@@ -27,7 +30,7 @@ function usesImperial(locale, unit) {
  */
 export function formatDistance(meters, locale = 'en-US', unit = 'auto') {
   if (!Number.isFinite(meters)) return ''
-  const nf = (digits) => new Intl.NumberFormat(locale, { maximumFractionDigits: digits, minimumFractionDigits: 0 })
+  const nf = (digits) => ({ format: (value) => formatNumber(value, { maxDigits: digits }) })
 
   if (usesImperial(locale, unit)) {
     const miles = meters / 1609.344

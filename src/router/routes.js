@@ -1,4 +1,6 @@
 import { Capacitor } from '@capacitor/core'
+import { GET_APP_PATH } from 'src/utils/getApp'
+import { savedWalletRedirect } from 'src/utils/walletHydration'
 
 /**
  * Guard for the Learn & Earn (`/learn*`) routes. The feature pays out real
@@ -45,7 +47,8 @@ const routes = [
     path: '/',
     component: () => import('layouts/MainLayout.vue'),
     children: [
-      { path: '', component: () => import('pages/WelcomePage.vue') },
+      // A returning person goes home before the welcome screen mounts.
+      { path: '', component: () => import('pages/WelcomePage.vue'), beforeEnter: savedWalletRedirect },
       { path: '/spark-setup', component: () => import('pages/SparkSetupPage.vue') },
       { path: '/arkade-setup', component: () => import('pages/ArkadeSetupPage.vue') },
       // Unified, wallet-type-aware restore. `/restore` lets the user pick;
@@ -55,8 +58,12 @@ const routes = [
       { path: '/arkade-restore', component: () => import('pages/RestorePage.vue') },
       { path: '/spark-success', component: () => import('pages/SparkSuccessWizard.vue') },
       { path: '/nwc-setup', component: () => import('pages/NWCSetupPage.vue') },
+      { path: '/connect-wallet', component: () => import('pages/NWCSetupPage.vue') },
+      { path: '/nwc/connected', component: () => import('pages/NWCSetupPage.vue') },
       { path: '/lnbits-setup', component: () => import('pages/LNBitsSetupPage.vue') },
       { path: '/wallet', component: () => import('pages/Wallet.vue') },
+      { path: '/requests', name: 'request-goals', component: () => import('pages/RequestGoalsPage.vue') },
+      { path: '/requests/:goalId', name: 'request-goal', component: () => import('pages/RequestGoalsPage.vue') },
       // Settings / Identity / Spend hub - three sibling tabs, each its own
       // route. Entry points target the tab they mean: the wallet toolbar's
       // profile icon opens `/identity`, Map's back-fallback opens `/spend`.
@@ -80,6 +87,8 @@ const routes = [
       // username, a full NIP-05 address or an npub. Deliberately outside the
       // identity tab, because the visitor is not the owner of the card.
       { path: '/p/:id', component: () => import('pages/PublicProfilePage.vue') },
+      // Where the QR code in "Share BuhoGO" leads: the stores, or the web app.
+      { path: GET_APP_PATH, component: () => import('pages/GetAppPage.vue') },
 
       // Identity. The tab itself is the card. Larger configuration tasks use
       // pushed screens; the quick Get paid action stays in a bottom sheet.
@@ -117,6 +126,7 @@ const routes = [
       // The identity backup page merged into Security.
       { path: '/identity/words', redirect: '/security' },
       { path: '/identity/identities', component: () => import('pages/identity/IdentityListPage.vue') },
+      { path: '/identity/identities/:key(\\d+|x[a-z0-9]+)', component: () => import('pages/identity/IdentityDetailPage.vue') },
       // Legacy Keys links now land beside the identity each private key belongs to.
       { path: '/identity/advanced', redirect: '/identity/identities' },
       { path: '/identity/erase', component: () => import('pages/identity/IdentityErasePage.vue') },
@@ -129,8 +139,20 @@ const routes = [
       { path: '/transactions', component: () => import('pages/TransactionHistory.vue') },
       { path: '/transaction/:id', component: () => import('pages/TransactionDetails.vue') },
       { path: '/address-book', component: () => import('pages/AddressBook.vue') },
+      { path: '/auto-transfer', component: () => import('pages/AutoTransferPage.vue') },
+      { path: '/auto-transfer/:walletId', component: () => import('pages/AutoTransferRulePage.vue') },
+      // Kiosk Mode's settings (issue #449). The register itself is /kiosk.
+      { path: '/kiosk-mode', component: () => import('pages/KioskModePage.vue') },
       // A contact's own page: identity, pay, and the payments between you.
       { path: '/address-book/:id', component: () => import('pages/ContactProfilePage.vue') },
+      // The contact chat: money requests, payments and short encrypted
+      // messages with a saved contact. `/messages/:pubkey` is the same page for
+      // a sender who is not in the address book (the route notifications use):
+      // it shows who wrote with an "add contact / block" banner, and hands over
+      // to the contact route as soon as the sender is saved. Lazy-loaded like
+      // the contact page.
+      { path: '/address-book/:id/chat', component: () => import('pages/ContactChatPage.vue') },
+      { path: '/messages/:pubkey', component: () => import('pages/ContactChatPage.vue') },
       // Bitcoin merchant map. Lazy-loaded so maplibre-gl (~200KB gzipped)
       // never lands in the initial bundle. `?place=<id>` deep-links a pin.
       { path: '/map', component: () => import('pages/MapPage.vue') },

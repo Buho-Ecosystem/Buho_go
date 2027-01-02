@@ -91,6 +91,21 @@ test('totals cover every configured wallet and say when they are incomplete or s
   assert.deepEqual([exact.total, exact.complete, exact.stale], [1000, true, false]);
   const verifiedZero = summarizeTotal(['Z'], { Z: nextBalanceState(emptyBalanceState(), { value: 0, at: NOW }) }, { now: NOW });
   assert.deepEqual([verifiedZero.total, verifiedZero.complete, verifiedZero.stale], [0, true, false]);
+  // Nothing in yet: no total at all, not "at least 0". One figure is enough.
+  assert.equal(summarizeTotal(['C', 'D'], states, { now: NOW }).known, false);
+  assert.equal(total.known, true);
+  assert.equal(summarizeTotal([], states, { now: NOW }).known, true, 'no wallets is a true zero');
+});
+
+test('a total is outdated only when a figure in it failed to refresh, and refreshing while any wallet is', () => {
+  const ok = nextBalanceState(emptyBalanceState(), { value: 1000, source: 'sync', at: NOW });
+  const failed = { ...hydrateBalanceState({ metadata: { cachedBalance: 500 } }), error: 'offline' };
+  const loading = { ...emptyBalanceState(), refreshing: true };
+  assert.equal(summarizeTotal(['A', 'C'], { A: ok, C: emptyBalanceState() }, { now: NOW }).outdated, false, 'incomplete is not outdated');
+  assert.equal(summarizeTotal(['A', 'F'], { A: ok, F: failed }, { now: NOW }).outdated, true);
+  assert.equal(summarizeTotal(['F'], { F: { ...failed, refreshing: true } }, { now: NOW }).outdated, false, 'a retry under way is not dimmed');
+  assert.equal(summarizeTotal(['A', 'L'], { A: ok, L: loading }, { now: NOW }).refreshing, true);
+  assert.equal(summarizeTotal(['A'], { A: ok }, { now: NOW }).refreshing, false);
 });
 
 test('invalid numbers never replace a value', () => {
@@ -116,6 +131,20 @@ test('after a failed sync, a cache read cannot replace saved funds or invent a z
   const recovered = nextBalanceState(partial, { value: 0, source: 'sync', at: NOW + 2000 });
   assert.equal(recovered.value, 0);
   assert.equal(recovered.error, null);
+});
+
+test('with nothing known, a positive local figure shows as out of date while Spark is away (#381)', () => {
+  const local = nextBalanceState(emptyBalanceState(), { value: 48210, source: 'cache', fresh: false, at: NOW, error: 'Spark did not answer the sync' });
+  assert.equal(local.value, 48210);
+  assert.equal(local.source, 'cache');
+  assert.equal(local.verifiedAt, null);
+  assert.equal(local.error, 'Spark did not answer the sync', 'still marked as failing');
+  const shown = describeBalance(local, { now: NOW });
+  assert.equal(shown.status, BALANCE_STATUS.STALE);
+  assert.ok(shown.stale && shown.error, 'Home dims it as out of date');
+  // A verified refresh replaces it and clears the error.
+  const verified = nextBalanceState(local, { value: 50000, source: 'sync', at: NOW + 1000 });
+  assert.deepEqual([verified.value, verified.error], [50000, null]);
 });
 
 test('a cache read that changes a verified value is not presented as verified', () => {

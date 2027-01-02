@@ -1,0 +1,23 @@
+// LNbits setup steps and the Lightning address sheet. Keep the same keys in all three locales.
+export default {
+  "Wallet found": "Cartera encontrada",
+  "Get paid by name, like email.": "Recibe pagos con un nombre, como un correo.",
+  "Pick one for this wallet.": "Elige una para esta cartera.",
+  "New address": "Nueva dirección",
+  "Thank-you message": "Mensaje de agradecimiento",
+  "Shown right after someone pays you": "Se muestra justo después de que alguien te pague",
+  "Use an existing address": "Usar una dirección existente",
+  "Use address": "Usar dirección",
+  "Pay Links is off": "Pay Links está desactivado",
+  "This LNbits extension gives you a Lightning address.": "Esta extensión de LNbits te da una dirección Lightning.",
+  "Who runs this server?": "¿Quién gestiona este servidor?",
+  "I do": "Yo",
+  "Turn it on in Extensions": "Actívala en Extensions",
+  "Someone else": "Otra persona",
+  "Ask them to turn it on": "Pídele que la active",
+  "Sending and receiving work without it.": "Enviar y recibir funcionan sin ella.",
+  "Could you turn on Pay Links on {domain}? I would like a Lightning address.": "¿Puedes activar Pay Links en {domain}? Me gustaría tener una dirección Lightning.",
+  "Needs Pay Links": "Necesita Pay Links",
+  "Couldn't reach the server": "No se pudo conectar con el servidor",
+  "LNbits no longer opens this wallet with its key. Disconnect it here, then add it again with a current key.": "LNbits ya no abre esta cartera con su clave. Desconéctala aquí y luego añádela de nuevo con una clave actual.",
+};

@@ -22,6 +22,8 @@
  *   - getTransactionsWithTag / getTransactionsForContact still work,
  *     now returning { txId, walletId } so a caller can re-scope a
  *     follow-up read/write
+ *   - every write loads the saved entries first, and nothing is saved
+ *     before they are in memory: each save replaces them all
  *
  * Run directly with Node:
  *   node src/stores/__tests__/transactionMetadata.spec.js
@@ -58,6 +60,7 @@ globalThis.localStorage = new MemoryStorage();
 const { createPinia, setActivePinia } = await import('pinia');
 const { useTransactionMetadataStore } = await import('../transactionMetadata.js');
 const { useAddressBookStore } = await import('../addressBook.js');
+const { fiatRatesService } = await import('../../utils/fiatRates.js');
 
 let passed = 0;
 let failed = 0;
@@ -241,6 +244,16 @@ await test('a pending link queued for wallet A is not consumed by wallet B, and 
     store.getMetadataForTransaction('tx-on-a', 'wallet-a').recipientAddress,
     'alice@example.test',
   );
+});
+
+await test('an address-less contact link (a paid invoice) is queued and stamps the contact on the amount-matching tx only', async () => {
+  const store = freshStore();
+  await store.enqueuePendingContactLink({ contactId: 'c1', amountSats: 1000, perPayment: true, walletId: 'w' });
+  await store.enqueuePendingContactLink({ contactId: 'c1', amountSats: 0, perPayment: true, walletId: 'w' });
+  assert.equal(store.pendingContactLinks.length, 1);
+  assert.equal(await store.consumePendingContactLinks([makeTx('other', { amount: -400 })], 'w'), 0);
+  assert.equal(await store.consumePendingContactLinks([makeTx('paid', { amount: -1000 })], 'w'), 1);
+  assert.equal(store.getMetadataForTransaction('paid', 'w').contactId, 'c1');
 });
 
 await test('a contact payment link resolves the saved contact after its outgoing transaction appears', async () => {
@@ -672,6 +685,418 @@ await test('provider IDs take precedence over newer heuristic links of the same 
   assert.equal(await store.consumePendingContactLinks([makeTx('known')], 'spark'), 1);
   assert.equal(store.getPayLinkForTransaction('known', 'spark'), 'lnurl1coffee');
   assert.equal(store.pendingContactLinks.length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// Saved entries load before any write: each save replaces them all
+// ---------------------------------------------------------------------------
+
+const METADATA_KEY = 'buhoGO_transaction_metadata';
+const LINKS_KEY = 'buhoGO_pending_contact_links';
+const SAVED = {
+  'w1::rent': { contactId: 'c1', customNote: 'Rent for March', tags: ['rent'], fiatAtSettlement: { currency: 'USD', amount: 0.6, rate: 60000, capturedAt: 1 }, updatedAt: 1 },
+  'w2::gift': { contactId: null, customNote: 'Gift', tags: [], recipientAddress: 'ann@example.test', updatedAt: 1 },
+  'legacy-tx': { contactId: null, customNote: 'From before wallet scoping', tags: ['old'], updatedAt: 1 },
+};
+const onDisk = () => JSON.parse(localStorage.getItem(METADATA_KEY));
+const linksOnDisk = () => JSON.parse(localStorage.getItem(LINKS_KEY));
+
+/**
+ * The store right after a start: the saved notes and the pending link of a
+ * send to Bob are on disk, nothing is in memory yet. A balance update, or a
+ * screen that never loads the store, meets it like this.
+ */
+function startedStore() {
+  const store = freshStore();
+  localStorage.setItem(METADATA_KEY, JSON.stringify(SAVED));
+  localStorage.setItem(LINKS_KEY, JSON.stringify([
+    { contactId: 'c2', recipientAddress: 'bob@example.test', amountSats: 700, direction: 'outgoing', walletId: 'w9', sentAt: Date.now() },
+  ]));
+  return store;
+}
+
+await test('a payout tagged before anything loaded the store keeps every saved note, tag and contact link', async () => {
+  const store = startedStore();
+  // What auto-withdraw does after a payout it made from the first balance after a start.
+  await store.addTagToTransaction('payout', 'w1', 'auto-withdraw');
+  await store.setNoteForTransaction('payout', 'w1', 'Automatic transfer');
+  const disk = onDisk();
+  assert.deepEqual(disk, { ...SAVED, 'w1::payout': disk['w1::payout'] });
+  assert.deepEqual(disk['w1::payout'].tags, ['auto-withdraw']);
+  assert.equal(disk['w1::payout'].customNote, 'Automatic transfer');
+});
+
+await test('every write loads the saved entries first, whichever comes first after a start, and lands', async () => {
+  const createsNew = (disk) => Boolean(disk['w1::new']);
+  const writes = [
+    ['setContactForTransaction', (store) => store.setContactForTransaction('new', 'w1', 'c3')],
+    ['setRecipientAddressForTransaction', (store) => store.setRecipientAddressForTransaction('new', 'w1', 'cy@example.test')],
+    ['setLabelForTransaction', (store) => store.setLabelForTransaction('new', 'w1', 'Transfer to Savings')],
+    ['setSourceForTransaction', (store) => store.setSourceForTransaction('new', 'w1', 'internal-transfer')],
+    ['setCounterpartyAvatarForTransaction', (store) => store.setCounterpartyAvatarForTransaction('new', 'w1', { kind: 'nostr', npub: 'npub1example', picture: null })],
+    ['setMerchantVerificationForTransaction', (store) => store.setMerchantVerificationForTransaction('new', 'w1', { name: 'Corner Shop' })],
+    ['setRefundAddressForTransaction', (store) => store.setRefundAddressForTransaction('new', 'w1', 'maria@buho.example')],
+    ['setSaleBreakdownForTransaction', (store) => store.setSaleBreakdownForTransaction('new', 'w1', { totalSats: 100 })],
+    ['clearContactForTransaction', (store) => store.clearContactForTransaction('new', 'w1')],
+    ['setNoteForTransaction', (store) => store.setNoteForTransaction('new', 'w1', 'Lunch')],
+    ['setSuccessActionForTransaction', (store) => store.setSuccessActionForTransaction('new', 'w1', { tag: 'message', message: 'Thanks' })],
+    ['setVerifyUrlForTransaction', (store) => store.setVerifyUrlForTransaction('new', 'w1', 'https://pay.example.test/verify/1')],
+    ['setPayLinkForTransaction', (store) => store.setPayLinkForTransaction('new', 'w1', 'lnurl1example')],
+    ['setDeliveryStatusForTransaction', (store) => store.setDeliveryStatusForTransaction('new', 'w1', { settled: true })],
+    ['setFiatAtSettlementForTransaction', (store) => store.setFiatAtSettlementForTransaction('new', 'w1', { currency: 'USD', amount: 1, rate: 90000, capturedAt: 2 })],
+    ['setTagsForTransaction', (store) => store.setTagsForTransaction('new', 'w1', ['food'])],
+    ['updateTransactionMetadata', (store) => store.updateTransactionMetadata('new', 'w1', { customNote: 'Lunch' })],
+    ['clearMetadataForTransaction', (store) => store.clearMetadataForTransaction('new', 'w1'), (disk) => !('w1::new' in disk)],
+    ['importMetadata', (store) => store.importMetadata({ 'w1::new': { contactId: null, customNote: 'Restored', tags: [], updatedAt: 2 } })],
+    ['enqueuePendingContactLink', (store) => store.enqueuePendingContactLink({ recipientAddress: 'dee@example.test', amountSats: 300, walletId: 'w1' }),
+      (disk, links) => links.some((link) => link.recipientAddress === 'dee@example.test')],
+  ];
+  for (const [name, write, landed = createsNew] of writes) {
+    await write(startedStore());
+    const disk = onDisk();
+    const links = linksOnDisk();
+    for (const [key, entry] of Object.entries(SAVED)) assert.deepEqual(disk[key], entry, `${name} keeps ${key}`);
+    assert.ok(links.some((link) => link.recipientAddress === 'bob@example.test'), `${name} keeps the pending link`);
+    assert.ok(landed(disk, links), `${name} saved its own change`);
+  }
+
+  // A deleted contact leaves the saved payments it was on.
+  await startedStore().clearMetadataForContact('c1');
+  assert.equal(onDisk()['w1::rent'].contactId, null);
+  assert.deepEqual(onDisk()['w2::gift'], SAVED['w2::gift']);
+});
+
+await test('a change made from a saved entry starts from it: tags add up, a priced payment is not priced again', async () => {
+  await startedStore().addTagToTransaction('rent', 'w1', 'auto-withdraw');
+  assert.deepEqual(onDisk()['w1::rent'].tags, ['rent', 'auto-withdraw']);
+  await startedStore().removeTagFromTransaction('rent', 'w1', 'auto-withdraw');
+  assert.deepEqual(onDisk()['w1::rent'].tags, ['rent']);
+
+  const { ratesAvailable, rates, rateTimes } = fiatRatesService;
+  // A rate fetched just now: the stamp takes no rate without a time (an old one would stay for good).
+  Object.assign(fiatRatesService, { ratesAvailable: true, rates: { USD: 90000 }, rateTimes: { USD: Date.now() } });
+  try {
+    const settledNow = { id: 'rent', type: 'outgoing', amount: -1000, timestamp: Math.floor(Date.now() / 1000) };
+    assert.equal(await startedStore().stampFreshTransactions([settledNow], 'w1', 'USD'), 0);
+    assert.deepEqual(onDisk()['w1::rent'].fiatAtSettlement, SAVED['w1::rent'].fiatAtSettlement);
+  } finally {
+    Object.assign(fiatRatesService, { ratesAvailable, rates, rateTimes });
+  }
+});
+
+await test('the first refresh after a start stamps a payment from its saved pending link', async () => {
+  const store = startedStore();
+  assert.equal(await store.consumePendingContactLinks([makeTx('sent-to-bob', { amount: -700 })], 'w9'), 1);
+  const disk = onDisk();
+  assert.equal(disk['w9::sent-to-bob'].recipientAddress, 'bob@example.test');
+  assert.equal(disk['w9::sent-to-bob'].contactId, 'c2');
+  assert.deepEqual(disk, { ...SAVED, 'w9::sent-to-bob': disk['w9::sent-to-bob'] });
+  assert.deepEqual(linksOnDisk(), [], 'the link is used up');
+});
+
+await test('nothing is saved before the saved entries are in memory', async () => {
+  const store = startedStore();
+  const saved = { metadata: localStorage.getItem(METADATA_KEY), links: localStorage.getItem(LINKS_KEY) };
+  store.metadata['w1::new'] = { contactId: null, customNote: 'Not loaded yet', tags: [], updatedAt: 2 };
+  store.pendingContactLinks.push({ recipientAddress: 'eve@example.test', amountSats: 1, sentAt: Date.now() });
+  await assert.rejects(() => store.persistMetadata(), /Failed to save transaction metadata/);
+  await store.persistPendingLinks();
+  assert.equal(localStorage.getItem(METADATA_KEY), saved.metadata);
+  assert.equal(localStorage.getItem(LINKS_KEY), saved.links);
+});
+
+await test('a saved value that cannot be read is set aside, never saved over', async () => {
+  const store = freshStore();
+  localStorage.setItem(METADATA_KEY, '{"w1::rent": {"customNote": "Rent');
+  localStorage.setItem(LINKS_KEY, 'not a list');
+  await store.setNoteForTransaction('new', 'w1', 'Lunch');
+  const keys = [...localStorage._data.keys()];
+  assert.equal(localStorage.getItem(keys.find((key) => key.startsWith(`${METADATA_KEY}_unreadable_`))), '{"w1::rent": {"customNote": "Rent');
+  assert.equal(localStorage.getItem(keys.find((key) => key.startsWith(`${LINKS_KEY}_unreadable_`))), 'not a list');
+  assert.deepEqual(Object.keys(onDisk()), ['w1::new'], 'the store starts empty and saves again');
+});
+
+await test('when an unreadable value cannot be set aside, it stays and nothing is saved over it', async () => {
+  const store = freshStore();
+  localStorage.setItem(METADATA_KEY, 'not json');
+  const setItem = localStorage.setItem.bind(localStorage);
+  localStorage.setItem = (key, value) => {
+    if (key.includes('_unreadable_')) throw Object.assign(new Error('The quota has been exceeded.'), { name: 'QuotaExceededError' });
+    return setItem(key, value);
+  };
+  await assert.rejects(() => store.setNoteForTransaction('new', 'w1', 'Lunch'), /Failed to save transaction metadata/);
+  assert.equal(await store.setLabelForTransaction('new', 'w1', 'Transfer to Savings'), null);
+  // A send that queues its link now is not interrupted.
+  await store.enqueuePendingContactLink({ recipientAddress: 'dee@example.test', amountSats: 300, walletId: 'w1' });
+  assert.equal(localStorage.getItem(METADATA_KEY), 'not json', 'kept where it was');
+  assert.equal(localStorage.getItem(LINKS_KEY), null);
+  assert.equal(store.initialized, false);
+});
+
+await test('a verified business is stamped only on its exact returned payment ID, never amount/time', async () => {
+  const store = freshStore();
+  const business = { name: 'Kaffeehaus Lindgren', logoUrl: '', logoLightUrl: 'https://cdn/logo.png', description: '', verifyUrl: 'https://v/x' };
+  await store.enqueuePendingContactLink({ amountSats: 4200, merchantVerification: business, walletId: 'w1', transactionId: 'coffee' });
+
+  // Even the same amount/address/window cannot prove a different transaction.
+  assert.equal(await store.consumePendingContactLinks([makeTx('coffee-later', { amount: -4200 })], 'w1'), 0);
+  assert.equal(store.getMerchantVerificationForTransaction('coffee-later', 'w1'), null);
+
+  assert.equal(await store.consumePendingContactLinks([makeTx('coffee-later', { amount: -900 }), makeTx('coffee', { amount: -4200 })], 'w1'), 1);
+  assert.deepEqual(store.getMerchantVerificationForTransaction('coffee', 'w1'), business);
+});
+
+await test('a payment stamped with a verified business is not claimed again', async () => {
+  const store = freshStore();
+  const business = { name: 'Kaffeehaus Lindgren', verifyUrl: 'https://v/x' };
+  await store.enqueuePendingContactLink({ amountSats: 4200, merchantVerification: business, walletId: 'w1', transactionId: 'coffee' });
+  assert.equal(await store.consumePendingContactLinks([makeTx('coffee', { amount: -4200 })], 'w1'), 1);
+
+  await store.enqueuePendingContactLink({ amountSats: 4200, label: 'Transfer to Savings', source: 'internal-transfer', walletId: 'w1' });
+  assert.equal(await store.consumePendingContactLinks([makeTx('coffee', { amount: -4200 })], 'w1'), 0);
+  assert.equal(store.getLabelForTransaction('coffee', 'w1'), null);
+});
+
+await test('merchant proof may name an exact provider hash or preimage in the same outgoing wallet', async () => {
+  const store = freshStore();
+  const business = { version: 1, name: 'Coffee', checkedAt: 123, environment: 'Production', sdkVersion: '4.3.0' };
+  await store.enqueuePendingContactLink({ recipientAddress: 'shop@example.com', amountSats: 4200, merchantVerification: business, merchantProof: ['returned-preimage'], walletId: 'w1' });
+  const unrelated = makeTx('other', { amount: -4200 });
+  const actual = { ...makeTx('history-id', { amount: -4100 }), preimage: 'returned-preimage' };
+  assert.equal(await store.consumePendingContactLinks([actual], 'w2'), 0);
+  assert.equal(await store.consumePendingContactLinks([unrelated], 'w1'), 0);
+  assert.equal(store.getMerchantVerificationForTransaction('other', 'w1'), null);
+  assert.equal(await store.consumePendingContactLinks([unrelated, actual], 'w1'), 1);
+  assert.deepEqual(store.getMerchantVerificationForTransaction('history-id', 'w1'), business);
+});
+
+await test('a verified send whose payment cannot be proven keeps its contact and address, and loses only the claim', async () => {
+  const store = freshStore();
+  const business = { name: 'Coffee', checkedAt: 123, environment: 'Production' };
+  await store.enqueuePendingContactLink({
+    contactId: 'c1', recipientAddress: 'shop@example.com', label: 'Coffee', amountSats: 4200,
+    merchantVerification: business, merchantProof: ['preimage-the-history-never-shows'], walletId: 'w1',
+  });
+  const tx = makeTx('history-id', { amount: -4200 });
+  // Inside the wait the payment may still show up with its ids: nothing is guessed.
+  assert.equal(await store.consumePendingContactLinks([tx], 'w1'), 0);
+  assert.equal(store.getMetadataForTransaction('history-id', 'w1')?.contactId ?? null, null);
+  // After it, the claim is dropped and the rest is stamped as for any send.
+  const sentAt = Date.now() - 11 * 60 * 1000;
+  store.pendingContactLinks[0].sentAt = sentAt;
+  tx.timestamp = Math.floor(sentAt / 1000);
+  assert.equal(await store.consumePendingContactLinks([tx], 'w1'), 1);
+  assert.equal(store.getMetadataForTransaction('history-id', 'w1')?.contactId, 'c1');
+  assert.equal(store.getMetadataForTransaction('history-id', 'w1')?.recipientAddress, 'shop@example.com');
+  assert.equal(store.getLabelForTransaction('history-id', 'w1'), 'Coffee');
+  assert.equal(store.getMerchantVerificationForTransaction('history-id', 'w1'), null, 'never named by amount or time');
+  assert.equal(store.pendingContactLinks.length, 0);
+});
+
+await test('a link that carries only the claim never takes a payment it cannot prove, however long it waits', async () => {
+  const store = freshStore();
+  await store.enqueuePendingContactLink({ amountSats: 4200, merchantVerification: { name: 'Coffee' }, merchantProof: ['unseen'], walletId: 'w1' });
+  const sentAt = Date.now() - 11 * 60 * 1000;
+  store.pendingContactLinks[0].sentAt = sentAt;
+  const tx = makeTx('same-amount', { amount: -4200, timestamp: Math.floor(sentAt / 1000) });
+  assert.equal(await store.consumePendingContactLinks([tx], 'w1'), 0);
+  assert.equal(store.pendingContactLinks.length, 1);
+  // The transaction stays free for the link that does belong to it.
+  await store.enqueuePendingContactLink({ amountSats: 4200, label: 'Transfer to Savings', source: 'internal-transfer', walletId: 'w1' });
+  store.pendingContactLinks[1].sentAt = sentAt;
+  assert.equal(await store.consumePendingContactLinks([tx], 'w1'), 1);
+  assert.equal(store.getLabelForTransaction('same-amount', 'w1'), 'Transfer to Savings');
+});
+
+await test('the invoice payment hash proves a verified send for a wallet that returns only a preimage', async () => {
+  const store = freshStore();
+  const business = { name: 'Coffee', checkedAt: 123, environment: 'Production' };
+  await store.enqueuePendingContactLink({
+    contactId: 'c1', amountSats: 4200, merchantVerification: business,
+    merchantProof: [null, undefined, 'returned-preimage', 'INVOICE-HASH'], walletId: 'w1',
+  });
+  const actual = { ...makeTx('history-id', { amount: -4212 }), payment_hash: 'invoice-hash' };
+  assert.equal(await store.consumePendingContactLinks([makeTx('other', { amount: -4200 }), actual], 'w1'), 1);
+  assert.deepEqual(store.getMerchantVerificationForTransaction('history-id', 'w1'), business);
+  assert.equal(store.getMetadataForTransaction('history-id', 'w1')?.contactId, 'c1');
+  assert.equal(store.getMetadataForTransaction('other', 'w1')?.contactId ?? null, null);
+});
+
+await test('merchant-only links without exact evidence, explicit wallet or outgoing direction cannot invent a receipt', async () => {
+  for (const options of [{ walletId: 'w1' }, { merchantProof: ['known'] }, { walletId: 'w1', merchantProof: ['known'], direction: 'incoming' }]) {
+    const store = freshStore();
+    await store.enqueuePendingContactLink({ amountSats: 4200, merchantVerification: { name: 'Coffee' }, ...options });
+    assert.equal(store.pendingContactLinks.length, 0);
+  }
+});
+
+await test('historical merchant snapshots are copied once and never replaced by later business data', async () => {
+  const store = freshStore();
+  const first = { version: 1, name: 'Original business', checkedAt: 123, destination: { kind: 'bitcoin', value: 'paid-address' } };
+  await store.setMerchantVerificationForTransaction('paid', 'w1', first);
+  first.name = 'Mutated'; first.destination.value = 'new-address';
+  await store.setMerchantVerificationForTransaction('paid', 'w1', { name: 'Current business', checkedAt: 999 });
+  assert.deepEqual(store.getMerchantVerificationForTransaction('paid', 'w1'), { version: 1, name: 'Original business', checkedAt: 123, destination: { kind: 'bitcoin', value: 'paid-address' } });
+  assert.equal(store.getMerchantVerificationForTransaction('paid', 'w2'), null);
+});
+
+await test('legacy unscoped merchant data cannot brand a different wallet with the same transaction ID', async () => {
+  const store = freshStore();
+  await store._ensureLoaded();
+  store.metadata.shared = { merchantVerification: { name: 'Legacy merchant' } };
+  assert.equal(store.getMerchantVerificationForTransaction('shared', 'w1'), null);
+  assert.equal(store.getMerchantVerificationForTransaction('shared', 'w2'), null);
+  assert.equal(store.getMerchantVerificationForTransaction('shared'), null);
+});
+
+await test('the refund address that went with a payment is kept with it, scoped to its wallet', async () => {
+  const store = freshStore();
+  await store.enqueuePendingContactLink({ recipientAddress: 'till@cryptoqr.net', amountSats: 2500, refundAddress: '  maria@buho.example ', walletId: 'w1' });
+  assert.equal(await store.consumePendingContactLinks([makeTx('till', { amount: -2500 })], 'w2'), 0, 'another wallet\'s payment is not it');
+  assert.equal(await store.consumePendingContactLinks([makeTx('till', { amount: -2500 })], 'w1'), 1);
+  assert.equal(store.getRefundAddressForTransaction('till', 'w1'), 'maria@buho.example');
+  assert.equal(store.getRefundAddressForTransaction('till', 'w2'), null);
+  assert.equal(store.getMetadataForTransaction('till', 'w1').recipientAddress, 'till@cryptoqr.net');
+});
+
+await test('a refund address alone is stamped only on the payment with its amount', async () => {
+  const store = freshStore();
+  await store.enqueuePendingContactLink({ amountSats: 2500, refundAddress: 'maria@buho.example', walletId: 'w1' });
+  assert.equal(await store.consumePendingContactLinks([makeTx('other', { amount: -900 })], 'w1'), 0);
+  assert.equal(store.getRefundAddressForTransaction('other', 'w1'), null);
+  assert.equal(await store.consumePendingContactLinks([makeTx('other', { amount: -900 }), makeTx('till', { amount: -2500 })], 'w1'), 1);
+  assert.equal(store.getRefundAddressForTransaction('till', 'w1'), 'maria@buho.example');
+});
+
+await test('a till code alone never carries its refund address onto another payment', async () => {
+  const store = freshStore();
+  // The till's address is stamped on the newest send in the window, as it
+  // always was; where a refund goes is said only on the payment its amount
+  // (or its id) names.
+  await store.enqueuePendingContactLink({ recipientAddress: 'till@cryptoqr.net', amountSats: 2500, refundAddress: 'maria@buho.example', walletId: 'w1' });
+  assert.equal(await store.consumePendingContactLinks([makeTx('coffee', { amount: -900 })], 'w1'), 1);
+  assert.equal(store.getMetadataForTransaction('coffee', 'w1').recipientAddress, 'till@cryptoqr.net');
+  assert.equal(store.getRefundAddressForTransaction('coffee', 'w1'), null);
+
+  const byId = freshStore();
+  await byId.enqueuePendingContactLink({ recipientAddress: 'till@cryptoqr.net', amountSats: 2500, refundAddress: 'maria@buho.example', transactionId: 'till', walletId: 'w1' });
+  assert.equal(await byId.consumePendingContactLinks([makeTx('coffee', { amount: -900 }), makeTx('till', { amount: -2510 })], 'w1'), 1);
+  assert.equal(byId.getRefundAddressForTransaction('till', 'w1'), 'maria@buho.example', 'the id names it, whatever the fee did to the amount');
+});
+
+await test('what went with a payment never changes: the first stamp wins, blanks are ignored', async () => {
+  const store = freshStore();
+  assert.equal(await store.setRefundAddressForTransaction('till', 'w1', '   '), null);
+  assert.equal(store.getMetadataForTransaction('till', 'w1'), null, 'nothing written for a blank');
+  await store.setRefundAddressForTransaction('till', 'w1', 'maria@buho.example');
+  await store.setRefundAddressForTransaction('till', 'w1', 'mallory@evil.example');
+  assert.equal(store.getRefundAddressForTransaction('till', 'w1'), 'maria@buho.example');
+  const warn = console.warn;
+  console.warn = () => {};
+  try { assert.equal(await store.setRefundAddressForTransaction('till', null, 'maria@buho.example'), null, 'no wallet, no write'); } finally { console.warn = warn; }
+  store.metadata['w1::odd'] = { contactId: null, customNote: '', tags: [], refundAddress: 42 };
+  assert.equal(store.getRefundAddressForTransaction('odd', 'w1'), null, 'only text is read back');
+});
+
+await test('a blank refund address on a link counts for nothing', async () => {
+  const store = freshStore();
+  await store.enqueuePendingContactLink({ amountSats: 2500, refundAddress: '  ', walletId: 'w1' });
+  assert.deepEqual(store.pendingContactLinks, [], 'nothing to keep, nothing queued');
+});
+
+// ---------------------------------------------------------------------------
+// Pay again: the send-time record is stamped only on a payment it can prove
+// ---------------------------------------------------------------------------
+
+const payAgain = { address: 'bob@example.test', addressType: 'lightning', amountSats: 1500, payout: { code: 'KES', amount: 1645 } };
+
+await test('the Pay again record lands on the payment carrying an id the send returned', async () => {
+  const store = freshStore();
+  await store.enqueuePendingContactLink({ recipientAddress: 'bob@example.test', amountSats: 1500, payAgain: { ...payAgain, proof: ['hash-bob'] }, walletId: 'w1' });
+  const bob = { ...makeTx('bob', { amount: -1500 }), paymentHash: 'hash-bob' };
+  assert.equal(await store.consumePendingContactLinks([makeTx('other', { amount: -900 }), bob], 'w1'), 1);
+  assert.deepEqual(store.getMetadataForTransaction('bob', 'w1').payAgain, payAgain);
+  assert.equal(store.getMetadataForTransaction('other', 'w1'), null);
+});
+
+await test('a link with a record waits for its proven payment before the time match may claim it', async () => {
+  const store = freshStore();
+  await store.enqueuePendingContactLink({ recipientAddress: 'bob@example.test', amountSats: 1500, payAgain: { ...payAgain, proof: ['hash-bob'] }, walletId: 'w1' });
+  // The wallet has not listed it yet: nothing is stamped, the link waits.
+  assert.equal(await store.consumePendingContactLinks([makeTx('shop', { amount: -21000 })], 'w1'), 0);
+  assert.equal(store.getMetadataForTransaction('shop', 'w1'), null);
+  const bob = { ...makeTx('bob', { amount: -1500 }), paymentHash: 'hash-bob' };
+  assert.equal(await store.consumePendingContactLinks([makeTx('shop', { amount: -21000 }), bob], 'w1'), 1);
+  assert.deepEqual(store.getMetadataForTransaction('bob', 'w1').payAgain, payAgain);
+});
+
+await test('after the wait, a payment matched only by time or amount gets the address but never the Pay again record', async () => {
+  for (const tx of [makeTx('shop', { amount: -21000 }), makeTx('same', { amount: -1500 })]) {
+    const store = freshStore();
+    await store.enqueuePendingContactLink({ recipientAddress: 'bob@example.test', amountSats: 1500, payAgain: { ...payAgain, proof: ['hash-bob'] }, walletId: 'w1' });
+    const sentAt = Date.now() - 11 * 60 * 1000;
+    store.pendingContactLinks[0].sentAt = sentAt;
+    tx.timestamp = Math.floor(sentAt / 1000);
+    assert.equal(await store.consumePendingContactLinks([tx], 'w1'), 1);
+    const meta = store.getMetadataForTransaction(tx.id, 'w1');
+    assert.equal(meta.recipientAddress, 'bob@example.test');
+    assert.equal(meta.payAgain, undefined, tx.id);
+  }
+});
+
+await test('a preimage or the provider id proves it too', async () => {
+  const store = freshStore();
+  await store.enqueuePendingContactLink({ recipientAddress: 'bob@example.test', amountSats: 1500, payAgain: { ...payAgain, proof: ['', 'pre-1', null] }, walletId: 'w1' });
+  await store.consumePendingContactLinks([{ ...makeTx('n1', { amount: -1500 }), preimage: 'pre-1' }], 'w1');
+  assert.deepEqual(store.getMetadataForTransaction('n1', 'w1').payAgain, payAgain);
+
+  await store.enqueuePendingContactLink({ recipientAddress: 'bob@example.test', amountSats: 1500, payAgain: { ...payAgain, proof: ['s1'] }, transactionId: 's1', walletId: 'w1' });
+  await store.consumePendingContactLinks([makeTx('s1', { amount: -1502 }), makeTx('s2', { amount: -1500 })], 'w1');
+  assert.deepEqual(store.getMetadataForTransaction('s1', 'w1').payAgain, payAgain);
+});
+
+await test('the payment the record names is the match, even when another one is newer or has its amount', async () => {
+  const store = freshStore();
+  await store.enqueuePendingContactLink({ recipientAddress: 'bob@example.test', amountSats: 1500, payAgain: { ...payAgain, proof: ['hash-bob'] }, walletId: 'w1' });
+  const newer = { ...makeTx('shop', { amount: -1500 }), timestamp: Math.floor(Date.now() / 1000) };
+  const bob = { ...makeTx('bob', { amount: -1502 }), timestamp: Math.floor(Date.now() / 1000) - 60, paymentHash: 'hash-bob' };
+  assert.equal(await store.consumePendingContactLinks([newer, bob], 'w1'), 1);
+  assert.deepEqual(store.getMetadataForTransaction('bob', 'w1').payAgain, payAgain);
+  assert.equal(store.getMetadataForTransaction('bob', 'w1').recipientAddress, 'bob@example.test');
+  assert.equal(store.getMetadataForTransaction('shop', 'w1'), null, 'the other payment is left alone');
+});
+
+await test('an on-chain record waits for the id of its payment, and lands only there', async () => {
+  const store = freshStore();
+  const onChain = { address: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh', addressType: 'bitcoin', amountSats: 50000, payout: null };
+  await store.enqueuePendingContactLink({ amountSats: 50000, payAgain: { ...onChain, proof: ['w-1'] }, transactionId: 'w-1', walletId: 'w1' });
+  // Not listed yet: another payment of the same amount gets nothing, and the record waits.
+  assert.equal(await store.consumePendingContactLinks([makeTx('other', { amount: -50000 })], 'w1'), 0);
+  assert.equal(store.getMetadataForTransaction('other', 'w1'), null);
+  assert.equal(store.pendingContactLinks.length, 1);
+  assert.equal(await store.consumePendingContactLinks([makeTx('other', { amount: -50000 }), makeTx('w-1', { amount: -50780 })], 'w1'), 1);
+  assert.deepEqual(store.getMetadataForTransaction('w-1', 'w1').payAgain, onChain);
+  assert.equal(store.getMetadataForTransaction('w-1', 'w1').recipientAddress, undefined, 'the row keeps its on-chain title');
+});
+
+await test('a record without proof, or not a valid one, is never queued', async () => {
+  const store = freshStore();
+  await store.enqueuePendingContactLink({ amountSats: 1500, payAgain, walletId: 'w1' });
+  await store.enqueuePendingContactLink({ amountSats: 10, payAgain: { address: 'lnbc10u1pexample', addressType: 'invoice', proof: ['x'] }, walletId: 'w1' });
+  assert.equal(store.pendingContactLinks.length, 0);
+});
+
+await test('a payment that changed its id keeps what was kept about it, once', async () => {
+  const store = freshStore();
+  await store.setNoteForTransaction('commit-1', 'ark', 'Rent from Ana');
+  assert.equal(await store.adoptTransactionId('ark', 'commit-1', 'board-1'), true);
+  assert.equal(store.getNoteForTransaction('board-1', 'ark'), 'Rent from Ana');
+  assert.equal(store.getMetadataForTransaction('commit-1', 'ark'), null, 'moved, not copied');
+  await store.setNoteForTransaction('commit-2', 'ark', 'old');
+  await store.setNoteForTransaction('board-2', 'ark', 'newer');
+  assert.equal(await store.adoptTransactionId('ark', 'commit-2', 'board-2'), false, 'a record under the new id stays');
+  assert.equal(store.getNoteForTransaction('board-2', 'ark'), 'newer');
+  assert.equal(await store.adoptTransactionId('other', 'commit-1', 'board-1'), false, 'another wallet\'s ids are its own');
 });
 
 console.log(`\n  ${passed} passed, ${failed} failed`);

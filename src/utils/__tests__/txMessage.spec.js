@@ -109,5 +109,42 @@ test('nothing is ever invented', () => {
   assert.equal(getTxMessage({}), '')
 })
 
+test('the request reference older builds sent as a comment is not a message', () => {
+  const paid = { comment: 'buho:req:0a1b2c3d4e5f', description: 'Pizza for Anna' }
+  assert.equal(getTxMessage(paid), 'Pizza for Anna', 'the description shows instead')
+  assert.equal(getTxMessage({ comment: 'buho:req:0a1b2c3d4e5f' }), '')
+  assert.equal(getTxMessage({ description: 'buho:req:0a1b2c3d4e5f' }), '', 'on Spark the comment arrives as the description')
+  assert.equal(isPlaceholderDescription('buho:req:0a1b2c3d4e5f'), true)
+})
+
+test('a bare description hash is not a message', () => {
+  assert.equal(getTxMessage({ description: 'ab'.repeat(32) }), '')
+  assert.equal(getTxMessage({ comment: 'ab'.repeat(32), description: 'Rent' }), 'Rent')
+})
+
+test("a payment link's metadata shows its text, never the JSON, whatever wallet reports it", () => {
+  const metadata = String.raw`[["text/plain", "ESP32-ORANGE\ud83d\udfe0"]]`
+  assert.equal(getTxMessage({ description: metadata, memo: metadata }), 'ESP32-ORANGE🟠')
+  assert.equal(getTxMessage({ description: '[["text/identifier","shop@pay.example"],["text/plain","Order 12"]]' }), 'Order 12')
+  // Cut short by the invoice's length limit, or only the service's filler: nothing to show.
+  assert.equal(getTxMessage({ description: '[["text/plain","Order 12"],["image/png;base64","iVBORw0' }), '')
+  assert.equal(getTxMessage({ description: '[["text/plain","LNURL payment"]]' }), '')
+  assert.equal(getTxMessage({ description: '[["my list"], "of things"]' }), '[["my list"], "of things"]', 'other text stays as written')
+})
+
+test('what the payment link said stands in only when the payment itself says nothing', () => {
+  const saved = 'ESP32-ORANGE🟠'
+  assert.equal(getTxMessage({ description: '' }, saved), saved)
+  assert.equal(getTxMessage({ description: 'ab'.repeat(32) }, saved), saved, 'a bare description hash says nothing')
+  assert.equal(getTxMessage({ description: 'Invoice 42' }, saved), 'Invoice 42')
+  assert.equal(getTxMessage({ comment: 'Thanks!' }, saved), 'Thanks!')
+  assert.equal(getTxDescription({ comment: 'Thanks!' }, saved), saved, 'kept as the second line behind a comment')
+})
+
+test('text that merely mentions a request is still a message', () => {
+  assert.equal(getTxMessage({ comment: 'buho:req: thanks!' }), 'buho:req: thanks!')
+  assert.equal(getTxMessage({ comment: 'Paid buho:req:0a1b2c3d4e5f' }), 'Paid buho:req:0a1b2c3d4e5f')
+})
+
 console.log(`\n  ${passed} passed, ${failed} failed`)
 if (failed > 0) process.exit(1)

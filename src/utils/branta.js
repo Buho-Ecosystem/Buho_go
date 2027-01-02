@@ -1,171 +1,224 @@
-/**
- * Branta merchant verification (send side).
- *
- * Branta lets a wallet show the user WHO they are about to pay. When a
- * business registers its destination with Branta (via BTCPay Server,
- * Zaprite, Take My Sats, or a custom integration), a send-side lookup
- * returns the verified platform name and logo, which we surface on the
- * confirm sheets as a tappable "verified by Branta" badge before the user
- * sends.
- *
- * Read-only. No API key, no account, one network call. It is a
- * progressive enhancement, never a gate:
- *   - A miss (the destination was never posted to Branta) is the NORMAL
- *     case for most payments. It is not an error.
- *   - On a miss OR on any thrown error we resolve to null and the caller
- *     renders nothing. The payment flow never depends on this lookup and
- *     must never fail because of it.
- *
- * Pattern: this mirrors Blitz Wallet's docs-faithful integration
- * (github.com/BlitzWallet, app/functions/branta) and the official
- * "For Wallets" guide:
- *   - Always strict privacy mode.
- *   - getPaymentsByQrCode handles both BOLT11 and ZK on-chain
- *     (branta_id / branta_secret) payloads. We hand it the raw text.
- *   - Production guardrail (BuhoGO ships and tests live).
- *
- * Privacy: strict mode. For a BOLT11 invoice the SDK derives a key from
- * the invoice itself and AES-encrypts it client-side, so the raw invoice
- * is never transmitted. On-chain only resolves when the QR already
- * carries the ZK params, so a plain address is never sent either.
- *
- * Verifiable destination types in strict mode: BOLT11 invoices, and
- * on-chain addresses whose QR includes branta_id + branta_secret. Raw
- * Lightning Address / LNURL / Spark cannot be resolved in strict mode and
- * are not attempted (the caller gates this; Blitz does the same).
- */
-import { BrantaServerBaseUrl } from '@branta-ops/branta'
-import { BrantaService } from '@branta-ops/branta/v2'
+/** Public, read-only merchant checks. No destination/proof is logged or exported. */
+import { BrantaService, DestinationType } from '@branta-ops/branta'
 
-/**
- * Defaults to the live production guardrail. A build can be pointed at
- * Branta's fully-siloed staging guardrail for QA by setting
- * localStorage 'branta_env' to 'staging' (staging only resolves Branta's
- * staging example destinations).
- */
-function resolveBaseUrl() {
+export const BRANTA_STATUS = Object.freeze({
+  CHECKING: 'checking', VERIFIED: 'verified', TAMPERED: 'tampered', NONE: 'none',
+})
+export const BRANTA_HOLD_MS = 2000
+export const BRANTA_LOOKUP_TIMEOUT_MS = 10000
+export const BRANTA_MAX_AGE_MS = 60000
+export const BRANTA_ORIGINS = Object.freeze({
+  Production: 'https://guardrail.branta.pro',
+  Staging: 'https://staging.guardrail.branta.pro',
+})
+export function resolveBrantaEnvironment(env = {}) {
+  const configured = String(env.VITE_BRANTA_ENVIRONMENT ?? '').trim().toLowerCase()
+  return configured === 'staging' ? 'Staging' : 'Production'
+}
+export const BRANTA_ENVIRONMENT = resolveBrantaEnvironment({
+  VITE_BRANTA_ENVIRONMENT: import.meta.env?.VITE_BRANTA_ENVIRONMENT,
+})
+const PROOF = new Set(['branta_id', 'branta_secret'])
+const cleanText = value => typeof value === 'string'
+  ? value.trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 400) : ''
+
+function uriParams(raw) {
+  if (typeof raw !== 'string' || !/^(bitcoin|lightning|ark):/i.test(raw)) return null
+  const question = raw.indexOf('?')
+  return question < 0 ? new URLSearchParams() : new URLSearchParams(raw.slice(question + 1))
+}
+export function hasBrantaParams(raw) {
+  const params = uriParams(raw)
+  if (!params) return false
+  const keys = new Set([...params.keys()].map(key => key.toLowerCase()))
+  return [...PROOF].every(key => keys.has(key))
+}
+/** Keep encoded proof keys and case-sensitive proof values intact for the SDK. */
+export function invalidBrantaInput(raw) {
+  if (typeof raw !== 'string' || raw.length > 16384 || /[\u0000-\u001f\u007f]/.test(raw)) return true
+  const params = uriParams(raw)
+  if (!params || ![...params.keys()].some(key => PROOF.has(key.toLowerCase()))) return false
+  const seen = new Set()
+  for (const key of params.keys()) {
+    const lower = key.toLowerCase()
+    const single = PROOF.has(lower) || ['amount', 'lightning', 'spark', 'ark', 'address'].includes(lower)
+    if (seen.has(lower) && single) return true
+    seen.add(lower)
+  }
+  return false
+}
+export function brantaLookupText(payment) {
+  if (!payment) return null
+  const raw = typeof payment.rawInput === 'string' ? payment.rawInput.trim() : ''
+  if (hasBrantaParams(raw)) return raw
+  // Only the signed request is verifiable. Its reusable receiver address
+  // is kept separately for contact matching, never for a Branta lookup.
+  if (payment.sparkInvoice) return payment.sparkInvoice
+  const invoice = String(payment.invoice || (payment.type === 'lightning_invoice' ? payment.data : '') || '')
+    .replace(/^lightning:/i, '').trim()
+  if (/^ln(bc|tb|bcrt)/i.test(invoice)) return invoice
+  const ark = String(payment.arkadeAddress || (payment.type === 'arkade_address' ? payment.data : '') || '').trim()
+  return /^t?ark1/i.test(ark) ? ark : null
+}
+
+/** HTTPS, exact configured Branta origin, credentials forbidden. Fragments stay device-local. */
+export function safeBrantaUrl(value, environment = BRANTA_ENVIRONMENT, { record = false } = {}) {
+  if (typeof value !== 'string' || value.length > 8192) return ''
   try {
-    if (typeof localStorage !== 'undefined' && localStorage.getItem('branta_env') === 'staging') {
-      return BrantaServerBaseUrl.Staging
+    const url = new URL(value)
+    if (url.origin !== BRANTA_ORIGINS[environment] || url.username || url.password) return ''
+    if (record && !/^\/v\d+\/verify\/[^/]+\/?$/.test(url.pathname)) return ''
+    return url.href
+  } catch { return '' }
+}
+export function brantaAvatar(verification) {
+  const environment = verification?.environment || 'Production'
+  const light = safeBrantaUrl(verification?.logoLightUrl, environment)
+  const dark = safeBrantaUrl(verification?.logoUrl, environment)
+  return light ? { url: light, background: '' } : dark ? { url: dark, background: '#1A1A1C' } : null
+}
+export function sameBrantaDestination(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false
+  // Bech32 and BOLT11 may be case folded; base58 and proof-bearing requests may not.
+  const foldable = /^(?:bc1|tb1|bcrt1|lnbc|lntb|lnbcrt|t?ark1|spark(?:t|s|rt|l)?1)/i.test(a)
+  return foldable ? a.toLowerCase() === b.toLowerCase() : a === b
+}
+const BRANTA_TYPES = new Map([
+  ['bitcoin', DestinationType.BitcoinAddress],
+  ['lightning', DestinationType.Bolt11],
+  ['arkade', DestinationType.ArkAddress],
+  ['sparkInvoice', DestinationType.SparkInvoice],
+])
+export function matchesBrantaDestination(destination, target) {
+  if (!target || destination?.isEncrypted !== false) return false
+  if (!sameBrantaDestination(destination.value, target.value)) return false
+  // The destination types Branta records. Any other rail is never a match.
+  const type = BRANTA_TYPES.get(target.kind)
+  return !!type && destination.type === type
+}
+function recordExpiry(payment) {
+  // Missing TTL and explicit zero mean no expiry. The SDK coerces raw API
+  // values with Number(), so a provided NaN/negative value is not absence.
+  if (payment.ttl === undefined || payment.ttl === 0) return null
+  if (typeof payment.ttl !== 'number' || !Number.isFinite(payment.ttl) || payment.ttl < 0) return undefined
+  const date = payment.createdDate
+  const ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/
+  const parts = typeof date === 'string' && ISO.exec(date)
+  if (!parts) return undefined
+  const [year, month, day, hour, minute, second, zoneHour, zoneMinute] = parts.slice(1).map(value => Number(value ?? 0))
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  if (month < 1 || month > 12 || day < 1 || day > days[month - 1]) return undefined
+  if (hour > 23 || minute > 59 || second > 59 || zoneHour > 23 || zoneMinute > 59) return undefined
+  const createdAt = Date.parse(date)
+  const expiry = createdAt + payment.ttl * 1000
+  const valid = Number.isFinite(createdAt) && Number.isSafeInteger(expiry) && Math.abs(expiry) <= 8640000000000000
+  return valid ? expiry : undefined
+}
+
+/** Identity is owned by the payment containing the exact decrypted matched destination. */
+export function normalizeBrantaResult(result, target, options = {}) {
+  const { environment = BRANTA_ENVIRONMENT, now = Date.now(), checkedAt = now } = options
+  if (result?.status !== 'match') return null
+  const list = value => Array.isArray(value) ? value : []
+  const matched = list(result.matchedDestinations).filter(destination => matchesBrantaDestination(destination, target))
+  if (!matched.length) return null
+  const bound = destination => destination.isEncrypted === false
+    && matched.some(match => destination.type === match.type && sameBrantaDestination(destination.value, match.value))
+  const owners = list(result.payments).filter(payment => list(payment?.destinations).some(bound))
+  const candidates = owners.map(payment => {
+    const brand = payment.brand || payment.childPlatform
+    const child = cleanText(brand?.name)
+    const name = child || cleanText(payment.platform)
+    const logo = child ? brand
+      : { logoUrl: payment.platformLogoUrl, logoLightUrl: payment.platformLogoLightUrl }
+    const expiresAt = recordExpiry(payment)
+    if (expiresAt === undefined) return null
+    return {
+      name,
+      logoUrl: safeBrantaUrl(logo?.logoUrl, environment),
+      logoLightUrl: safeBrantaUrl(logo?.logoLightUrl, environment),
+      description: cleanText(payment.description),
+      expiresAt,
     }
-  } catch {
-    /* localStorage unavailable; fall through to production */
-  }
-  return BrantaServerBaseUrl.Production
+  })
+  if (candidates.some(candidate => candidate === null)) return null
+  const current = candidate => candidate.expiresAt === null || candidate.expiresAt > now
+  const live = candidates.filter(candidate => candidate.name && current(candidate))
+  if (!live.length || new Set(live.map(candidate => JSON.stringify(candidate))).size !== 1) return null
+  return Object.freeze({
+    ...live[0], checkedAt, environment,
+    verifyUrl: safeBrantaUrl(result.verifyUrl, environment, { record: true }),
+    destination: Object.freeze({ kind: target.kind, value: target.value }),
+  })
+}
+/** Which business a check names, at which destination: two checks with one key show the same thing. */
+export function brantaIdentityKey(verification) {
+  if (!verification) return ''
+  const { name, logoUrl, logoLightUrl, destination } = verification
+  return JSON.stringify([name, logoUrl, logoLightUrl, destination?.kind, destination?.value])
+}
+/**
+ * What a paid transaction keeps of its check: who the business is, when it
+ * was checked and where the record is. The destination and expiry stay with
+ * the live check; nothing on a receipt reads them.
+ */
+export function brantaReceiptOf(verification) {
+  if (!verification) return null
+  const { name, logoUrl, logoLightUrl, description, checkedAt, environment, verifyUrl } = verification
+  return Object.freeze({ name, logoUrl, logoLightUrl, description, checkedAt, environment, verifyUrl })
 }
 
-// Built lazily so the SDK (and its first touch of Web Crypto) is only
-// pulled in the first time a lookup actually runs, never at module load.
-let service = null
-function getService() {
-  if (!service) {
-    service = new BrantaService({ baseUrl: resolveBaseUrl(), privacy: 'strict' })
+// SDK 4.8 reads the on-chain proof in a combined QR but ignores the
+// spark= parameter. Verify the untouched QR first, then the selected
+// invoice itself. The same destination ID must occur in both records.
+// Never promote a sibling Bitcoin match or send a reusable Spark address.
+async function verifyRequest(client, value, sparkInvoice, signal) {
+  const proof = await client.verify(value, undefined, signal)
+  if (!sparkInvoice || value === sparkInvoice || proof?.status !== 'match' || signal?.aborted) return proof
+  const target = { kind: 'sparkInvoice', value: sparkInvoice }
+  if (proof.matchedDestinations?.some(d => matchesBrantaDestination(d, target))) return proof
+  const ids = new Set()
+  for (const payment of proof.payments || []) {
+    if (!payment.destinations?.some(d => d.isEncrypted === false)) continue
+    for (const d of payment.destinations) {
+      if (d.type === DestinationType.SparkInvoice && d.id) ids.add(d.id)
+    }
   }
-  return service
+  if (!ids.size) return { status: 'unknown' }
+  const result = await client.verify(sparkInvoice, undefined, signal)
+  if (result?.status !== 'match') return result
+  const matches = result.matchedDestinations?.filter(d => matchesBrantaDestination(d, target)) || []
+  return matches.length && matches.every(d => ids.has(d.id)) ? result : { status: 'unknown' }
 }
 
-const DEBUG = (() => {
-  try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem('branta_debug') === '1'
-  } catch {
-    return false
-  }
-})()
-
-function debug(...args) {
-  if (DEBUG) console.log('[Branta]', ...args)
-}
-
-const isHttps = (value) => typeof value === 'string' && value.startsWith('https://')
-
-// Abort a Branta lookup after this long. The lookup is fire-and-forget, so
-// this only bounds resource use; it never delays or affects a payment.
-export const BRANTA_LOOKUP_TIMEOUT_MS = 8000
-
-// Small bounded per-session cache keyed by the exact lookup text, so a
-// re-render or quick re-scan never issues a duplicate request and a repeat
-// of a known miss resolves instantly to null.
-const CACHE_LIMIT = 100
+const services = new Map()
 const cache = new Map()
-
-function cacheGet(key) {
-  return cache.has(key) ? cache.get(key) : undefined
-}
-
-function cacheSet(key, value) {
-  if (cache.size >= CACHE_LIMIT) {
-    cache.delete(cache.keys().next().value)
-  }
-  cache.set(key, value)
-}
-
-/**
- * Reduce a Branta PaymentsResult to the small shape the UI needs, or null
- * when there is nothing meaningful (or safe) to show. We keep only https
- * URLs, matching Blitz Wallet.
- */
-function normalize(result) {
-  if (!result || !Array.isArray(result.payments) || result.payments.length === 0) {
-    return null
-  }
-  const payment = result.payments[0]
-  // A non-empty payments array means the destination IS verified, per the
-  // SDK contract, regardless of whether a display name was returned. We
-  // surface whatever Branta gave us; consumers fall back gracefully when
-  // the name is absent (the badge still reads "Verified by Branta", and the
-  // on-chain sheet falls back to "Bitcoin Address").
-  const verification = {
-    name: (payment.platform || '').trim(),
-    // Branta serves a dark-background logo (platformLogoUrl) and an
-    // optional light-background variant. The UI picks per theme.
-    logoUrl: isHttps(payment.platformLogoUrl) ? payment.platformLogoUrl : '',
-    logoLightUrl: isHttps(payment.platformLogoLightUrl) ? payment.platformLogoLightUrl : '',
-    description: (payment.description || '').trim(),
-    verifyUrl: isHttps(result.verifyUrl) ? result.verifyUrl : '',
-  }
-  // Nothing displayable at all (no name, no logo, no link): treat as a miss.
-  if (!verification.name && !verification.logoUrl && !verification.logoLightUrl && !verification.verifyUrl) {
-    return null
-  }
-  return verification
-}
-
-/**
- * Verify a payment destination with Branta.
- *
- * @param {object} params
- * @param {string} params.qrText  the raw destination text to verify: a
- *                                 BOLT11 invoice (with or without a
- *                                 `lightning:` prefix) or a `bitcoin:` URI
- *                                 carrying branta_id + branta_secret.
- * @param {AbortSignal} [params.signal]  cancels the in-flight request when
- *                                        a newer payment supersedes it.
- * @returns {Promise<{name:string, logoUrl:string, logoLightUrl:string,
- *                     description:string, verifyUrl:string} | null>}
- *          The verification on a match, or null on a miss / any error.
- *          Never throws.
- */
-export async function lookupBrantaVerification({ qrText, signal } = {}) {
-  const value = (qrText || '').trim()
-  if (!value) return null
-
-  const cached = cacheGet(value)
-  if (cached !== undefined) {
-    debug('cache hit', value.slice(0, 24), '->', cached)
-    return cached
-  }
-
+/** SDK 4.8 returns match/unknown/tampered/incomplete (a verify that times out after 30 s is incomplete); transport errors are ordinary unavailable checks. */
+export async function checkWithBranta({
+  qrText, sparkInvoice = null, signal, service: injected, environment = BRANTA_ENVIRONMENT, now = Date.now, fresh = false,
+} = {}) {
+  const value = typeof qrText === 'string' ? qrText.trim() : ''
+  if (!value) return { status: 'unknown' }
+  if (invalidBrantaInput(value)) return { status: 'tampered' }
+  if (signal?.aborted) return { status: 'unknown' }
+  const key = JSON.stringify([environment, value, sparkInvoice])
+  const cached = cache.get(key)
+  if (!fresh && cached && now() - cached.at < BRANTA_MAX_AGE_MS) return cached.result
   try {
-    const result = await getService().getPaymentsByQrCode(value, undefined, signal)
-    const normalized = normalize(result)
-    debug('lookup', value.slice(0, 24), '->', normalized)
-    cacheSet(value, normalized)
-    return normalized
-  } catch (err) {
-    // A miss is normal and a network/crypto/abort error must never surface
-    // to the user or break the send. Swallow it and show nothing. Errors
-    // are not cached so a transient failure can be retried next time.
-    debug('lookup error (ignored)', err && err.message)
-    return null
-  }
+    if (!injected && !services.has(environment)) services.set(environment, new BrantaService({ environment }))
+    const client = injected || services.get(environment)
+    const result = await verifyRequest(client, value, sparkInvoice, signal)
+    if (signal?.aborted) return { status: 'unknown' }
+    if (!['match', 'unknown', 'tampered', 'incomplete'].includes(result?.status)) return { status: 'unknown' }
+    if (result.status === 'match' || result.status === 'unknown') {
+      if (cache.size >= 100) cache.delete(cache.keys().next().value)
+      const checkedAt = now()
+      const checked = { ...result, checkedAt }
+      cache.set(key, { result: checked, at: checkedAt })
+      return checked
+    }
+    return result
+  } catch { return { status: 'unknown' } }
 }
+export function clearBrantaCache() { cache.clear(); services.clear() }

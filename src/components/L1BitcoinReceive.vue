@@ -66,7 +66,7 @@
       @click="copyValue(lightningAddress, $t('Lightning address copied'))"
     >
       <span class="ln-address-text">{{ lightningAddress }}</span>
-      <Icon icon="tabler:copy" width="13" height="13" class="ln-address-copy" aria-hidden="true" />
+      <Icon icon="tabler:copy" width="13" height="13" class="ln-address-copy" />
     </button>
     </div>
 
@@ -117,8 +117,8 @@
 
     <!-- One row of equal, labeled actions (52pt targets): shape the
          request, hand out an identity, hand out the code, pull in a
-         voucher. Copy asks which identity instead of guessing; Share
-         hands out the full unified string - exactly what the QR encodes. -->
+         voucher, ask someone. Copy asks which identity instead of guessing;
+         Share hands out the full unified string - exactly what the QR encodes. -->
     <div v-if="depositAddress" class="cta-row">
       <button class="cta" @click="$emit('request-amount')">
         <span class="cta-circle cta-circle-accent" :class="$q.dark.isActive ? 'cta-accent-dark' : 'cta-accent-light'">
@@ -138,28 +138,16 @@
         >
           <q-list class="copy-menu" :class="$q.dark.isActive ? 'copy-menu-dark' : 'copy-menu-light'">
             <q-item v-if="leadWithLightningAddress" v-close-popup clickable @click="copyValue(lightningAddress, $t('Lightning address copied'))">
-              <div class="copy-item">
-                <span>{{ $t('Lightning Address') }}</span>
-                <small>{{ lightningAddress }}</small>
-              </div>
+              <PaymentCopyOption address-type="lightning">{{ $t('Lightning address') }}</PaymentCopyOption>
             </q-item>
             <q-item v-if="lightningInvoice && !leadWithLightningAddress" v-close-popup clickable @click="copyValue(lightningInvoice, $t('Invoice copied'))">
-              <div class="copy-item">
-                <span>{{ $t('Lightning invoice') }}</span>
-                <small>{{ truncateAddress(lightningInvoice) }}</small>
-              </div>
+              <PaymentCopyOption address-type="lightning">{{ $t('Lightning invoice') }}</PaymentCopyOption>
             </q-item>
             <q-item v-close-popup clickable @click="copyAddress">
-              <div class="copy-item">
-                <span>{{ $t('Bitcoin address') }}</span>
-                <small>{{ truncateAddress(depositAddress) }}</small>
-              </div>
+              <PaymentCopyOption address-type="bitcoin">{{ $t('Bitcoin address') }}</PaymentCopyOption>
             </q-item>
             <q-item v-if="sparkAddress" v-close-popup clickable @click="copyValue(sparkAddress, $t('Spark address copied'))">
-              <div class="copy-item">
-                <span>{{ $t('Spark address') }}</span>
-                <small>{{ truncateAddress(sparkAddress) }}</small>
-              </div>
+              <PaymentCopyOption address-type="spark">{{ $t('Spark address') }}</PaymentCopyOption>
             </q-item>
           </q-list>
         </q-menu>
@@ -175,6 +163,13 @@
           <Icon icon="tabler:scan" width="20" height="20" />
         </span>
         <span class="cta-label" :class="$q.dark.isActive ? 'cta-label-dark' : 'cta-label-light'">{{ $t('Redeem') }}</span>
+      </button>
+      <!-- Ask someone for money: a chat request (RequestMoneyFlow). -->
+      <button v-if="chatAvailable" class="cta" @click="$emit('request-money')">
+        <span class="cta-circle" :class="$q.dark.isActive ? 'cta-request-dark' : 'cta-request-light'">
+          <Icon icon="buho:request" width="20" height="20" />
+        </span>
+        <span class="cta-label" :class="$q.dark.isActive ? 'cta-label-dark' : 'cta-label-light'">{{ $t('Request') }}</span>
       </button>
     </div>
 
@@ -253,7 +248,7 @@
                and only as one quiet pill until asked: the default view is
                the plain confirming sheet. Tapping the pill opens the
                comparison in its place, so nothing above the strip moves.
-               The wait column repeats the line under the amount; the Now
+               The wait column repeats the line under the amount; the Faster
                column is the offer. "~" marks the SDK's estimate. -->
           <transition name="speed-reveal" mode="out-in">
             <div
@@ -268,7 +263,7 @@
                 data-audit="deposit-speed-up"
                 @click="openSpeedUp"
               >
-                <Icon icon="tabler:gauge" width="19" height="19" aria-hidden="true" />
+                <Icon icon="tabler:gauge" width="19" height="19" />
                 {{ $t('Speed up') }}
               </button>
             </div>
@@ -277,15 +272,16 @@
               key="compare"
               class="claim-choice"
               role="table"
+              :lang="$i18n.locale"
               :aria-label="$t('Speed up')"
             >
               <span class="choice-cell choice-head"></span>
               <span class="choice-cell choice-head">{{ $t('Wait') }}</span>
-              <span class="choice-cell choice-head choice-now">{{ $t('Now') }}</span>
+              <span class="choice-cell choice-head choice-now">{{ $t('Faster') }}</span>
 
-              <span class="choice-cell choice-label">{{ $t('Ready in') }}</span>
-              <span class="choice-cell choice-value">{{ $t('~10-60 min') }}</span>
-              <span class="choice-cell choice-value choice-now">{{ $t('Right away') }}</span>
+              <span class="choice-cell choice-label">{{ $t('Available') }}</span>
+              <span class="choice-cell choice-value choice-timing">{{ standardAvailabilityLabel }}</span>
+              <span class="choice-cell choice-value choice-timing choice-now">{{ earlyAvailabilityLabel }}</span>
 
               <span class="choice-cell choice-label">{{ $t('Fee') }}</span>
               <span class="choice-cell choice-value deduct">{{ waitPrefix }}{{ formatAmount(waitQuote.feeSats) }}</span>
@@ -303,6 +299,10 @@
               :class="$q.dark.isActive ? 'details-dark' : 'details-light'"
             >
               <div class="fee-row">
+                <span class="fee-label">{{ $t('Available') }}</span>
+                <span class="fee-value">{{ earlyAvailabilityLabel }}</span>
+              </div>
+              <div class="fee-row">
                 <span class="fee-label">{{ $t('Deposit') }}</span>
                 <span class="fee-value">{{ formatAmount(claimingDeposit.amount || 0) }}</span>
               </div>
@@ -312,6 +312,10 @@
               </div>
             </div>
           </transition>
+
+          <p v-if="instantClassification && speedUpOpen" class="claim-timing-help" :class="$q.dark.isActive ? 'meta-dark' : 'meta-light'">
+            {{ $t('Confirmations are checks by the Bitcoin network. The wait can vary.') }}
+          </p>
 
           <div class="sheet-actions">
             <q-btn
@@ -324,7 +328,7 @@
               data-audit="deposit-add-now"
               @click="confirmInstantClaim"
             >
-              {{ $t('Add now') }}
+              {{ earlyConfirmationsRemaining === 0 ? $t('Add now') : $t('Speed up deposit') }}
               <template v-slot:loading>
                 <q-spinner size="18px" class="q-mr-sm" />
                 {{ $t('Adding') }}
@@ -376,7 +380,7 @@
               <span v-else>+{{ formatAmount(netClaimAmount) }}</span>
             </div>
             <div class="hero-label" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-7'">
-              {{ isLoadingQuote || !claimFeeQuote ? $t('Calculating fee...') : $t('will be added to your wallet') }}
+              {{ isLoadingQuote || !claimFeeQuote ? $t('Calculating the fee…') : $t('will be added to your wallet') }}
             </div>
           </div>
 
@@ -432,15 +436,18 @@ import { useBitcoinDepositsStore } from 'src/stores/bitcoinDeposits';
 import { formatAmount as formatAmountUtil } from 'src/utils/amountFormatting';
 import { shareContent } from 'src/utils/share';
 import { qrBlobFromRef } from 'src/utils/qrShare';
-import { truncateAddress } from 'src/utils/addressUtils';
+import PaymentCopyOption from './PaymentCopyOption.vue';
 import { getQrOptions } from 'src/utils/qrConfig';
 import { composeUnifiedBip21 } from 'src/utils/bip21';
 import { AUTO_CLAIM_THRESHOLDS } from 'src/stores/bitcoinPreferences';
+import { useChatRuntime } from 'src/composables/useChatRuntime.js';
+import { remainingDepositConfirmations } from 'src/utils/breezPayments.js';
 
 export default {
   name: 'L1BitcoinReceive',
 
   components: {
+    PaymentCopyOption,
     VueQrcode,
     ArkadeLogo
   },
@@ -478,7 +485,7 @@ export default {
     }
   },
 
-  emits: ['deposit-claimed', 'deposits-updated', 'request-amount', 'scan-withdraw'],
+  emits: ['deposit-claimed', 'deposits-updated', 'request-amount', 'scan-withdraw', 'request-money'],
 
   data() {
     return {
@@ -495,7 +502,7 @@ export default {
       showClaimDialog: false,
       claimingDeposit: null,
       claimWalletId: null,
-      // Instant (0-conf) offer for the sheet's confirming view:
+      // Instant or expedited offer for the sheet's confirming view:
       // a classification from classifyUnconfirmedDeposit with
       // category 'instant', or null when the SSP offered none.
       instantClassification: null,
@@ -517,7 +524,7 @@ export default {
 
   setup() {
     const walletStore = useWalletStore();
-    return { walletStore, bitcoinDepositsStore: useBitcoinDepositsStore() };
+    return { walletStore, bitcoinDepositsStore: useBitcoinDepositsStore(), chatAvailable: useChatRuntime().available };
   },
 
   computed: {
@@ -583,6 +590,24 @@ export default {
     /** Estimated wait figures carry the "~" the timing line already uses. */
     waitPrefix() {
       return this.waitQuote?.isEstimate ? '~' : '';
+    },
+
+    // The quote can know a newer depth than the explorer; polling can then
+    // advance beyond it. Neither changes the fee approval or claim request.
+    depositConfirmations() {
+      return Math.max(this.claimingDeposit?.confirmations || 0, this.instantClassification?.confirmations || 0);
+    },
+
+    earlyConfirmationsRemaining() {
+      return remainingDepositConfirmations(this.instantClassification?.plan?.confirmationsRequired, this.depositConfirmations);
+    },
+
+    earlyAvailabilityLabel() {
+      return this.depositAvailabilityLabel(this.earlyConfirmationsRemaining);
+    },
+
+    standardAvailabilityLabel() {
+      return this.depositAvailabilityLabel(remainingDepositConfirmations(this.waitQuote?.confirmationsRequired, this.depositConfirmations));
     },
 
     netClaimAmount() {
@@ -873,6 +898,13 @@ export default {
       }
     },
 
+    depositAvailabilityLabel(remaining) {
+      if (remaining === null) return this.$t('Timing varies');
+      if (remaining === 0) return this.$t('Available now');
+      if (remaining === 1) return this.$t('After 1 more confirmation');
+      return this.$t('After {count} more confirmations', { count: remaining });
+    },
+
     /** The pill gives way to the comparison, in place. */
     openSpeedUp() {
       this.speedUpOpen = true;
@@ -935,7 +967,7 @@ export default {
           await this.walletStore.refreshWalletData(walletId);
         }
         if (!current()) return;
-        this.$emit('deposit-claimed', { success: true, amount: classification.creditSats });
+        this.$emit('deposit-claimed', { success: true, amount: classification.creditSats, walletId, claimId: result?.claimId, settled: result?.settled });
         this.walletStore.signalDepositsRefresh(walletId);
         this.showClaimDialog = false;
         this.claimingDeposit = null;
@@ -1025,7 +1057,7 @@ export default {
           // Start polling for balance update
           this.startBalancePolling();
 
-          this.$emit('deposit-claimed', result);
+          this.$emit('deposit-claimed', { ...result, walletId });
           // Tell the parent banner to drop this deposit immediately so the
           // "Ready to claim" pill on the wallet home doesn't outlive the
           // sheet by 30 seconds.
@@ -1046,7 +1078,7 @@ export default {
         }
 
         if (!current()) return;
-        this.$emit('deposit-claimed', result);
+        this.$emit('deposit-claimed', { ...result, walletId });
         this.walletStore.signalDepositsRefresh(walletId);
         this.showClaimDialog = false;
 
@@ -1121,10 +1153,6 @@ export default {
       }
     },
 
-    truncateAddress(address) {
-      return truncateAddress(address);
-    },
-
     formatAmount(sats) {
       if (!sats && sats !== 0) return formatAmountUtil(0, this.walletStore.useBip177Format);
       return formatAmountUtil(sats, this.walletStore.useBip177Format);
@@ -1165,9 +1193,12 @@ export default {
       const leadAddress = this.leadWithLightningAddress;
       const qrBlob = await qrBlobFromRef(this.$refs.depositQr, {
         label: leadAddress ? this.lightningAddress : this.depositAddress,
+        title: leadAddress ? this.$t('Lightning address') : this.$t('Bitcoin address'),
+        hint: this.$t('Scan with any Bitcoin wallet'),
+        rails: leadAddress ? ['Lightning'] : [],
       });
       const result = await shareContent({
-        title: leadAddress ? this.$t('Lightning Address') : this.$t('Bitcoin Address'),
+        title: leadAddress ? this.$t('Lightning address') : this.$t('Bitcoin address'),
         text: leadAddress ? this.lightningAddress : this.qrValue,
         files: qrBlob ? [{ blob: qrBlob, name: leadAddress ? 'lightning-address.png' : 'bitcoin-address.png', mimeType: 'image/png' }] : undefined,
       });
@@ -1191,7 +1222,8 @@ export default {
       // Balance/amount issues
       if (errorLower.includes('exceeds available balance') ||
           errorLower.includes('insufficient') ||
-          errorLower.includes('not enough')) {
+          errorLower.includes('not enough') ||
+          errorLower.includes('too small to claim')) {
         return {
           title: this.$t('Not enough funds'),
           description: this.$t('The claim fee exceeds the deposit amount.')
@@ -1483,18 +1515,22 @@ export default {
 .cta-row {
   display: flex;
   justify-content: center;
-  gap: 20px;
+  gap: 8px;
   align-self: stretch;
   margin-top: 13px;
   padding-bottom: max(10px, var(--safe-bottom, 0px));
 }
 
+/* The actions share the row, so five (with Request) fit a 360px phone;
+   a label a little wider than its share runs into the gap, centred. */
 .cta {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 72px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  min-width: 56px;
   padding: 0;
   border: 0;
   background: none;
@@ -1526,11 +1562,18 @@ export default {
 .cta-accent-light:hover { background: rgba(247, 147, 26, 0.20); }
 .cta-accent-dark { background: rgba(247, 147, 26, 0.18); color: #FBBF77; }
 .cta-accent-dark:hover { background: rgba(247, 147, 26, 0.24); }
+/* Request closes the row in the chat's request green, a quiet counterpart
+   to Amount's warm accent at the other end. */
+.cta-request-light { background: rgba(5, 149, 115, 0.12); color: #0B7A55; }
+.cta-request-light:hover { background: rgba(5, 149, 115, 0.18); }
+.cta-request-dark { background: rgba(21, 222, 114, 0.14); color: #15DE72; }
+.cta-request-dark:hover { background: rgba(21, 222, 114, 0.2); }
 
 .cta-label {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: -0.005em;
+  white-space: nowrap;
 }
 
 .cta-label-light { color: rgba(0, 0, 0, 0.65); }
@@ -1543,29 +1586,6 @@ export default {
   min-width: 230px;
   padding: 4px 0;
 }
-
-.copy-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.copy-item span {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.copy-item small {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  opacity: 0.55;
-}
-
-
-
-
-
-
 
 /* ==========================================
    Pending Deposits — slim chip list. Each row is a single tap
@@ -1931,7 +1951,7 @@ export default {
 
 /* Two ways to add a confirming deposit, priced side by side. Shown only
    once Speed up is tapped. It sits directly on the sheet, no card: the
-   Now column's faint tint is the only surface, so the two columns never
+   Faster column's faint tint is the only surface, so the two columns never
    read as one list and the eye lands on the column the primary button
    acts on. */
 .claim-choice {
@@ -1939,7 +1959,7 @@ export default {
   padding: 6px 8px;
   border-radius: 12px;
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 0.8fr) repeat(2, minmax(0, 1fr));
   column-gap: 6px;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
@@ -1958,6 +1978,7 @@ export default {
 }
 .choice-label {
   opacity: 0.7;
+  padding-inline: 4px;
 }
 /* A price is one token: the "~" mark, the unit and the digits never
    break across lines, whatever the locale's grouping does to the width. */
@@ -1965,6 +1986,17 @@ export default {
   font-weight: 500;
   text-align: right;
   white-space: nowrap;
+}
+.choice-timing {
+  white-space: normal;
+  line-height: 1.4;
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+.claim-timing-help {
+  margin: 0 28px 16px;
+  font-size: 13px;
+  line-height: 1.5;
 }
 .choice-value.deduct {
   color: #FF6B6B;

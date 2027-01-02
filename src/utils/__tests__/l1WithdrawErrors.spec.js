@@ -66,6 +66,14 @@ test('precedence: insufficient beats the wallet family', () => {
   assert.equal(titleFor('wallet has insufficient balance'), 'Not enough funds');
 });
 
+test('an outcome the wallet named by its code reads as on every other payment', () => {
+  const error = Object.assign(new Error('Tree service error: Failed to select leaves after all retries'), { code: 'PAYMENT_BALANCE_NOT_READY' });
+  assert.deepEqual(describeL1WithdrawError(error, t), {
+    title: 'Wallet not ready',
+    description: "Some of your Bitcoin isn't ready to send yet. Nothing was sent. Try again in a few minutes.",
+  });
+});
+
 test('fallback: unknown errors and non-Errors stay generic', () => {
   assert.equal(titleFor('some opaque SDK failure'), 'Something went wrong');
   assert.equal(describeL1WithdrawError(null, t).title, 'Something went wrong');

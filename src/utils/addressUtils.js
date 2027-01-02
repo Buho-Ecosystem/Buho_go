@@ -8,8 +8,9 @@
  * call site should import from here.
  *
  * Identifier families:
- *   - Spark          — `sp1`, `tsp1`, `sprt1` (legacy) and
- *                      `spark1`, `sparkrt1`, `sparkt1`, `sparks1`, `sparkl1` (bech32m)
+ *   - Spark          — `spark1`, `sparkt1`, `sparks1`, `sparkrt1`, `sparkl1`
+ *                      and the legacy `sp1`, `spt1`, `sps1`, `sprt1`, `spl1`
+ *                      (bech32m; the list is the Spark decoder's, see SPARK_HRPS)
  *   - BOLT11 invoice — `lnbc` (mainnet), `lntb` (testnet), `lntbs` (signet),
  *                      `lnbcrt` (regtest)
  *   - BOLT12 offer   — `lno1…` (recognized so unsupported offers receive a
@@ -18,6 +19,7 @@
  *                      (`lnurlp://`, `lnurlw://`, `lnurlc://`, `keyauth://`)
  *   - Bitcoin on-chain — mainnet `bc1…` / `1…` / `3…`,
  *                        testnet  `tb1…` / `m…` / `n…` / `2…`
+ *   - Silent payment — `sp1…`, paid on-chain (see silentPayment.js)
  *
  * Identifier casing: BOLT11, LNURL bech32, and Spark addresses are all
  * case-insensitive per their respective specs; we lowercase before matching.
@@ -25,21 +27,24 @@
  * them as-is, and the regex uses the `/i` flag only for the bech32 arms.
  */
 
-import { bech32, bech32m } from 'bech32';
+import { bech32 } from 'bech32';
 import { extractLnFallbackParam } from './bip21.js';
 import { BOLT12_OFFER_HRP as BOLT12_OFFER_HRP_VALUE, isValidBolt12Offer } from './bolt12.js';
+import { isSilentPaymentAddress, payableSilentPaymentAddress } from './silentPayment.js';
+import { SPARK_HRPS } from './sparkPayment.js';
+
+export { isSilentPaymentAddress, payableSilentPaymentAddress };
 
 // ----------------------------------------------------------------------------
 // Constants — exported so other modules can reuse them without re-typing
 // ----------------------------------------------------------------------------
 
-/** @readonly */
-export const SPARK_PREFIXES = Object.freeze([
-  // New Bech32m format
-  'spark1', 'sparkrt1', 'sparkt1', 'sparks1', 'sparkl1',
-  // Legacy format
-  'sp1', 'tsp1', 'sprt1',
-]);
+/**
+ * Spark prefixes, one per human-readable part the Spark decoder knows.
+ * `tsp1` is not one of them: it is the testnet silent payment prefix.
+ * @readonly
+ */
+export const SPARK_PREFIXES = Object.freeze(SPARK_HRPS.map((hrp) => `${hrp}1`));
 
 /**
  * Arkade (Ark L2) address prefixes. Bech32m, case-insensitive.
@@ -120,6 +125,12 @@ export function stripWrapperScheme(value) {
   const trimmed = value.trim();
   const lower = trimmed.toLowerCase();
 
+  // Accept an explicit Spark wrapper only around a native payment code.
+  if (lower.startsWith('spark:')) {
+    const code = trimmed.slice('spark:'.length).trim();
+    if (isSparkAddress(code) && !/[?#/]/.test(code)) return code;
+  }
+
   // `lightning:` is always opaque (no `lightning://` form exists) — unwrap it.
   if (lower.startsWith('lightning:')) {
     return trimmed.slice('lightning:'.length).trim();
@@ -134,43 +145,9 @@ export function stripWrapperScheme(value) {
 }
 
 /**
- * True if the input is a BIP-352 Silent Payment address.
- *
- * These share Spark's legacy `sp1` / `tsp1` prefixes (both are bech32m
- * with the `sp` / `tsp` HRP), so the prefix alone cannot tell them
- * apart - the payload can. A silent payment address carries a version
- * word plus a 66-byte payload (33-byte scan key + 33-byte spend key;
- * future versions may only grow it), while a legacy Spark address is a
- * bare 33-byte public key. We decode and check, so a checksum-valid
- * silent payment address is recognized and a Spark address never is.
- *
- * Recognition only: no rail in the app can pay these yet (deriving the
- * one-time output needs BIP-352 sender support the SDKs don't offer),
- * but naming the format beats a misleading "cannot be read" error.
- *
- * @param {unknown} address
- * @returns {boolean}
- */
-export function isSilentPaymentAddress(address) {
-  const lower = norm(address);
-  if (!lower.startsWith('sp1') && !lower.startsWith('tsp1')) return false;
-  try {
-    const { prefix, words } = bech32m.decode(lower, 1023);
-    if (prefix !== 'sp' && prefix !== 'tsp') return false;
-    const version = words[0];
-    if (version === 31) return false; // forbidden by the BIP
-    const payload = bech32m.fromWords(words.slice(1));
-    if (version === 0) return payload.length === 66;
-    return version >= 1 && version <= 30 && payload.length >= 66;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * True if the input looks like a Spark address (any supported prefix).
- * A valid Silent Payment address is excluded despite sharing the legacy
- * `sp1`/`tsp1` prefixes - see isSilentPaymentAddress.
+ * A silent payment address is excluded despite sharing the legacy `sp1`
+ * prefix (see silentPayment.js).
  * @param {unknown} address
  * @returns {boolean}
  */
@@ -202,16 +179,17 @@ export function isArkadeAddress(address) {
  * on-chain address and `lightning=` invoice (see composeUnifiedBip21 in
  * bip21.js). A payer whose wallet speaks one of those rails natively can
  * settle over it at zero / near-zero fee instead of paying the Lightning
- * route. Values that do not look like an address of the right family are
- * dropped — a stray param must never hijack the destination, only offer a
- * cheaper road to it.
+ * route. An `sp=` param is a silent payment address: a payer who can pay it
+ * takes it over the plain address next to it. Values that do not look like
+ * an address of the right family are dropped — a stray param must never
+ * hijack the destination, only offer a better road to it.
  *
  * Lives here (not bip21.js) because the address validators are this
  * module's single source of truth, and bip21.js must stay import-free of
  * us — addressUtils already imports extractLnFallbackParam from there.
  *
  * @param {{ params?: Record<string, string> } | null} parsed - parseBip21() result
- * @returns {{ spark: string|null, ark: string|null }}
+ * @returns {{ spark: string|null, ark: string|null, silentPayment: string|null }}
  */
 export function nativeRailsFromBip21(parsed) {
   const params = parsed?.params || {};
@@ -220,6 +198,7 @@ export function nativeRailsFromBip21(parsed) {
   return {
     spark: spark && isSparkAddress(spark) ? spark : null,
     ark: ark && isArkadeAddress(ark) ? ark : null,
+    silentPayment: payableSilentPaymentAddress(params.sp) || null,
   };
 }
 
@@ -286,7 +265,8 @@ export function isLnurl(lnurl) {
 
 /** LNURL bech32 strings are long; the library's default limit is for addresses. */
 const LNURL_BECH32_LIMIT = 16384;
-const ONION_HOST_RE = /^(?:[a-z2-7]{16}|[a-z2-7]{56})\.onion$/i;
+/** A Tor v2 or v3 onion host: the only host an LNURL may reach over plain http (LUD-01). */
+export const ONION_HOST_RE = /^(?:[a-z2-7]{16}|[a-z2-7]{56})\.onion$/i;
 
 /**
  * Decode any LNURL carrier to the service URL it names, or null.
@@ -391,6 +371,17 @@ export function isBitcoinAddress(address) {
     BITCOIN_BASE58_MAINNET.test(trimmed) ||
     BITCOIN_BASE58_TESTNET.test(trimmed)
   );
+}
+
+/**
+ * The kind of an address that is paid on the Bitcoin network, in the words
+ * the address book and walletCapabilities use. A silent payment address is a
+ * kind of its own: not every wallet that pays Bitcoin addresses can pay it.
+ * @param {unknown} address
+ * @returns {'silent_payment'|'bitcoin'}
+ */
+export function onchainAddressType(address) {
+  return isSilentPaymentAddress(address) ? 'silent_payment' : 'bitcoin';
 }
 
 /**

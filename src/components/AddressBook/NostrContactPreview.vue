@@ -49,12 +49,12 @@
          contact can still be saved and becomes payable after a refresh. -->
     <div class="preview-pay-row">
       <div v-if="lud16" class="preview-pay-chip preview-pay-chip--ok">
-        <Icon icon="tabler:bolt" width="13" height="13" />
+        <PaymentMark address-type="lightning" :size="12" />
         <span class="preview-pay-value">{{ lud16 }}</span>
       </div>
       <div v-else class="preview-pay-chip preview-pay-chip--missing">
-        <Icon icon="tabler:bolt-off" width="13" height="13" />
-        <span class="preview-pay-value">{{ $t('No Lightning address yet') }}</span>
+        <Icon icon="tabler:hourglass-empty" width="13" height="13" />
+        <span class="preview-pay-value">{{ $t('No payment address yet') }}</span>
       </div>
     </div>
 
@@ -90,7 +90,7 @@
 
       <template v-else>
         <div class="preview-status preview-status--muted">
-          {{ $t('No Lightning address yet, so you cannot pay them. Saving them now means you can the moment they add one.') }}
+          {{ $t('No payment address yet, so you cannot pay them. Saving them now means you can the moment they add one.') }}
         </div>
         <button
           type="button"
@@ -136,12 +136,13 @@
  */
 import ContactAvatar from './ContactAvatar.vue';
 import NostrAddress from '../identity/NostrAddress.vue';
+import PaymentMark from '../PaymentMark.vue';
 import { formatUsername } from '../../services/nip05';
 
 export default {
   name: 'NostrContactPreview',
 
-  components: { ContactAvatar, NostrAddress },
+  components: { ContactAvatar, NostrAddress, PaymentMark },
 
   props: {
     /** 64-char lowercase hex. */

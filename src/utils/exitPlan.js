@@ -92,19 +92,18 @@ export function estimateDate(blocksLeft, now = Date.now()) {
 
 /**
  * The honest triage line from a quote: what can leave, what it costs, what is
- * abandoned as dust, and what arrives after the sweep pays its own fee.
+ * abandoned as dust, and what arrives once the last transactions have paid
+ * their own fees. The fee money asked for holds a small reserve; it comes back
+ * on top and is not promised here.
  */
 export function triageFromQuote(quote, balanceSat = 0) {
   const recoverableSat = Number(quote?.recoverableValueSat || 0);
-  const totalFeeSat = Number(quote?.totalFeeSat || 0);
-  const fundingSat = Number(quote?.singleUtxoFundingSat || 0);
-  const sweepFeeSat = Math.max(0, totalFeeSat - fundingSat);
   return {
     recoverableSat,
-    feeSat: totalFeeSat,
-    fundingSat,
+    feeSat: Number(quote?.totalFeeSat || 0),
+    fundingSat: Number(quote?.singleUtxoFundingSat || 0),
     notWorthSat: Math.max(0, Number(balanceSat || 0) - recoverableSat),
-    arrivesSat: Math.max(0, recoverableSat - sweepFeeSat),
+    arrivesSat: Math.max(0, recoverableSat - Number(quote?.fromAmountSat || 0)),
     leafCount: Array.isArray(quote?.leaves) ? quote.leaves.length : 0,
   };
 }

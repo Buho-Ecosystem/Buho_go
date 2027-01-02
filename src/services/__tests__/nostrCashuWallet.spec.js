@@ -1,11 +1,15 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import { Amount } from '@cashu/cashu-ts';
 import {
   createTokenDeleteEvent,
   createTokenEvent,
   createWalletEvent,
+  finalizeEvent,
   getPublicKey,
+  nip44,
   parseTokenEvent,
+  TOKEN_KIND,
 } from 'nostr-core';
 import {
   fetchNip60WalletState,
@@ -25,6 +29,15 @@ function proof(amount, suffix) {
     secret: `secret-${suffix}`,
     C: `point-${suffix}`,
   };
+}
+
+/**
+ * A backup as the Social Bucket once wrote it: its proofs were cashu-ts
+ * Amounts, and JSON turns an Amount into "8". createTokenEvent no longer can.
+ */
+function oldTextBackup(token, secret = SECRET) {
+  const key = nip44.getConversationKey(secret, getPublicKey(secret));
+  return finalizeEvent({ kind: TOKEN_KIND, created_at: 1_760_000_000, tags: [], content: nip44.encrypt(JSON.stringify(token), key) }, secret);
 }
 
 function queryPool(events) {
@@ -149,4 +162,71 @@ test('a rejected replacement never deletes the last recoverable token event', as
   assert.equal(result.ok, false);
   assert.equal(result.reason, 'TOKEN_PUBLISH_FAILED');
   assert.equal(publishedKinds.includes(5), false, 'old state remains intact');
+});
+
+test('a backup written with text amounts is read back as numbers', async () => {
+  const textEvent = oldTextBackup({ mint: MINT, proofs: [proof('8', 'text')] });
+
+  const state = await fetchNip60WalletState({
+    secretKey: SECRET,
+    pubkey: PUBKEY,
+    pool: queryPool([textEvent]),
+    relays: ['wss://relay.example'],
+  });
+
+  assert.deepEqual(state.tokensByMint, [{
+    mint: MINT,
+    proofs: [proof(8, 'text')],
+    eventIds: [textEvent.id],
+  }]);
+});
+
+test('a token event that is not ours to read stays unread', async () => {
+  const foreign = oldTextBackup({ mint: MINT, proofs: [proof('8', 'foreign')] }, OTHER_SECRET);
+  const broken = oldTextBackup({ mint: MINT, proofs: [{ id: 'k', amount: '8', secret: 's' }] });
+  const noMint = oldTextBackup({ mint: '', proofs: [proof('8', 'no-mint')] });
+
+  const state = await fetchNip60WalletState({
+    secretKey: SECRET,
+    pubkey: PUBKEY,
+    pool: queryPool([foreign, broken, noMint]),
+    relays: ['wss://relay.example'],
+  });
+
+  assert.deepEqual(state.tokensByMint, []);
+});
+
+test('cashu-ts Amount proofs are published with number amounts', async () => {
+  const published = [];
+  const pool = {
+    async ensureRelay() {
+      return { async publish(event) { published.push(event); } };
+    },
+  };
+
+  const result = await publishNip60WalletState({
+    secretKey: SECRET,
+    mint: MINT,
+    proofs: [proof(Amount.from(16), 'amount')],
+    pool,
+    relays: ['wss://relay.example'],
+  });
+
+  const tokenEvent = published.find((event) => event.id === result.tokenEventId);
+  // The standard reader, as any NIP-60 wallet would read it.
+  assert.deepEqual(parseTokenEvent(tokenEvent, SECRET).proofs, [proof(16, 'amount')]);
+});
+
+test('a snapshot that would leave a proof out is never published', async () => {
+  const published = [];
+  const pool = { async ensureRelay() { return { async publish(event) { published.push(event); } }; } };
+  await assert.rejects(publishNip60WalletState({
+    secretKey: SECRET,
+    mint: MINT,
+    proofs: [{ ...proof(8, 'broken'), C: null }],
+    previousTokenEventIds: ['a'.repeat(64)],
+    pool,
+    relays: ['wss://relay.example'],
+  }), TypeError);
+  assert.deepEqual(published, [], 'no deletion of the earlier backup either');
 });

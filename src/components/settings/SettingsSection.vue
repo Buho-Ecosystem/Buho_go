@@ -11,6 +11,9 @@
     into a clickable row with a chevron and animates the card body
     open/closed. Defaults to expanded; pass `:default-expanded="false"`
     for sections that should start collapsed (e.g. Advanced).
+
+    The `footer` slot is a short explanation under the card, the way a
+    grouped list explains its last setting, in place of an info button.
   -->
   <section class="settings-section">
     <header
@@ -32,12 +35,16 @@
         icon="tabler:chevron-down"
         class="settings-section-chevron"
         :class="{ 'settings-section-chevron-expanded': expanded }"
-        aria-hidden="true"
       />
     </header>
     <q-slide-transition>
-      <div v-show="!collapsible || expanded" class="settings-section-card">
-        <slot />
+      <div v-show="!collapsible || expanded">
+        <div class="settings-section-card">
+          <slot />
+        </div>
+        <p v-if="$slots.footer" class="settings-section-footer">
+          <slot name="footer" />
+        </p>
       </div>
     </q-slide-transition>
   </section>
@@ -93,7 +100,7 @@ export default {
   font-weight: 600;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   padding: 0 18px 8px;
 }
 
@@ -129,6 +136,14 @@ export default {
   transform: rotate(180deg);
 }
 
+.settings-section-footer {
+  margin: 8px 18px 0;
+  font-family: 'Manrope', sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
 .settings-section-card {
   background: var(--bg-card);
   border: 1px solid var(--border-card);
@@ -144,11 +159,20 @@ export default {
   another clickable row.
 
   A row that is the literal last child of the card draws no
-  border (clean bottom edge). A row followed by a non-row
-  helper still draws its border — that's the right read,
-  because there is more content directly below it.
+  divider (clean bottom edge). A row followed by a non-row
+  helper still draws its divider, because there is more content
+  directly below it. The divider starts where the row's text
+  starts (the row sets --settings-row-inset), so the icon column
+  stays unbroken, as in grouped lists.
 */
-.settings-section-card > :deep(.settings-row):not(:last-child) {
-  border-bottom: 1px solid var(--border-card);
+.settings-section-card > :deep(.settings-row:not(:last-child)::after) {
+  content: '';
+  position: absolute;
+  left: var(--settings-row-inset, 0px);
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--border-card);
+  pointer-events: none;
 }
 </style>

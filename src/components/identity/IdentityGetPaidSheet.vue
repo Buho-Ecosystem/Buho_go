@@ -51,12 +51,12 @@
                 <Icon icon="tabler:arrow-down-left" width="17" height="17" />
               </span>
               <span class="pay-row-copy">
-                <strong>{{ $t('Payment Received') }}</strong>
+                <strong>{{ $t('Payment received') }}</strong>
                 <small>
                   {{ latestIncoming.walletName }}<template v-if="relativeIncomingTime"> · {{ relativeIncomingTime }}</template>
                 </small>
               </span>
-              <span class="pay-recent-amount">+{{ formatSats(latestIncoming.amountSats) }} {{ $t('sats') }}</span>
+              <span class="pay-recent-amount">{{ formatSats(latestIncoming.amountSats, '+') }}</span>
               <Icon icon="tabler:chevron-right" width="17" height="17" class="pay-row-chevron" />
             </template>
             <template v-else>
@@ -86,7 +86,7 @@
             <div class="pay-row pay-row--address">
               <span class="pay-row-icon"><Icon icon="tabler:wallet" width="17" height="17" /></span>
               <span class="pay-row-copy">
-                <small>{{ $t('Lightning address') }}</small>
+                <small>{{ $t('Payment address') }}</small>
                 <strong class="pay-address">{{ payAddressShown }}</strong>
               </span>
               <span class="pay-row-actions">
@@ -109,16 +109,59 @@
           <p class="pay-row-foot">{{ addressFooter }}</p>
         </template>
 
-        <div v-else class="pay-empty">
-          <span class="pay-empty-mark"><q-spinner size="24px" /></span>
-          <h2 class="pay-empty-title">{{ $t('Setting up your address') }}</h2>
+        <!-- No address yet. An identity made here gets one on its own; one
+             brought from another app has its profile read first, then is
+             offered one: BuhoGO never sets it by itself. -->
+        <div v-else-if="emptyState === 'offer'" class="pay-empty">
+          <span class="pay-empty-mark"><Icon icon="tabler:wallet" width="24" height="24" /></span>
+          <h2 class="pay-empty-title">{{ $t('No address yet') }}</h2>
+          <p class="pay-empty-body">{{ $t('Choose where payments to your name arrive.') }}</p>
+          <div class="pay-empty-actions">
+            <button
+              v-if="defaultAddress"
+              type="button"
+              class="pay-share"
+              :disabled="profile.isPublishing"
+              @click="acceptOffer"
+            >
+              <Icon icon="tabler:arrow-down-left" width="16" height="16" />
+              {{ $t('Receive in {wallet}', { wallet: defaultWalletName }) }}
+            </button>
+            <button type="button" class="pay-share" :class="{ 'pay-share--quiet': defaultAddress }" @click="openEditor">
+              <Icon icon="tabler:plus" width="16" height="16" />
+              {{ $t('Use my own address instead') }}
+            </button>
+          </div>
+        </div>
+
+        <div v-else-if="emptyState === 'unreachable'" class="pay-empty">
+          <span class="pay-empty-mark"><Icon icon="tabler:cloud-off" width="24" height="24" /></span>
+          <h2 class="pay-empty-title">{{ $t("Couldn't check your profile") }}</h2>
           <p class="pay-empty-body">
-            {{ $t('BuhoGO is giving your name somewhere to receive. This needs a connection and finishes on its own.') }}
+            {{ $t('BuhoGO reads the profile you already have before it changes anything. Check your connection and try again.') }}
           </p>
-          <button type="button" class="pay-share" @click="openEditor">
-            <Icon icon="tabler:plus" width="16" height="16" />
-            {{ $t('Use my own address instead') }}
+          <button type="button" class="pay-share" @click="checkProfile">
+            <Icon icon="tabler:refresh" width="16" height="16" />
+            {{ $t('Try again') }}
           </button>
+        </div>
+
+        <div v-else class="pay-empty" aria-live="polite">
+          <span class="pay-empty-mark"><q-spinner size="24px" /></span>
+          <template v-if="emptyState === 'checking'">
+            <h2 class="pay-empty-title">{{ $t('Checking your profile') }}</h2>
+            <p class="pay-empty-body">{{ $t('BuhoGO reads the profile you already have before it changes anything.') }}</p>
+          </template>
+          <template v-else>
+            <h2 class="pay-empty-title">{{ $t('Setting up your address') }}</h2>
+            <p class="pay-empty-body">
+              {{ $t('BuhoGO is giving your name somewhere to receive. This needs a connection and finishes on its own.') }}
+            </p>
+            <button type="button" class="pay-share" @click="openEditor">
+              <Icon icon="tabler:plus" width="16" height="16" />
+              {{ $t('Use my own address instead') }}
+            </button>
+          </template>
         </div>
       </div>
     </q-card>
@@ -164,11 +207,11 @@
 
         <div class="own-address-actions">
           <button
-            v-if="!usingDefault"
+            v-if="!usingDefault && defaultAddress"
             type="button"
             class="own-address-reset"
             :disabled="profile.isPublishing"
-            @click="clearAddress"
+            @click="useDefaultAddress"
           >
             {{ $t('Use my BuhoGO address') }}
           </button>
@@ -207,13 +250,13 @@
         <div class="payment-week-head">
           <div>
             <strong>{{ $t('Last 7 days') }}</strong>
-            <p>{{ $t("Received through your profile's Lightning address.") }}</p>
+            <p>{{ $t('Received through your payment address.') }}</p>
           </div>
-          <span>{{ formatSats(weeklyIncomingTotal) }} {{ $t('sats') }}</span>
+          <span>{{ formatSats(weeklyIncomingTotal) }}</span>
         </div>
 
         <div class="payment-address-band">
-          <span>{{ $t('Lightning address') }}</span>
+          <span>{{ $t('Payment address') }}</span>
           <strong>{{ payAddress }}</strong>
         </div>
 
@@ -225,7 +268,7 @@
               <small>{{ formatIncomingDate(tx) }}</small>
               <small v-if="incomingMemoFor(tx)" class="payment-list-memo">{{ incomingMemoFor(tx) }}</small>
             </span>
-            <strong class="payment-list-amount">+{{ formatSats(tx.amountSats) }} {{ $t('sats') }}</strong>
+            <strong class="payment-list-amount">{{ formatSats(tx.amountSats, '+') }}</strong>
           </article>
         </div>
       </div>
@@ -247,6 +290,9 @@ import { buildProfileLink } from '../../utils/profileLink.js';
 import { getQrOptionsWithSize } from '../../utils/qrConfig.js';
 import { shareContent } from '../../utils/share.js';
 import { isLightningAddress } from '../../utils/addressUtils.js';
+import { missingAddressState } from '../../utils/profilePaymentAddress.js';
+import { getTxMessage } from '../../utils/txMessage.js';
+import { formatAmountWithPrefix } from '../../utils/amountFormatting.js';
 
 export default {
   name: 'IdentityGetPaidSheet',
@@ -285,6 +331,8 @@ export default {
       _copyTimer: null,
       _incomingToken: 0,
       _preparing: false,
+      checkingProfile: false,
+      profileUnreachable: false,
     };
   },
 
@@ -348,6 +396,33 @@ export default {
       return isNpubCashAddress(this.payAddress);
     },
 
+    /**
+     * The address BuhoGO would give this identity: the oldest Spark wallet's,
+     * else the Social Bucket, which needs the secret key on this phone (it
+     * signs for the bucket), so a signer-app identity has none to offer.
+     */
+    defaultAddress() {
+      return this.walletStore.preferredProfileLightningAddress
+        || (this.identity.identityCapabilities.rawKey ? npubCashAddress(this.identity.nostrNpub) : null);
+    },
+
+    /** Where the default address lands, named for the offer. */
+    defaultWalletName() {
+      const address = String(this.defaultAddress || '').toLowerCase();
+      const wallet = this.walletStore.wallets.find((w) => this.walletStore.sparkLightningAddressOf(w) === address);
+      return wallet ? (wallet.name || this.$t('Wallet')) : this.$t('Social Bucket');
+    },
+
+    /** What the sheet says while there is no address (missingAddressState). */
+    emptyState() {
+      return missingAddressState({
+        imported: Boolean(this.identity.activeExternalId),
+        profileChecked: this.profile.remoteChecked,
+        unreachable: this.profileUnreachable,
+        checking: this.checkingProfile,
+      });
+    },
+
     /** The Spark wallet this address belongs to, when it is one of ours. */
     ownWallet() {
       const address = this.payAddress.trim().toLowerCase();
@@ -375,7 +450,7 @@ export default {
      */
     addressFooter() {
       if (this.usingOwnWallet) {
-        return this.$t('Payments to your name land in your {name} wallet.', {
+        return this.$t('Payments to your name land in {name}.', {
           name: this.ownWallet.name || this.$t('Wallet'),
         });
       }
@@ -387,7 +462,7 @@ export default {
     bucketCaption() {
       if (this.bucket.isSyncing && !this.bucket.hasBalance) return this.$t('Checking');
       if (!this.bucket.hasBalance) return this.$t('Nothing waiting');
-      return this.$t('{n} sats waiting', { n: this.formatSats(this.bucket.balanceSats) });
+      return this.$t('{n} waiting', { n: this.formatSats(this.bucket.balanceSats) });
     },
 
     bucketFooter() {
@@ -459,13 +534,15 @@ export default {
   },
 
   methods: {
-    formatSats(n) {
-      return new Intl.NumberFormat().format(Math.max(0, Math.floor(n || 0)));
+    /** An amount with its unit, as Settings writes it: "₿ 1,234" or "1,234 sats". */
+    formatSats(n, sign = '') {
+      return formatAmountWithPrefix(Math.max(0, Math.floor(Number(n) || 0)), this.walletStore.useBip177Format !== false, sign);
     },
 
     async prepareSheet() {
       if (this._preparing) return;
       this._preparing = true;
+      this.profileUnreachable = false;
       try {
         await this.identity.hydrate();
         await Promise.all([
@@ -477,14 +554,14 @@ export default {
         // Adopting the address is a boot step, but the sheet may open in the
         // few seconds before it finishes, or after it failed while offline.
         // Same default chain as the boot: Spark wallet first, bucket after.
-        if (!this.payAddress && this.identity.nostrNpub) {
-          const address = this.walletStore.preferredProfileLightningAddress
-            || npubCashAddress(this.identity.nostrNpub);
-          if (address) {
-            this.profile.adoptDefaultPaymentAddress(address, {
-              isReplaceable: isNpubCashAddress,
-            });
-          }
+        // Never for an identity from another app: its profile is its own,
+        // read first and then offered an address (emptyState).
+        if (this.identity.activeExternalId) {
+          if (!this.profile.remoteChecked) this.checkProfile();
+        } else if (!this.payAddress && this.defaultAddress) {
+          this.profile.adoptDefaultPaymentAddress(this.defaultAddress, {
+            isReplaceable: isNpubCashAddress,
+          });
         }
 
         await Promise.allSettled([
@@ -600,21 +677,7 @@ export default {
 
     /** The wallet's advertised address, used only to attribute a receipt. */
     walletLightningAddress(wallet) {
-      const spark = this.walletStore.sparkLightningAddressOf(wallet);
-      if (spark) return spark;
-
-      const stored = String(wallet?.metadata?.lud16 || '').trim().toLowerCase();
-      if (isLightningAddress(stored)) return stored;
-
-      const nwcUrl = wallet?.nwcUrl || wallet?.connectionData?.nwcUrl;
-      if (!nwcUrl) return '';
-      try {
-        const parsed = new URL(String(nwcUrl).replace('nostr+walletconnect://', 'http://'));
-        const value = String(parsed.searchParams.get('lud16') || '').trim().toLowerCase();
-        return isLightningAddress(value) ? value : '';
-      } catch {
-        return '';
-      }
+      return (this.walletStore.lightningAddressOf(wallet) || '').toLowerCase();
     },
 
     formatIncomingDate(tx) {
@@ -633,7 +696,7 @@ export default {
     },
 
     incomingMemoFor(tx) {
-      return String(tx?.comment || tx?.description || '').trim();
+      return getTxMessage(tx);
     },
 
     async copy(value, which) {
@@ -695,10 +758,30 @@ export default {
     },
 
     /** Back to the default chain: Spark wallet first, bucket after. */
-    async clearAddress() {
-      const address = this.walletStore.preferredProfileLightningAddress
-        || npubCashAddress(this.identity.nostrNpub);
-      await this.persist(address, this.$t('Payments come back to BuhoGO'));
+    /** "Use my BuhoGO address": back from a typed address to the default. */
+    async useDefaultAddress() {
+      await this.persist(this.defaultAddress, this.$t('Payments come back to BuhoGO'));
+    },
+
+    /** The offer, taken: a first address, so nothing "comes back". */
+    async acceptOffer() {
+      await this.persist(this.defaultAddress, this.$t('Saved'));
+    },
+
+    /** Read the published profile of an identity from another app. */
+    async checkProfile() {
+      if (this.checkingProfile) return;
+      this.checkingProfile = true;
+      try {
+        await this.profile.recoverFromNostr({ identityStore: this.identity });
+        // Not read for any reason (no relay answered, an edit or a switch
+        // crossed the read): Try again, rather than a spinner that waits.
+        this.profileUnreachable = !this.profile.remoteChecked;
+      } catch {
+        this.profileUnreachable = true;
+      } finally {
+        this.checkingProfile = false;
+      }
     },
 
     /**
@@ -984,6 +1067,10 @@ button.pay-row { cursor: pointer; }
 }
 .pay-empty-title { margin: 0 0 6px; color: var(--text-primary); font-size: 19px; }
 .pay-empty-body { margin: 0 auto 13px; max-width: 340px; color: var(--text-secondary); font-size: 14px; line-height: 1.5; }
+.pay-empty-actions { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+/* The offer's second choice: one filled button per screen. */
+.get-paid-sheet .pay-share--quiet,
+.get-paid-sheet.card_dark_style .pay-share--quiet { background: var(--bg-input); color: var(--text-primary); }
 
 .payment-detail-sheet {
   width: 100%;

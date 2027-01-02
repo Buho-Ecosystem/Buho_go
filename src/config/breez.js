@@ -14,6 +14,9 @@
  * Breez API key, injected at build time and mandatory for mainnet — the
  * SDK refuses to build without one. Local dev: put
  * VITE_BREEZ_API_KEY=... into an untracked .env.local.
+ *
+ * It also names the Breez partner account of this build, and with it any
+ * partner fee: that is set for the account, never here (docs/BREEZ_SDK.md).
  */
 export const BREEZ_API_KEY = String(import.meta.env?.VITE_BREEZ_API_KEY || '').trim();
 

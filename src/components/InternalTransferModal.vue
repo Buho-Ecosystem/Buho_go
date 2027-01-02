@@ -14,7 +14,7 @@
       <header class="modal-header">
         <div class="header-left">
           <Icon icon="tabler:arrows-exchange" width="22" height="22" class="header-icon" />
-          <h2 class="header-title">{{ $t('Transfer Funds') }}</h2>
+          <h2 class="header-title">{{ $t('Transfer funds') }}</h2>
         </div>
         <q-btn flat round dense class="close-btn" @click="close">
           <Icon icon="tabler:x" width="20" height="20" />
@@ -38,7 +38,7 @@
         <section v-if="state.currentStep === 1" class="step-panel">
           <div v-if="state.isReconnecting" class="banner banner--info">
             <q-spinner-dots size="14px" />
-            <span>{{ $t('Connecting wallets...') }}</span>
+            <span>{{ $t('Connecting wallets…') }}</span>
           </div>
 
           <div class="field">
@@ -114,16 +114,17 @@
               placeholder="0"
               @input="onAmountInput"
             />
-            <span class="amount-unit">sats</span>
+            <span class="amount-unit">{{ bitcoinUnit }}</span>
           </div>
           <p class="hint">{{ $t('Available') }}: {{ fmt(state.fromWallet?.balance || 0) }}</p>
           <div class="quick-row">
-            <button v-for="p in [25, 50, 75]" :key="p" type="button" class="quick-chip" @click="setPercent(p)">{{ p }}%</button>
-            <button type="button" class="quick-chip quick-chip--max" @click="setMax">Max</button>
+            <button v-for="p in [25, 50, 75]" :key="p" type="button" class="quick-chip" @click="setPercent(p)">{{ formatPercent(p) }}</button>
+            <button type="button" class="quick-chip quick-chip--max" @click="setMax">{{ $t('Max') }}</button>
           </div>
-          <p v-if="state.isMaxAmount" class="fee-hint">
+          <!-- "Max" says what it keeps back, as a figure. -->
+          <p v-if="maxKeptText" class="fee-hint">
             <Icon icon="tabler:info-circle" width="12" height="12" />
-            {{ $t('Small buffer reserved for network fees. If transfer fails, try lowering the amount.') }}
+            {{ maxKeptText }}
           </p>
           <div v-if="state.amountError" class="banner banner--error">
             <Icon icon="tabler:alert-circle" width="14" height="14" />
@@ -133,7 +134,7 @@
 
         <!-- Step 3: Confirm -->
         <section v-else-if="state.currentStep === 3 && !state.transferComplete" class="step-panel step-panel--center">
-          <div class="confirm-amount">{{ fmt(parseInt(state.amount)) }}</div>
+          <div class="confirm-amount">{{ fmt(amountSats() || 0) }}</div>
           <div class="confirm-flow">
             <div class="confirm-wallet">
               <WalletAvatar :type="state.fromWallet?.type" :wallet-id="state.fromWallet?.id" size="sm" />
@@ -149,7 +150,22 @@
               <span>{{ state.toWallet?.name }}</span>
             </div>
           </div>
-          <p class="note">{{ transferNote }}</p>
+          <!-- What the transfer can cost, said before it is confirmed, in the
+               payment review's words: a limit the send is held to ("Up to"),
+               "Free", or one line where the wallet cannot tell beforehand. -->
+          <div class="cost-rows">
+            <div class="cost-row">
+              <template v-if="transferCost.feeText">
+                <span>{{ $t('Network fee') }}</span>
+                <span>{{ transferCost.feeText }}</span>
+              </template>
+              <span v-else role="status">{{ transferCost.feeNote }}</span>
+            </div>
+            <div class="cost-row cost-row--total">
+              <span>{{ $t('Total') }}</span>
+              <strong>{{ transferCost.totalText }}</strong>
+            </div>
+          </div>
         </section>
 
         <!--
@@ -163,8 +179,10 @@
         -->
         <section v-if="state.transferComplete" class="step-panel step-panel--center transfer-success">
           <SuccessCheckmark :animate="state.transferComplete" accent="green" />
-          <div class="success-label">{{ $t('Transfer Complete') }}</div>
-          <div class="success-amount">{{ fmt(parseInt(state.amount)) }}</div>
+          <div class="success-label">{{ $t('Transfer complete') }}</div>
+          <!-- What was moved, and what it cost when the paying wallet reports it. -->
+          <div class="success-amount">{{ fmt(state.movedSats) }}</div>
+          <div v-if="state.feePaidSats > 0" class="success-route">{{ $t('Network fee') }} · {{ fmt(state.feePaidSats) }}</div>
           <div class="success-route">{{ state.fromWallet?.name }} → {{ state.toWallet?.name }}</div>
         </section>
 
@@ -174,8 +192,8 @@
       <footer v-if="state.transferComplete" class="modal-footer completion-actions">
         <q-btn v-if="detailsRoute" :to="detailsRoute" unelevated no-caps
           class="completion-button completion-button--details" :loading="openingDetails"
-          :aria-label="$t('Transaction Details')" @click="openDetails">
-          {{ $t('TX Details') }}
+          :aria-label="$t('Transaction details')" @click="openDetails">
+          {{ $t('TX details') }}
         </q-btn>
         <q-btn unelevated no-caps class="completion-button completion-button--done" :disable="openingDetails" @click="close">
           {{ $t('Done') }}
@@ -188,7 +206,7 @@
         </q-btn>
         <q-space />
         <q-btn unelevated no-caps class="btn-main" :disable="!canProceed" :loading="state.isTransferring" @click="goNext">
-          <span>{{ state.currentStep < 3 ? $t('Continue') : $t('Transfer Now') }}</span>
+          <span>{{ state.currentStep < 3 ? $t('Continue') : $t('Transfer now') }}</span>
           <Icon v-if="state.currentStep < 3" icon="tabler:arrow-right" width="16" height="16" />
         </q-btn>
       </footer>
@@ -198,7 +216,7 @@
     <q-dialog v-model="state.showFromPicker" position="bottom">
       <q-card class="picker-card" :class="themeClass">
         <header class="picker-header">
-          <h3>{{ $t('Select Source Wallet') }}</h3>
+          <h3>{{ $t('Select source wallet') }}</h3>
           <q-btn flat round dense v-close-popup>
             <Icon icon="tabler:x" width="20" height="20" />
           </q-btn>
@@ -210,6 +228,7 @@
             type="button"
             class="picker-row"
             :class="{ selected: w.id === state.fromWallet?.id, disabled: !w.canSend }"
+            :disabled="!w.canSend"
             @click="pickFrom(w)"
           >
             <WalletAvatar :type="w.type" :wallet-id="w.id" />
@@ -219,7 +238,7 @@
             </div>
             <StatusDot :status="connStatus[w.id]" />
             <Icon v-if="w.id === state.fromWallet?.id" icon="tabler:check" width="18" height="18" class="check" />
-            <span v-else-if="!w.canSend" class="hint-text">{{ $t('No balance') }}</span>
+            <span v-else-if="!w.canSend" class="hint-text">{{ sourceBlockedReason(w) }}</span>
           </button>
         </div>
       </q-card>
@@ -229,7 +248,7 @@
     <q-dialog v-model="state.showToPicker" position="bottom">
       <q-card class="picker-card" :class="themeClass">
         <header class="picker-header">
-          <h3>{{ $t('Select Destination Wallet') }}</h3>
+          <h3>{{ $t('Select destination wallet') }}</h3>
           <q-btn flat round dense v-close-popup>
             <Icon icon="tabler:x" width="20" height="20" />
           </q-btn>
@@ -240,7 +259,8 @@
             :key="w.id"
             type="button"
             class="picker-row"
-            :class="{ selected: w.id === state.toWallet?.id, disabled: w.id === state.fromWallet?.id }"
+            :class="{ selected: w.id === state.toWallet?.id, disabled: w.id === state.fromWallet?.id || !w.canReceive }"
+            :disabled="w.id === state.fromWallet?.id || !w.canReceive"
             @click="pickTo(w)"
           >
             <WalletAvatar :type="w.type" :wallet-id="w.id" />
@@ -251,6 +271,7 @@
             <StatusDot :status="connStatus[w.id]" />
             <Icon v-if="w.id === state.toWallet?.id" icon="tabler:check" width="18" height="18" class="check" />
             <span v-else-if="w.id === state.fromWallet?.id" class="hint-text">{{ $t('Source') }}</span>
+            <span v-else-if="!w.canReceive" class="hint-text">{{ $t("Can't receive") }}</span>
           </button>
         </div>
       </q-card>
@@ -260,6 +281,9 @@
 
 <script setup>
 import { ref, reactive, computed, watch, nextTick, h, getCurrentInstance } from 'vue';
+import { parsePaymentAmount } from '../utils/paymentAmountInput.js';
+import { formatPaymentAmount, formatPercent } from '../utils/amountFormatting.js';
+import { FEE_LIMIT_HOLDER, feeLimitHolder, unquotedFeeLimitSats, feeReserveSats, paymentFeeText, paymentTotalText } from '../utils/payingWallets.js';
 import { useQuasar } from 'quasar';
 import { useWalletStore } from '../stores/wallet';
 import { haptics } from '../utils/haptics';
@@ -272,6 +296,12 @@ import { internalTransferDetailsRoute } from '../utils/internalTransferDetails.j
 // component proxy — same pattern as BatchSendModal.
 const { proxy } = getCurrentInstance();
 const t = (key, params) => proxy.$t(key, params);
+
+/**
+ * The typed amount in whole units, or null when it is not one: a decimal is
+ * refused, never cut off (2.5 must not become 2).
+ */
+const amountSats = () => parsePaymentAmount(state.amount, { locales: [proxy.$i18n?.locale, undefined], precision: 0 });
 
 // ─────────────────────────────────────────────────────────────
 // Sub-components (functional)
@@ -314,8 +344,8 @@ const WalletAvatar = {
           fill: '#FF1FE1'
         })
       ]),
-      // Arkade brand mark — forced orange (sits on an always-dark avatar circle)
-      props.type === 'arkade' && h(ArkadeLogo, { variant: 'mark', color: 'orange', size: 20 }),
+      // Arkade brand mark: follows the theme (purple light, red dark)
+      props.type === 'arkade' && h(ArkadeLogo, { variant: 'mark', size: 20 }),
       // Default wallet icon
       !['spark', 'nwc', 'lnbits', 'arkade'].includes(props.type) && h('svg', { width: '18', height: '18', viewBox: '0 0 24 24', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' }, [
         h('path', {
@@ -342,7 +372,12 @@ const StatusDot = {
 // ─────────────────────────────────────────────────────────────
 // Props / Emits
 // ─────────────────────────────────────────────────────────────
-const props = defineProps({ modelValue: { type: Boolean, default: false } });
+const props = defineProps({
+  modelValue: { type: Boolean, default: false },
+  // Preselects the source (Settings' "Move funds" before removing a wallet);
+  // the active wallet otherwise.
+  fromWalletId: { type: String, default: null },
+});
 const emit = defineEmits(['update:modelValue', 'transfer-complete']);
 
 // ─────────────────────────────────────────────────────────────
@@ -379,7 +414,12 @@ const state = reactive({
   transferComplete: false,
   transactionId: null,
   isReconnecting: false,
-  isMaxAmount: false
+  isMaxAmount: false,
+  // What "Max" left in the source wallet, and what the finished transfer
+  // moved and cost (the fee only when the paying wallet reported one).
+  maxKeptSats: 0,
+  movedSats: 0,
+  feePaidSats: 0
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -395,34 +435,84 @@ const detailsRoute = computed(() => internalTransferDetailsRoute(state.transacti
 const wallets = computed(() => store.getTransferableWallets());
 const sameWalletSelected = computed(() => state.fromWallet && state.toWallet && state.fromWallet.id === state.toWallet.id);
 
-// An Arkade leg rides a Lightning swap, so a small swap fee applies — say so
-// instead of promising a plain instant Lightning hop.
-const transferNote = computed(() => {
-  const arkadeLeg = state.fromWallet?.type === 'arkade' || state.toWallet?.type === 'arkade';
-  return arkadeLeg
-    ? t('This transfer happens via Lightning and includes a small swap fee')
-    : t('This transfer happens instantly via Lightning');
+const walletKind = (wallet) => (wallet?.type || 'nwc').toLowerCase();
+const bitcoinUnit = computed(() => (store.useBip177Format ? '₿' : 'sats'));
+
+/**
+ * What the transfer can cost on top of its amount, by what the send is held
+ * to. Never a guess:
+ *   free     between two Spark wallets: sent only when no fee is quoted.
+ *   limit    from a wallet the app holds to a fee limit (feeLimitHolder: a
+ *            Spark wallet) to another kind: the wallet refuses a route that
+ *            costs more than unquotedFeeLimitSats of the amount.
+ *   unknown  from any other wallet: nothing can be said before sending. A
+ *            limit the wallet's server holds is stated for an invoice, and
+ *            the transfer's invoice is made when it is sent.
+ */
+const transferCost = computed(() => {
+  const amount = amountSats() || 0;
+  const from = walletKind(state.fromWallet);
+  if (feeLimitHolder(from) !== FEE_LIMIT_HOLDER.APP) {
+    return {
+      kind: 'unknown', feeText: '',
+      feeNote: t('Fee calculated when sending.'),
+      totalText: paymentTotalText(amount, null, false, fmt, t),
+    };
+  }
+  const free = walletKind(state.toWallet) === 'spark';
+  const feeSats = free ? 0 : unquotedFeeLimitSats(amount);
+  // Worded by the payment review's own functions (payingWallets).
+  return {
+    kind: free ? 'free' : 'limit', feeNote: '',
+    feeText: paymentFeeText(feeSats, !free, fmt, t),
+    totalText: paymentTotalText(amount, feeSats, !free, fmt, t),
+  };
 });
+
+/** "Max" names what it left in the wallet. */
+const maxKeptText = computed(() => (state.isMaxAmount && state.maxKeptSats > 0
+  ? t('{amount} stays in {wallet} for the fee.', { amount: fmt(state.maxKeptSats), wallet: state.fromWallet?.name || t('Wallet') })
+  : ''));
 
 const canProceed = computed(() => {
   if (state.isTransferring) return false;
-  if (state.currentStep === 1) return state.fromWallet && state.toWallet && state.fromWallet.id !== state.toWallet.id;
-  if (state.currentStep === 2) return state.amount && parseInt(state.amount) > 0 && !state.amountError;
+  if (state.currentStep === 1) {
+    // Read the destination live: its connection's grants can change while open.
+    const to = wallets.value.find(w => w.id === state.toWallet?.id);
+    return Boolean(state.fromWallet && to?.canReceive && state.fromWallet.id !== to.id);
+  }
+  if (state.currentStep === 2) return amountSats() > 0 && !state.amountError;
   return true;
 });
 
 // ─────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────
-const fmt = (sats) => sats ? `${sats.toLocaleString()} sats` : '0 sats';
+// Amounts as Settings writes them ("₿ 1,234" or "1,234 sats"), through the app's formatter.
+const fmt = (sats) => formatPaymentAmount(sats || 0, { kind: 'sats', bip177: !!store.useBip177Format });
 
 // ─────────────────────────────────────────────────────────────
 // Methods
 // ─────────────────────────────────────────────────────────────
 async function init() {
-  const active = wallets.value.find(w => w.id === store.activeWalletId);
-  if (active?.canSend) state.fromWallet = active;
+  choosePreferredSource();
+  // A destination kept from an earlier opening must still be able to receive.
+  const keptTo = wallets.value.find(w => w.id === state.toWallet?.id);
+  if (!keptTo?.canReceive || keptTo.id === state.fromWallet?.id) state.toWallet = null;
   await reconnectAll();
+  // Paying needs a live connection: a wallet that was still connecting at
+  // open can be the source now, unless the person already chose one.
+  if (!state.fromWallet) {
+    choosePreferredSource();
+    if (state.toWallet?.id === state.fromWallet?.id) state.toWallet = null;
+  }
+}
+
+/** The wallet asked for (or the active one) when it can pay; never a kept source that cannot. */
+function choosePreferredSource() {
+  const preferred = wallets.value.find(w => w.id === (props.fromWalletId || store.activeWalletId));
+  if (preferred?.canSend) state.fromWallet = preferred;
+  else if (!wallets.value.find(w => w.id === state.fromWallet?.id)?.canSend) state.fromWallet = null;
 }
 
 async function reconnectAll() {
@@ -443,19 +533,25 @@ async function reconnectAll() {
   state.isReconnecting = false;
 }
 
+/** Why a wallet cannot be the source, in the row's words. */
+function sourceBlockedReason(w) {
+  if (w.exitRunning) return t('Emergency exit running');
+  if (w.receiveOnly) return t('Receive only');
+  if (!w.sendAllowed) return t("Can't send");
+  return t('No balance');
+}
+
 function pickFrom(w) {
   if (!w.canSend) return;
   state.fromWallet = w;
   state.showFromPicker = false;
-  haptics.tap();
   if (state.toWallet?.id === w.id) state.toWallet = null;
 }
 
 function pickTo(w) {
-  if (w.id === state.fromWallet?.id) return;
+  if (w.id === state.fromWallet?.id || !w.canReceive) return;
   state.toWallet = w;
   state.showToPicker = false;
-  haptics.tap();
 }
 
 function setPercent(p) {
@@ -463,39 +559,44 @@ function setPercent(p) {
   state.isMaxAmount = false;
   state.amount = Math.floor((state.fromWallet.balance || 0) * p / 100).toString();
   validateAmount();
-  haptics.tap();
+}
+
+/**
+ * The most that can be moved so the amount and what the transfer can cost
+ * both fit in the balance. Between Spark wallets nothing is kept back.
+ * Otherwise the app's fee reserve for the amount stays behind
+ * (feeReserveSats: for a Spark wallet exactly the limit the payment is held
+ * to, for the others the reserve every "has enough" check uses).
+ */
+function maxTransferable(balance) {
+  if (transferCost.value.kind === 'free') return balance;
+  let low = 0;
+  let high = balance;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (mid + feeReserveSats(mid) <= balance) low = mid;
+    else high = mid - 1;
+  }
+  return low;
 }
 
 function setMax() {
   if (!state.fromWallet) return;
-  const balance = state.fromWallet.balance || 0;
-
-  // Calculate fee buffer based on balance size (all integers)
-  let feeBuffer;
-  if (balance < 100) {
-    // Small balance: reserve ~5% with minimum 1 sat
-    feeBuffer = Math.max(1, Math.ceil(balance * 0.05));
-  } else if (balance < 1000) {
-    // Medium balance: reserve ~2% with minimum 5 sats
-    feeBuffer = Math.max(5, Math.ceil(balance * 0.02));
-  } else {
-    // Large balance: reserve ~1% with minimum 10 sats, max 100 sats
-    feeBuffer = Math.min(100, Math.max(10, Math.ceil(balance * 0.01)));
-  }
-
-  const maxAmount = Math.floor(Math.max(0, balance - feeBuffer));
+  const balance = Math.max(0, Math.floor(state.fromWallet.balance || 0));
+  const maxAmount = maxTransferable(balance);
   state.amount = maxAmount.toString();
+  state.maxKeptSats = balance - maxAmount;
   state.isMaxAmount = true;
   validateAmount();
-  haptics.tap();
 }
 
 function validateAmount() {
   state.amountError = '';
-  const n = parseInt(state.amount);
-  if (!state.amount || isNaN(n)) return;
-  if (n <= 0) state.amountError = 'Amount must be greater than 0';
-  else if (n > (state.fromWallet?.balance || 0)) state.amountError = 'Insufficient balance';
+  if (state.amount === '' || state.amount == null) return;
+  const n = amountSats();
+  if (n === null) state.amountError = t('Check the amount format.');
+  else if (n <= 0) state.amountError = t('Amount must be greater than 0');
+  else if (n > (state.fromWallet?.balance || 0)) state.amountError = t('Insufficient balance');
 }
 
 function onAmountInput() {
@@ -507,7 +608,6 @@ function goNext() {
   if (!canProceed.value) return;
   if (state.currentStep < 3) {
     state.currentStep++;
-    haptics.tap();
     if (state.currentStep === 2) nextTick(() => amountInputRef.value?.focus());
   } else {
     doTransfer();
@@ -517,7 +617,6 @@ function goNext() {
 function goBack() {
   if (state.currentStep > 1) {
     state.currentStep--;
-    haptics.tap();
   }
 }
 
@@ -525,13 +624,24 @@ async function doTransfer() {
   if (state.isTransferring) return;
   state.isTransferring = true;
   try {
-    haptics.medium();
-    const result = await store.transferBetweenWallets(state.fromWallet.id, state.toWallet.id, parseInt(state.amount));
+    const amount = amountSats();
+    const from = state.fromWallet.id;
+    const to = state.toWallet.id;
+    if (!await store.authorizeSpending(t('Confirm transfer')) || !isVisible.value
+      || state.fromWallet?.id !== from || state.toWallet?.id !== to || amount !== amountSats()) return;
+    const result = await store.transferBetweenWallets(from, to, amount);
     state.transactionId = result.transactionId;
+    // The finished transfer's own figures, not the field's: the amount that
+    // was moved and, only when the paying wallet reports one, the fee paid.
+    state.movedSats = Number.isSafeInteger(result.amount) && result.amount > 0 ? result.amount : amount;
+    const feePaid = Number(result.paymentResult?.fee);
+    state.feePaidSats = Number.isSafeInteger(feePaid) && feePaid > 0 ? feePaid : 0;
     state.transferComplete = true;
     haptics.success();
-    emit('transfer-complete', { fromWallet: state.fromWallet, toWallet: state.toWallet, amount: parseInt(state.amount) });
+    emit('transfer-complete', { fromWallet: state.fromWallet, toWallet: state.toWallet, amount: state.movedSats });
   } catch (e) {
+    if (e?.code === 'PAYMENT_REVIEW_CLOSED') return close();
+    if (e?.sendId) close();
     // Surface the failure in the global payment-error dialog so the
     // transfer-fail screen looks the same as every other payment
     // surface. The inline banner that used to live on step 3 has
@@ -539,8 +649,9 @@ async function doTransfer() {
     store.showPaymentError(e, {
       context: 'transfer',
       walletType: state.fromWallet?.type || null,
+      walletName: state.fromWallet?.name,
       route: `Transfer (${state.fromWallet?.name || '?'} → ${state.toWallet?.name || '?'})`,
-      amountSats: parseInt(state.amount) || undefined,
+      amountSats: amountSats() || undefined,
       t: t,
     });
     haptics.error();
@@ -560,6 +671,9 @@ function resetState() {
     transferComplete: false,
     transactionId: null,
     isMaxAmount: false,
+    maxKeptSats: 0,
+    movedSats: 0,
+    feePaidSats: 0,
     isReconnecting: false
   });
   Object.keys(connStatus).forEach(k => delete connStatus[k]);
@@ -871,7 +985,10 @@ watch(() => props.modelValue, (open) => { if (open) init(); });
   align-items: center;
   justify-content: center;
 }
-.note { margin: 0; font-size: 13px; color: var(--c-text2); }
+.cost-rows { width: 100%; max-width: 320px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+.cost-row { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--c-text2); text-align: left; }
+.cost-row--total { padding-top: 8px; border-top: 1px solid var(--c-border); color: var(--c-text); }
+.cost-row--total strong { font-weight: 700; }
 
 /* ════════════════════════════════════════════════════════════
    Success
@@ -1031,7 +1148,7 @@ watch(() => props.modelValue, (open) => { if (open) init(); });
 /* ════════════════════════════════════════════════════════════
    Picker
    ════════════════════════════════════════════════════════════ */
-.picker-card { width: 100%; max-width: 480px; border-radius: 24px 24px 0 0; background: var(--c-bg); }
+.picker-card { width: 100%; max-width: 480px; border-radius: 24px 24px 0 0; background: var(--c-bg); padding-bottom: var(--safe-bottom, 0px); }
 .picker-header { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid var(--c-border); }
 .picker-header h3 { margin: 0; font-size: 17px; font-weight: 600; color: var(--c-text); }
 .picker-list { padding: 8px 12px 12px; max-height: 50vh; overflow-y: auto; }
@@ -1042,8 +1159,12 @@ watch(() => props.modelValue, (open) => { if (open) init(); });
 }
 .picker-row:hover { background: rgba(128,128,128,.06); }
 .picker-row.selected { background: rgba(21,222,114,.1); }
-.picker-row.disabled { opacity: .4; cursor: not-allowed; }
+/* Not choosable: the avatar and name step back, the reason stays readable. */
+.picker-row.disabled { cursor: not-allowed; }
 .picker-row.disabled:hover { background: transparent; }
+.picker-row.disabled .avatar,
+.picker-row.disabled .wallet-meta { opacity: .45; }
+.picker-row.disabled .hint-text { color: var(--c-text2); }
 .picker-row .wallet-meta { flex: 1; }
 .check { color: #15DE72; }
 .hint-text { font-size: 11px; color: var(--c-text3); }

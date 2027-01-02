@@ -8,35 +8,34 @@
  * runs under test; `exitDriver()` is the app-wired instance.
  */
 
-import { deriveExitAddresses, deriveFundingKey, classifyDestination } from '../utils/exitKeys.js';
+import { deriveExitAddresses, deriveAllFundingAddresses, deriveFundingKey, classifyDestination, exitKeyPath } from '../utils/exitKeys.js';
 import { toExitNetwork } from '../utils/exitKit.js';
+import { sparkAccountNumberOf } from '../utils/sparkAccounts.js';
 import { packageFor } from '../utils/exitPlan.js';
+import { createExclusive } from '../utils/exclusive.js';
 import {
   newExit, withQuote, withDestination, withFunding, withBuild, withChain, withError, withoutError, canCancel, canChangeDestination, isActive, selectFundingInputs,
 } from '../utils/exitLedger.js';
 
 const STATUS_CONCURRENCY = 4;
 const REMINDER_DRIFT_MS = 60 * 60 * 1000;
-const SYNC_TIMEOUT_MS = 15000;
 
 export class ExitError extends Error {
   constructor(code, message) { super(message || code); this.code = code; }
 }
 
+// Every exit before per-account keys used this index for its fee money.
+const LEGACY_FUNDING_INDEX = 1;
+
 export function createExitDriver({
   getWallet, getProvider, getMnemonic, ledger, esplora, createSigner,
+  // walletId -> Spark deposit addresses an exit must not pay (every wallet's, not only its own).
+  getDepositAddresses = () => [],
   reminders = { schedule: async () => false, cancel: async () => {} },
   now = () => Date.now(),
 }) {
-  const inFlight = new Map();
-
-  /** One operation per wallet at a time, in call order: a cancel queued behind a poll sees the poll's result, never the other way round. */
-  function exclusive(walletId, task) {
-    const previous = inFlight.get(walletId) || Promise.resolve();
-    const run = previous.catch(() => {}).then(task).finally(() => { if (inFlight.get(walletId) === run) inFlight.delete(walletId); });
-    inFlight.set(walletId, run);
-    return run;
-  }
+  // One operation per wallet at a time.
+  const exclusive = createExclusive();
 
   function requireProvider(walletId) {
     const provider = getProvider(walletId);
@@ -46,7 +45,30 @@ export function createExitDriver({
 
   async function addressesFor(wallet) {
     const network = toExitNetwork(wallet.connectionData?.network);
-    return { network, ...deriveExitAddresses(await getMnemonic(wallet.id), { network }) };
+    const mnemonic = await getMnemonic(wallet.id);
+    return {
+      network,
+      ...deriveExitAddresses(mnemonic, { network, accountNumber: sparkAccountNumberOf(wallet) }),
+      feeAddresses: deriveAllFundingAddresses(mnemonic, { network }),
+    };
+  }
+
+  /** Where this wallet's exit may not pay: Spark deposit addresses and every exit's fee money. */
+  async function protectedAddresses(wallet, excluded = []) {
+    const network = toExitNetwork(wallet.connectionData?.network);
+    return {
+      network,
+      excluded: [...excluded, ...(getDepositAddresses(wallet.id) || [])].filter(Boolean),
+      feeAddresses: deriveAllFundingAddresses(await getMnemonic(wallet.id), { network }),
+    };
+  }
+
+  /** The same verdict start and setDestination apply, for checking an address before any exit exists. */
+  async function checkDestination(walletId, address, { excluded = [] } = {}) {
+    const wallet = getWallet(walletId);
+    if (!wallet) throw new ExitError('NO_WALLET', 'Wallet not found');
+    const guard = await protectedAddresses(wallet, excluded);
+    return classifyDestination(address, guard);
   }
 
   /** Quote and open the ledger record. Free, offline-capable, cancellable. */
@@ -57,12 +79,16 @@ export function createExitDriver({
       if (isActive(ledger.exitFor(walletId))) return ledger.exitFor(walletId);
       const provider = requireProvider(walletId);
       const derived = await addressesFor(wallet);
+      // An exit begun under the shared layout may still be collecting fee
+      // money on what is now this wallet's address: never count it twice.
+      const sharing = ledger.activeExits.find(other => other.walletId !== walletId && other.funding?.address === derived.funding.address);
+      if (sharing) throw new ExitError('FUNDING_IN_USE', 'Another exit uses this fee money address');
+      const guard = await protectedAddresses(wallet, excluded);
       const target = destination
-        ? { address: assertDestination(destination, derived.network, excluded), source: 'custom' }
+        ? { address: assertDestination(destination, guard), source: 'custom' }
         : { address: derived.destination.address, source: 'derived' };
       const feeRateSatPerVbyte = (await esplora.recommendedFees()).medium;
-      const quote = await provider.prepareUnilateralExit({ feeRateSatPerVbyte, destination: target.address });
-      if (!(quote.recoverableValueSat > 0) || !(quote.leaves || []).length) throw new ExitError('NOTHING_TO_EXIT', 'Nothing can be moved at today\'s fees');
+      const quote = await quoteExit(provider, { feeRateSatPerVbyte, destination: target.address });
       const balanceSat = await provider.getBalanceSatsLocal();
       return ledger.set(newExit({
         walletId, walletName: wallet.name, network: derived.network, destination: target,
@@ -71,8 +97,15 @@ export function createExitDriver({
     });
   }
 
-  function assertDestination(address, network, excluded = []) {
-    const verdict = classifyDestination(address, { network, excluded });
+  /** What can leave now, at this fee and to this address. */
+  async function quoteExit(provider, request) {
+    const quote = await provider.prepareUnilateralExit(request);
+    if (!(quote.recoverableValueSat > 0) || !quote.leaves.length) throw new ExitError('NOTHING_TO_EXIT', 'Nothing can be moved at today\'s fees');
+    return quote;
+  }
+
+  function assertDestination(address, guard) {
+    const verdict = classifyDestination(address, guard);
     if (!verdict.ok) throw new ExitError(`DESTINATION_${verdict.reason.toUpperCase()}`, 'Not a usable Bitcoin address');
     return verdict.address;
   }
@@ -83,8 +116,10 @@ export function createExitDriver({
       const exit = ledger.exitFor(walletId);
       if (!exit || !canChangeDestination(exit)) throw new ExitError('LOCKED', 'Destination cannot change now');
       const provider = requireProvider(walletId);
-      const clean = assertDestination(address, exit.network, excluded);
-      const quote = await provider.prepareUnilateralExit({ feeRateSatPerVbyte: exit.quote.feeRateSatPerVbyte, destination: clean });
+      const wallet = getWallet(walletId);
+      if (!wallet) throw new ExitError('NO_WALLET', 'Wallet not found');
+      const clean = assertDestination(address, { ...(await protectedAddresses(wallet, excluded)), network: exit.network });
+      const quote = await quoteExit(provider, { feeRateSatPerVbyte: exit.quote.feeRateSatPerVbyte, destination: clean });
       return ledger.set(withQuote(withDestination(exit, clean, 'custom', now()), quote, exit.balanceSat, now()));
     });
   }
@@ -126,25 +161,25 @@ export function createExitDriver({
       const wallet = getWallet(walletId);
       const provider = requireProvider(walletId);
       const feeRateSatPerVbyte = Math.max(exit.quote.feeRateSatPerVbyte, (await esplora.recommendedFees().catch(() => ({ medium: 0 }))).medium || 0);
-      const prepared = await provider.prepareUnilateralExit({
-        feeRateSatPerVbyte, destination: exit.destination.address,
-        selection: exit.quote.leafIds.length ? { type: 'specific', leafIds: exit.quote.leafIds } : { type: 'auto' },
-      });
-      exit = withQuote(exit, prepared, exit.balanceSat, now());
+      const quote = await quoteExit(provider, { feeRateSatPerVbyte, destination: exit.destination.address, leafIds: exit.quote.leafIds });
+      exit = withQuote(exit, quote, exit.balanceSat, now());
       if (exit.stage !== 'ready') {
         ledger.set(exit);
         throw new ExitError('MORE_FEE_MONEY', 'Fees rose; more fee money is needed');
       }
       // Only the inputs the requirement needs: extra fee money on the address
       // is left alone rather than handed to the fee-paying children.
-      const fundingInputs = selectFundingInputs(exit.funding.utxos, exit.funding.requiredSat).inputs
-        .map(u => ({ type: 'p2wpkh', txid: u.txid, vout: u.vout, value: u.value, pubkey: exit.funding.publicKeyHex }));
-      const key = deriveFundingKey(await getMnemonic(wallet.id), { network: exit.network });
+      const fundingInputs = selectFundingInputs(exit).inputs
+        .map(u => ({ type: 'p2wpkh', txid: u.txid, vout: u.vout, valueSats: u.value, pubkey: exit.funding.publicKeyHex }));
+      // The path the exit recorded at start; records from before paths were
+      // stored all used the original fee money index.
+      const path = exit.funding.path || exitKeyPath(exit.network, LEGACY_FUNDING_INDEX);
+      const key = deriveFundingKey(await getMnemonic(wallet.id), { network: exit.network, path });
       if (key.address !== exit.funding.address) throw new ExitError('KEY_MISMATCH', 'Fee money key does not match');
       let response;
       const signer = await createSigner(key.privateKey);
       try {
-        response = await provider.buildUnilateralExit({ prepared, fundingInputs, signer });
+        response = await provider.buildUnilateralExit({ prepared: quote.prepared, fundingInputs, signer });
       } finally {
         // The secret's job is done: release the WASM signer and wipe the bytes.
         try { signer?.free?.(); } catch { /* already released */ }
@@ -219,7 +254,18 @@ export function createExitDriver({
     return results;
   }
 
-  return { start, setDestination, refreshFunding, cancel, confirmSend, tick, tickAll };
+  /**
+   * Fee money still waiting at the address a wallet used before per-account
+   * keys, when that address now belongs to another account's exit. It stays
+   * under the words; the person only needs to know where it went.
+   */
+  async function legacyFundingSat(walletId, legacyAddress) {
+    if (!legacyAddress) return 0;
+    const utxos = await esplora.utxos(legacyAddress);
+    return (utxos || []).reduce((sum, utxo) => sum + (Number(utxo.value) || 0), 0);
+  }
+
+  return { start, setDestination, checkDestination, refreshFunding, cancel, confirmSend, tick, tickAll, legacyFundingSat };
 }
 
 // ---- App wiring ------------------------------------------------------------
@@ -227,15 +273,20 @@ export function createExitDriver({
 let instance = null;
 let walletStoreFactory = null;
 let exitStoreFactory = null;
+let exitKitStoreFactory = null;
 let monitor = null;
 
-/** The boot file registers both Pinia store factories, so this module imports no store. */
+/** The boot file registers the Pinia store factories, so this module imports no store. */
 export function attachExitWalletStore(factory) {
   walletStoreFactory = factory;
 }
 
 export function attachEmergencyExitStore(factory) {
   exitStoreFactory = factory;
+}
+
+export function attachExitKitStore(factory) {
+  exitKitStoreFactory = factory;
 }
 
 function walletStore() {
@@ -246,6 +297,11 @@ function walletStore() {
 function exitStore() {
   if (!exitStoreFactory) throw new Error('exit driver used before the exit store attached');
   return exitStoreFactory();
+}
+
+/** Kit metadata is optional context (remembered deposit addresses), never required. */
+function exitKitStore() {
+  return exitKitStoreFactory ? exitKitStoreFactory() : null;
 }
 
 /** The persisted ledger, seen through the store. */
@@ -262,6 +318,9 @@ export function exitDriver() {
     getWallet: (walletId) => walletStore().wallets.find(w => w.id === walletId) || null,
     getProvider: (walletId) => walletStore().getSparkProvider(walletId),
     getMnemonic: (walletId) => walletStore().getSparkMnemonic(walletId),
+    getDepositAddresses: () => walletStore().sparkWallets
+      .map(w => exitKitStore()?.kitFor(w.id)?.depositAddress)
+      .filter(Boolean),
     ledger,
     esplora: lazyEsplora(),
     createSigner: async (privateKey) => (await import('./breezSdk.js')).createCpfpSigner(privateKey),
@@ -279,7 +338,7 @@ export function exitDriver() {
 }
 
 /** One Esplora client, created on first use so tests never touch the network. */
-function lazyEsplora() {
+export function lazyEsplora() {
   let client = null;
   const get = async () => client || (client = await (await import('./esplora.js')).appEsploraClient());
   return {
@@ -293,27 +352,16 @@ function lazyEsplora() {
 }
 
 /**
- * One bounded network sync per connected Spark wallet (both accounts, not
- * only the selected one), recording only whether Spark answered. This is
- * what lets the home screen notice a sustained outage while the app sits
- * open on cached balances.
+ * Keep every active exit moving while the app is open, and `also` whatever
+ * else waits for the chain. Safe to call repeatedly. Spark reachability has its own checks
+ * (services/sparkReachabilityCheck), started from the same boot file.
  */
-async function probeSparkHealth() {
-  const store = walletStore();
-  const ids = (store.sparkWallets || []).map(w => w.id);
-  if (!ids.length && store.activeWalletId) ids.push(store.activeWalletId);
-  await Promise.all(ids.map(async (id) => {
-    const provider = store.getSparkProvider(id);
-    if (provider?.isConnected && typeof provider.probeReachability === 'function') await provider.probeReachability({ timeoutMs: SYNC_TIMEOUT_MS });
-  }));
-}
-
-/** Keep every active exit moving and Spark's reachability known while the app is open. Safe to call repeatedly. */
-export function startExitMonitor({ intervalMs = 5 * 60 * 1000 } = {}) {
+export function startExitMonitor({ intervalMs = 5 * 60 * 1000, also = async () => {} } = {}) {
   if (monitor) return monitor;
   const run = async () => {
-    await exitDriver().tickAll().catch(error => console.warn('exit monitor pass failed:', error?.message || error));
-    await probeSparkHealth().catch(() => {});
+    for (const pass of [exitDriver().tickAll, also]) {
+      await pass().catch(error => console.warn('exit monitor pass failed:', error?.message || error));
+    }
   };
   const timer = setInterval(run, intervalMs);
   const onVisible = () => { if (document.visibilityState === 'visible') run(); };

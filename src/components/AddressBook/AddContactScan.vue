@@ -82,27 +82,45 @@
     />
 
     <!-- Footer actions. "Scan again" shows as soon as a code has stopped
-         the scanner; "Paste instead" is always offered as the escape
-         hatch (the parent tab control reuses it to flip to Search). -->
-    <div class="scan-actions">
-      <button
-        v-if="detected"
-        type="button"
-        class="scan-secondary-btn"
-        @click="restart"
-      >
-        <Icon icon="tabler:refresh" width="14" height="14" />
-        <span>{{ $t('Scan again') }}</span>
-      </button>
-      <button
-        v-else
-        type="button"
-        class="scan-secondary-btn"
-        @click="$emit('switch-to-search')"
-      >
-        <Icon icon="tabler:keyboard" width="14" height="14" />
-        <span>{{ $t('Paste instead') }}</span>
-      </button>
+         the scanner. Before that the two ways besides the camera are a
+         pair, alike and as wide as each other: Choose photo (web; the
+         app's scanner has its own) and Paste instead (the parent tab
+         control reuses it to flip to Search). -->
+    <div>
+      <div class="scan-actions">
+        <button
+          v-if="detected"
+          type="button"
+          class="scan-secondary-btn"
+          @click="restart"
+        >
+          <Icon icon="tabler:refresh" width="14" height="14" />
+          <span>{{ $t('Scan again') }}</span>
+        </button>
+        <template v-else>
+          <QrPhotoButton
+            tone="outline"
+            @open="onPhotoOpen"
+            @closed="onPhotoClosed"
+            @read="onPhotoRead"
+            @fail="onPhotoFail"
+          />
+          <button
+            type="button"
+            class="scan-secondary-btn"
+            @click="$emit('switch-to-search')"
+          >
+            <Icon icon="tabler:keyboard" width="14" height="14" />
+            <span>{{ $t('Paste instead') }}</span>
+          </button>
+        </template>
+      </div>
+      <!-- Always there, so a note that appears is announced. -->
+      <p
+        class="text-center q-mb-none"
+        :class="[photoNote ? 'q-mt-sm' : '', $q.dark.isActive ? 'text-grey-4' : 'text-grey-7']"
+        aria-live="polite"
+      >{{ photoNote }}</p>
     </div>
 
     <!-- Native MLKit scanner (iOS/Android). Continuous: keeps scanning until a
@@ -111,9 +129,10 @@
     <ScannerOverlay
       v-if="nativeScannerActive"
       :active="nativeScannerActive"
-      :title="$t('Scan QR Code')"
+      :title="$t('Scan QR code')"
       :prompt="$t('Point your camera at a Nostr profile, or a Lightning, Spark, or Bitcoin address.')"
       continuous
+      v-model:note="photoNote"
       @scanned="onDetect"
       @close="$emit('switch-to-search')"
     />
@@ -124,13 +143,15 @@
 import { isAddressRequest } from '../../utils/lud23.js';
 import { Icon } from '@iconify/vue';
 import QrScanner from 'qr-scanner';
-import { createQrScanner } from '../../utils/qrScanner';
+import { createPhotoPause, createQrScanner, pauseForPhoto, scannerFor } from '../../utils/qrScanner';
 import { isNativeScannerAvailable } from '../../utils/nativeScanner';
 import ScannerOverlay from '../ScannerOverlay.vue';
+import QrPhotoButton from '../QrPhotoButton.vue';
 import { useAddressBookStore } from '../../stores/addressBook';
 import { mapActions } from 'pinia';
 import { classifyIdentifier, lookupIdentifier } from '../../utils/nostrLookup.js';
-import { normalizePaymentAddress } from '../../utils/addressUtils.js';
+import { readContactAddress } from '../../utils/contactAddress.js';
+import { contactSaveError } from '../../utils/contactErrors.js';
 import { fetchProfile, parseProfileContent } from '../../utils/nostrFetch.js';
 import { copyToClipboard } from 'quasar';
 import NostrContactPreview from './NostrContactPreview.vue';
@@ -139,7 +160,7 @@ import { parseProfileLink } from '../../utils/profileLink.js';
 export default {
   name: 'AddContactScan',
 
-  components: { Icon, NostrContactPreview, ScannerOverlay },
+  components: { Icon, NostrContactPreview, ScannerOverlay, QrPhotoButton },
 
   props: {
     /**
@@ -160,6 +181,8 @@ export default {
       cameraError: '',
       qrScanner: null,
       detected: false,
+      // Choose photo: what the last photo gave instead of a contact.
+      photoNote: '',
       // Result state mirrors AddContactSearch so the preview can
       // render identically regardless of how we got here.
       resolved: null,
@@ -187,6 +210,14 @@ export default {
       if (isActive) this.startCamera();
       else this.teardown();
     },
+  },
+
+  created() {
+    this.photoPause = createPhotoPause({
+      scanner: () => this.qrScanner,
+      canResume: () => this.showCamera && !this.cameraError && !this.detected,
+      restart: () => this.startQrScanner(),
+    });
   },
 
   mounted() {
@@ -226,11 +257,13 @@ export default {
     },
 
     async startQrScanner() {
+      // The photo picker is open: the camera comes back once it closes.
+      if (this.photoPause.paused) return;
       try {
         const videoEl = this.$refs.videoEl;
         if (!videoEl) throw new Error('Video element not found');
 
-        this.qrScanner = createQrScanner(
+        this.qrScanner = scannerFor(videoEl, this.qrScanner, () => createQrScanner(
           videoEl,
           (result) => {
             const text = typeof result === 'string' ? result : (result?.data || result?.text || '');
@@ -242,8 +275,10 @@ export default {
             highlightCodeOutline: true,
             preferredCamera: 'environment',
           },
-        );
+        ));
         await this.qrScanner.start();
+        // Choose photo was tapped while the camera was still starting.
+        if (this.photoPause.paused) pauseForPhoto(this.qrScanner);
       } catch (err) {
         console.error('[AddContactScan] start error:', err);
         this.handleCameraError(err);
@@ -264,6 +299,7 @@ export default {
     },
 
     stopScanner() {
+      this.photoPause.forget();
       this.nativeScannerActive = false;
       if (this.qrScanner) {
         try {
@@ -285,6 +321,7 @@ export default {
       this.resolved = null;
       this.profileEvent = null;
       this.resultError = '';
+      this.photoNote = '';
     },
 
     async restart() {
@@ -298,22 +335,23 @@ export default {
      *
      * 1. Nostr identifier (npub / nprofile / hex) → resolve the
      *    profile in place and offer the preview-card save.
-     * 2. Lightning address / Spark / Bitcoin / LNURL (after unwrapping
-     *    BIP21 `bitcoin:` and `lightning:` QR URIs) → hand the bare value
-     *    up to the parent, which flips to the manual "Enter" form with the
+     * 2. Lightning address / Spark / Bitcoin / LNURL, or the lasting
+     *    address inside a payment link (utils/contactAddress) → hand it up
+     *    to the parent, which flips to the manual "Enter" form with the
      *    address pre-filled so the user just adds a name + note.
      * 3. A shared BuhoGO profile link → the identifier inside it, then step 1.
      *    The card itself uses `nostr:npub…`, but links received elsewhere
      *    should still land in the same add-contact flow.
-     * 4. Anything else (BOLT11 invoice, other URLs, a bare NIP-05 that
-     *    isn't a Lightning address) → keep scanning; it isn't a contact
-     *    destination we can save.
+     * 4. A one-time request (an invoice, a checkout) → keep scanning, and
+     *    say why it can't become a contact.
+     * 5. Anything else (other URLs, a bare NIP-05 that isn't a Lightning
+     *    address) → keep scanning; it isn't a contact destination we can save.
      *
      * Ordering matters: `classifyIdentifier` reports `user@domain`
      * as `nip05`, which we deliberately skip in step 1 so step 2's
      * Lightning-address check can claim it instead.
      */
-    onDetect(text) {
+    onDetect(text, { fromPhoto = false } = {}) {
       if (this.detected || !text) return;
       if (isAddressRequest(text)) {
         this.detected = true; this.stopScanner(); this.showCamera = false;
@@ -332,6 +370,7 @@ export default {
       const fromLink = parseProfileLink(trimmed);
       if (fromLink) {
         this.detected = true;
+        this.photoNote = '';
         this.stopScanner();
         this.showCamera = false;
         this.resolveAndFetch(fromLink);
@@ -341,21 +380,51 @@ export default {
       const kind = classifyIdentifier(trimmed);
       if (kind && kind !== 'nip05') {
         this.detected = true;
+        this.photoNote = '';
         this.stopScanner();
         this.showCamera = false;
         this.resolveAndFetch(trimmed);
         return;
       }
 
-      const candidate = normalizePaymentAddress(trimmed);
-      const paymentType = useAddressBookStore().detectAddressType(candidate);
-      if (paymentType) {
+      const reading = readContactAddress(trimmed);
+      if (reading?.address) {
         this.detected = true;
+        this.photoNote = '';
         this.stopScanner();
         this.showCamera = false;
-        this.$emit('detected-address', candidate);
+        this.$emit('detected-address', reading.address);
         return;
       }
+
+      // The camera keeps looking. A one-time request is close enough to an
+      // address that silence would read as a broken scanner; anything else
+      // only gets an answer when it was a photo chosen on purpose.
+      if (reading?.problem === 'one-time') {
+        this.photoNote = this.$t('This is a one-time payment request, not a lasting address. Pay it and save the contact from the payment screen instead.');
+      } else if (fromPhoto) {
+        this.photoNote = this.$t('That code is not a profile or an address. Choose a photo of the code you want to add.');
+      }
+    },
+
+    /** Choose photo (web): the camera goes off while the picker is open. */
+    onPhotoOpen() {
+      this.photoNote = '';
+      this.photoPause.pause();
+    },
+
+    onPhotoClosed() {
+      this.photoPause.resume();
+    },
+
+    onPhotoRead(text) {
+      this.onDetect(text, { fromPhoto: true });
+      this.photoPause.resume();
+    },
+
+    onPhotoFail({ message }) {
+      this.photoNote = message;
+      this.photoPause.resume();
     },
 
     async resolveAndFetch(text) {
@@ -429,28 +498,8 @@ export default {
         this.$emit('saved', entry);
         this.teardown();
       } catch (err) {
-        const msg = err?.message || '';
-        if (msg.includes('Lightning address')) {
-          this.$q.notify({
-            type: 'negative',
-            message: this.$t('No Lightning address'),
-            caption: this.$t('This profile cannot receive payments yet.'),
-            timeout: 4000,
-          });
-        } else if (msg.includes('already')) {
-          this.$q.notify({
-            type: 'warning',
-            message: this.$t('Already in your address book'),
-            timeout: 3000,
-          });
-        } else {
-          this.$q.notify({
-            type: 'negative',
-            message: this.$t("Couldn't save contact"),
-            caption: msg || this.$t('Please try again'),
-            timeout: 4000,
-          });
-        }
+        const { type, message, caption } = contactSaveError(err, this.$t.bind(this));
+        this.$q.notify({ type, message, caption: caption || undefined, timeout: 4000 });
       } finally {
         this.isSaving = false;
       }
@@ -598,16 +647,27 @@ export default {
   }
 }
 
+/* A column as wide as its widest button: the sheet is too narrow for a
+   row in most languages. */
 .scan-actions {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: stretch;
+  width: fit-content;
+  margin: 0 auto;
+  gap: 8px;
+}
+.scan-actions :deep(.qpb) {
+  width: 100%;
 }
 
 .scan-secondary-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.4rem;
-  padding: 0.5rem 0.9rem;
+  min-height: 44px;
+  padding: 0 0.9rem;
   border-radius: var(--radius-pill);
   background: transparent;
   border: 1px solid var(--border-card);

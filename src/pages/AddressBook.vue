@@ -75,7 +75,7 @@
                 </q-item-section>
                 <q-item-section>
                   <q-item-label style="color: #EF4444;">
-                    {{ $t('Clear All') }}
+                    {{ $t('Remove all contacts') }}
                   </q-item-label>
                 </q-item-section>
               </q-item>
@@ -125,9 +125,9 @@
           <div class="delete-icon-wrapper">
             <Icon icon="tabler:alert-triangle" width="32" height="32" class="delete-icon"/>
           </div>
-          <div class="delete-title">{{ $t('Clear All Contacts') }}</div>
+          <div class="delete-title">{{ $t('Remove all contacts?') }}</div>
           <div class="delete-message" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'">
-            {{ $t('This will permanently delete all your contacts. This action cannot be undone.') }}
+            {{ $t('Payments with them stay in your history.') }}
           </div>
         </q-card-section>
 
@@ -143,7 +143,7 @@
           <q-btn
             unelevated
             no-caps
-            :label="$t('Clear All')"
+            :label="$t('Remove all')"
             @click="executeClearAll"
             class="delete-action-btn"
           />
@@ -159,8 +159,13 @@
 <script>
 import { useAddressBookStore } from '../stores/addressBook'
 import { usePayContact } from '../composables/usePayContact'
+import { preloadContactPaymentPipeline } from '../components/contactPaymentPipeline.js'
+import { useChatRuntime } from '../composables/useChatRuntime'
+import { contactTapPath } from '../components/chat/threadRows.js'
 import { useIdentityStore } from '../stores/identity'
 import { useTransactionMetadataStore } from '../stores/transactionMetadata'
+import { refreshContactLastPaid } from '../composables/useContactLastPaid.js'
+import { contactPageRoute } from '../services/dm/routes.js'
 import { mapActions, mapState } from 'pinia'
 
 // Nostr contacts get a quiet re-sync the moment the user reaches for
@@ -184,6 +189,9 @@ export default {
       showClearAllConfirmDialog: false,
     }
   },
+  setup() {
+    return { chatAvailable: useChatRuntime().available }
+  },
   computed: {
     // Surfaced for the kebab's disabled state. `isSyncing` is read by
     // the status component directly off the store.
@@ -201,8 +209,11 @@ export default {
   // not only while this page is mounted. This page keeps just the
   // explicit actions: manual sync and kebab restore.
   async created() {
+    preloadContactPaymentPipeline()
     await this.initializeAddressBook()
     if (this.creatingFromRoute) this.showAddModal()
+    // Quick pay and "Last paid" catch up with what History lists as paid.
+    refreshContactLastPaid()
   },
   watch: {
     // Also supports opening the form while Address Book is already mounted.
@@ -285,7 +296,7 @@ export default {
         return
       }
       const caption = result.identityOnly > 0
-        ? this.$t('{n} couldn\'t be restored. They have no Lightning address right now.', { n: result.identityOnly })
+        ? this.$t('{n} couldn\'t be restored. They have no payment address right now.', { n: result.identityOnly })
         : undefined
       this.$q.notify({
         type: 'positive',
@@ -302,16 +313,18 @@ export default {
 
     /** A row tap: push the contact's own page. */
     openContact(entry) {
-      this.$router.push(`/address-book/${entry.id}`)
+      // A contact with a Nostr identity opens the chat; the contact page
+      // is one tap away from its header. Everyone else opens it directly.
+      this.$router.push(contactTapPath(entry, this.chatAvailable))
     },
 
     async executeClearAll() {
       try {
         await useAddressBookStore().clearAll()
         this.showClearAllConfirmDialog = false
-        this.$q.notify({ type: 'positive', message: this.$t('Contacts cleared') })
+        this.$q.notify({ type: 'positive', message: this.$t('Contacts removed') })
       } catch (error) {
-        this.$q.notify({ type: 'negative', message: this.$t('Couldn\'t clear contacts') })
+        this.$q.notify({ type: 'negative', message: this.$t("Couldn't remove contacts") })
       }
     },
 
@@ -326,7 +339,13 @@ export default {
 
     async handleEntrySaved(entry) {
       this.selectedEntry = null
-      if (!this.creatingFromRoute || !entry?.id) return
+      // A new contact opens on its own page, ready to pay. A contact made
+      // from a receipt stays here: Back still leads to that receipt.
+      if (!this.creatingFromRoute) {
+        if (entry?.id) this.$router.push(contactPageRoute(entry.id))
+        return
+      }
+      if (!entry?.id) return
       // Capture before the modal closes and consumes its route parameters.
       // Never use the active wallet: it can change while creating a contact.
       const { transaction, wallet } = this.$route.query

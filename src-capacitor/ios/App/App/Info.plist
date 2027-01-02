@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>BuhoGo</string>
+	<string>BuhoGO</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -20,15 +20,60 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- The wallet apps "Pay from another wallet" may open, by their own
+	     link scheme (utils/walletAppLinks.js). canOpenURL answers only for the
+	     schemes listed here; keep both lists the same, at most 25. -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>alby</string>
+		<string>aqua</string>
+		<string>bitkit</string>
+		<string>blink</string>
+		<string>blitz</string>
+		<string>blixtwallet</string>
+		<string>bluewallet</string>
+		<string>cakewallet</string>
+		<string>squarecash</string>
+		<string>cashme</string>
+		<string>coinsnap</string>
+		<string>glow</string>
+		<string>manna</string>
+		<string>muun</string>
+		<string>phoenix</string>
+		<string>river</string>
+		<string>strike</string>
+		<string>walletofsatoshi</string>
+		<string>zebedee</string>
+		<string>zeusln</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
-	<key>UIMainStoryboardFile</key>
-	<string>Main</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default Configuration</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+					<key>UISceneStoryboardFile</key>
+					<string>Main</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
-		<string>armv7</string>
+		<string>arm64</string>
 	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
@@ -49,24 +94,12 @@
 	<string>BuhoGO uses the camera to scan Lightning, Bitcoin, and Nostr QR codes so you can pay invoices and add contacts without typing them by hand.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>BuhoGO uses Face ID to lock the app and to confirm sensitive actions like revealing your recovery phrase.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>BuhoGO uses your location only while the Bitcoin map is open, to show places near you that accept bitcoin. It is never stored or shared.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>BuhoGO can read QR codes from saved screenshots so you can pay or sign in from images you have already received.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>mybuho.buhogo.oauth</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<!--
-				  Reverse-DNS form of the iOS OAuth client ID issued by Google
-				  Cloud Console. Replace `XXXXX-YYYYY` with the prefix from your
-				  client ID (the part before `.apps.googleusercontent.com`).
-				  Must match VITE_GOOGLE_OAUTH_IOS_REDIRECT_URI's scheme.
-				-->
-				<string>com.googleusercontent.apps.REPLACE-WITH-IOS-CLIENT-ID-PREFIX</string>
-			</array>
-		</dict>
 		<!--
 		  Payment deep links. The iOS system camera (and other apps) can
 		  only hand a scanned lightning:/bitcoin:/lnurl* URI to BuhoGO
@@ -91,6 +124,36 @@
 				<string>lnurl</string>
 				<string>lnurlp</string>
 				<string>lnurlw</string>
+			</array>
+		</dict>
+		<!--
+		  BuhoGO's own scheme, for links meant for BuhoGO in particular:
+		  buhogo://pay?request=… is a checkout's "BuhoGO" entry (the
+		  payment, which the person confirms; utils/paymentLink.js), and
+		  buhogo://nwc/connected is the way back from a wallet app that
+		  approved a connection (utils/nwcPairing.js). Same as the Android
+		  intent filter.
+		-->
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>mybuho.buhogo.links</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>buhogo</string>
+			</array>
+		</dict>
+		<!--
+		  A wallet's NWC connection (NIP-47): "Connect" in a wallet app
+		  opens BuhoGO's connect sheet with it, same as the Android intent
+		  filter. The no-`+` form is what some wallets still write.
+		-->
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>mybuho.buhogo.nwc</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>nostr+walletconnect</string>
+				<string>nostrwalletconnect</string>
 			</array>
 		</dict>
 	</array>

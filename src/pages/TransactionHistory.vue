@@ -30,6 +30,13 @@
       </q-btn>
     </div>
 
+    <div v-if="requestedWallet && historyWallet" class="history-owner" role="status">
+      {{ historyWallet.name || $t('Wallet') }}
+      <span v-if="requestedPayment && activeFilter === 'all' && !isLoading && !focusedPayment">
+        {{ $t('This payment has not appeared in History yet.') }}
+      </span>
+    </div>
+
     <!-- Filter Tabs -->
     <div class="filter-section">
       <q-tabs
@@ -163,7 +170,7 @@
 
         <span class="tx-row-body">
           <span class="tx-row-title" :class="$q.dark.isActive ? 'tx-row-title-dark' : 'tx-row-title-light'">
-            {{ $t('Bitcoin deposit') }}
+            {{ movedFundsStore.isReturn(historyWalletId, deposit.txId) ? $t('Your Bitcoin is coming back') : $t('Bitcoin deposit') }}
           </span>
           <span class="tx-row-sub" :class="$q.dark.isActive ? 'tx-row-muted-dark' : 'tx-row-muted-light'">
             <template v-if="deposit.confirmed">
@@ -188,7 +195,7 @@
             <span class="tx-claim-btn">{{ $t('Claim') }}</span>
           </span>
           <span v-else class="tx-row-fiat" :class="$q.dark.isActive ? 'tx-row-muted-dark' : 'tx-row-muted-light'">
-            {{ deposit.confirmed ? '' : $t('Confirming...') }}
+            {{ deposit.confirmed ? '' : $t('Confirming…') }}
           </span>
         </span>
       </button>
@@ -319,7 +326,7 @@
                 spellcheck="false"
                 autocapitalize="off"
                 autocomplete="off"
-                :placeholder="$t('bc1...')"
+                :placeholder="$t('bc1…')"
                 class="refund-advanced-input"
                 :class="$q.dark.isActive ? 'input-dark' : 'input-light'"
               />
@@ -357,10 +364,23 @@
     <PaymentConfirmation
       v-model="showClaimSuccess"
       :amount="claimSuccessAmount"
-      :label="$t('Bitcoin Claimed')"
+      :label="$t('Bitcoin claimed')"
       accent-color="orange"
       @closed="onClaimSuccessClosed"
     />
+
+    <!-- Unanswered sends can be absent from the provider's list entirely. -->
+    <div v-if="receipts.length" class="receipt-list">
+      <button v-for="item in receipts" :key="item.id" type="button" class="receipt-item" @click="showReceipt(item.id)">
+        <Icon :icon="item.state === 'settled' ? 'tabler:check' : item.state === 'failed' ? 'tabler:x' : 'tabler:clock'" width="20" />
+        <span>
+          <strong>{{ item.title }}</strong>
+          <small>{{ item.source }} · {{ item.time }}</small>
+        </span>
+        <HiddenAmount>{{ item.amount }}</HiddenAmount>
+        <Icon icon="tabler:chevron-right" width="16" />
+      </button>
+    </div>
 
     <!-- Skeleton loading state — wraps in .tx-groups > .tx-group > .tx-rows
          so it inherits the same horizontal padding (16px) and inter-row
@@ -425,171 +445,196 @@
           <q-slide-transition>
             <div v-show="group.expanded || group.isFlat" class="tx-rows">
               <template v-for="tx in group.transactions" :key="tx.id">
-                <!-- Regular row -->
-                <button
+                <!-- Regular row. A payment that can be made again slides left
+                     to Pay again (a full swipe, past half the row); without a
+                     slot the row cannot move at all. Transaction Details
+                     carries the same action as a visible row. -->
+                <q-slide-item
                   v-if="!tx.isGroup"
-                  type="button"
-                  class="tx-row"
-                  :class="[
-                    $q.dark.isActive ? 'tx-row-dark' : 'tx-row-light',
-                    { 'tx-row-pending': tx.status === 'pending' }
-                  ]"
-                  @click="viewTransaction(tx)"
+                  class="tx-slide"
+                  @slide="onPayAgainSlide"
+                  @right="onPayAgainSwipe(tx, $event)"
                 >
-                  <!-- Icon / avatar -->
-                  <span class="tx-row-icon-wrap">
-                    <ContactAvatar
-                      v-if="getContactForTransaction(tx)"
-                      class="tx-row-avatar"
-                      :entry="getContactForTransaction(tx)"
-                      :initial-length="2"
-                    />
-                    <!--
-                      A Learn & Earn reward has no counterparty address for
-                      the avatar chain below to resolve, so it carries the
-                      BuhoGO mark. It sits after the contact branch because
-                      nothing auto-stamps a contact on an incoming payment:
-                      one being there means the user assigned it, and that
-                      outranks our branding. Plain <img> rather than
-                      ContactAvatar because that component's picture prop
-                      only accepts https/data URLs, not an asset path.
-                    -->
-                    <span v-else-if="isEarnRewardTx(tx)" class="tx-row-icon tx-row-icon-earn">
-                      <img :src="earnBrandLogo" class="tx-row-earn-logo" alt="" aria-hidden="true" />
+                  <template v-if="payAgainTargets[tx.id]" #right>
+                    <span class="tx-slide-action">
+                      <Icon icon="tabler:repeat" width="22" height="22" />
+                      <span>{{ $t('Pay again') }}</span>
                     </span>
-                    <ContactAvatar
-                      v-else-if="getTxAvatarPicture(tx)"
-                      class="tx-row-avatar"
-                      :picture="getTxAvatarPicture(tx)"
-                      :entry="{ address: getTxCounterparty(tx) }"
-                      :name="txTitle(tx).kind === 'message' ? '' : txTitle(tx).full"
-                      :initial-length="2"
-                    />
-                    <!-- Status rows (awaiting / expired) keep the icon
-                         circle — a clock says more than a silhouette
-                         there. Every completed row is avatar-first: the
-                         person/brand carries identity, the corner badge
-                         below carries the movement type. -->
-                    <span
-                      v-else-if="tx.status !== 'completed'"
-                      class="tx-row-icon"
-                      :class="[
-                        $q.dark.isActive ? 'tx-row-icon-dark' : 'tx-row-icon-light',
-                        `tx-row-icon-${getTxIconTone(tx)}`,
-                        { 'tx-row-icon-bitcoin': isBitcoinTransaction(tx) && tx.status !== 'expired' }
-                      ]"
-                    >
-                      <Icon :icon="getTxIcon(tx)" width="18" height="18" />
-                    </span>
-                    <ContactAvatar
-                      v-else
-                      class="tx-row-avatar"
-                      :entry="{ address: getTxCounterparty(tx) }"
-                    />
-                    <!-- Movement-type badge (received / sent / POS /
-                         batch / transfer / zap) riding the avatar corner. -->
-                    <span
-                      v-if="getTxBadge(tx)"
-                      class="tx-row-type-badge"
-                      :class="getTxBadge(tx).cls"
-                    >
-                      <Icon :icon="getTxBadge(tx).icon" width="10" height="10" />
-                    </span>
-                  </span>
-
-                  <!-- Text column -->
-                  <span class="tx-row-body">
-                    <span class="tx-row-title-row">
-                      <!-- Names and memos shorten at the end, where the
-                           least meaning sits. An address shortens in the
-                           middle instead, so both the person and the
-                           service they were paid at stay readable. Both
-                           halves stay in the DOM, so screen readers and
-                           the details view still get the whole string. -->
-                      <span
-                        v-if="txTitle(tx).parts"
-                        class="tx-row-title tx-row-title-split"
-                        :class="$q.dark.isActive ? 'tx-row-title-dark' : 'tx-row-title-light'"
-                      >
-                        <span class="tx-row-title-head">{{ txTitle(tx).parts.head }}</span
-                        ><span class="tx-row-title-tail">{{ txTitle(tx).parts.tail }}</span>
+                  </template>
+                  <button
+                    type="button"
+                    class="tx-row"
+                    :class="[
+                      $q.dark.isActive ? 'tx-row-dark' : 'tx-row-light',
+                      { 'tx-row-pending': tx.status === 'pending', 'tx-row-focused': tx === focusedPayment }
+                    ]"
+                    @click="viewTransaction(tx)"
+                  >
+                    <!-- Icon / avatar -->
+                    <span class="tx-row-icon-wrap">
+                      <!-- A Branta-verified business: its own logo, saved with the payment. -->
+                      <ContactAvatar
+                        v-if="getTxVerifiedBusiness(tx)"
+                        class="tx-row-avatar"
+                        :logo="getTxVerifiedBusiness(tx).avatar"
+                        :name="getTxVerifiedBusiness(tx).name"
+                        :initial-length="2"
+                      />
+                      <ContactAvatar
+                        v-else-if="getContactForTransaction(tx)"
+                        class="tx-row-avatar"
+                        :entry="getContactForTransaction(tx)"
+                        :initial-length="2"
+                      />
+                      <!--
+                        A Learn & Earn reward has no counterparty address for
+                        the avatar chain below to resolve, so it carries the
+                        BuhoGO mark. It sits after the contact branch because
+                        nothing auto-stamps a contact on an incoming payment:
+                        one being there means the user assigned it, and that
+                        outranks our branding. Plain <img> rather than
+                        ContactAvatar because that component's picture prop
+                        only accepts https/data URLs, not an asset path.
+                      -->
+                      <span v-else-if="isEarnRewardTx(tx)" class="tx-row-icon tx-row-icon-earn">
+                        <img :src="earnBrandLogo" class="tx-row-earn-logo" alt="" aria-hidden="true" />
                       </span>
-                      <!-- A message is quoted and unbolded so it reads as
-                           something someone wrote, never as a contact the
-                           user saved. See resolveTxTitle(). -->
+                      <ContactAvatar
+                        v-else-if="getTxAvatarPicture(tx)"
+                        class="tx-row-avatar"
+                        :picture="getTxAvatarPicture(tx)"
+                        :entry="{ address: getTxCounterparty(tx) }"
+                        :name="txTitle(tx).kind === 'message' ? '' : txTitle(tx).full"
+                        :initial-length="2"
+                      />
+                      <!-- Status rows (awaiting / expired) keep the icon
+                           circle — a clock says more than a silhouette
+                           there. Every completed row is avatar-first: the
+                           person/brand carries identity, the corner badge
+                           below carries the movement type. -->
                       <span
-                        v-else
-                        class="tx-row-title"
+                        v-else-if="tx.status !== 'completed'"
+                        class="tx-row-icon"
                         :class="[
-                          $q.dark.isActive ? 'tx-row-title-dark' : 'tx-row-title-light',
-                          { 'tx-row-title-message': txTitle(tx).kind === 'message' }
+                          $q.dark.isActive ? 'tx-row-icon-dark' : 'tx-row-icon-light',
+                          `tx-row-icon-${getTxIconTone(tx)}`,
+                          { 'tx-row-icon-bitcoin': isBitcoinTransaction(tx) && tx.status !== 'expired' }
                         ]"
                       >
-                        <template v-if="txTitle(tx).kind === 'message'">&#8220;{{ txTitle(tx).full }}&#8221;</template>
-                        <template v-else>{{ txTitle(tx).full }}</template>
+                        <Icon :icon="getTxIcon(tx)" width="18" height="18" />
                       </span>
-                      <!-- L1 badge — calls out on-chain transactions
-                           (deposits + cooperative-exit withdrawals) so a
-                           user scanning history can tell on-chain apart
-                           from Lightning at a glance. Survives the
-                           post-claim transition because the claimed-tx
-                           ids are persisted to localStorage. -->
+                      <ContactAvatar
+                        v-else
+                        class="tx-row-avatar"
+                        :entry="{ address: getTxCounterparty(tx) }"
+                      />
+                      <!-- Movement-type badge (received / sent / POS /
+                           batch / transfer / zap) riding the avatar corner. -->
                       <span
-                        v-if="isBitcoinTransaction(tx)"
-                        class="tx-l1-badge"
-                        :class="$q.dark.isActive ? 'tx-l1-badge-dark' : 'tx-l1-badge-light'"
+                        v-if="getTxBadge(tx)"
+                        class="tx-row-type-badge"
+                        :class="getTxBadge(tx).cls"
                       >
-                        {{ $t('On-chain') }}
+                        <Icon :icon="getTxBadge(tx).icon" width="10" height="10" />
                       </span>
-                      <!-- Source chip — same visual as the L1 badge, marking
-                           rows written by an auxiliary payment path (internal
-                           transfer, batch send, kiosk sale). At most one chip
-                           per row; on-chain wins when both would apply. -->
+                    </span>
+
+                    <!-- Text column -->
+                    <span class="tx-row-body">
+                      <span class="tx-row-title-row">
+                        <!-- Names and memos shorten at the end, where the
+                             least meaning sits. An address shortens in the
+                             middle instead, so both the person and the
+                             service they were paid at stay readable. Both
+                             halves stay in the DOM, so screen readers and
+                             the details view still get the whole string. -->
+                        <span
+                          v-if="txTitle(tx).parts"
+                          class="tx-row-title tx-row-title-split"
+                          :class="$q.dark.isActive ? 'tx-row-title-dark' : 'tx-row-title-light'"
+                        >
+                          <span class="tx-row-title-head">{{ txTitle(tx).parts.head }}</span
+                          ><span class="tx-row-title-tail">{{ txTitle(tx).parts.tail }}</span>
+                        </span>
+                        <!-- A message is quoted and unbolded so it reads as
+                             something someone wrote, never as a contact the
+                             user saved. See resolveTxTitle(). -->
+                        <span
+                          v-else
+                          class="tx-row-title"
+                          :class="[
+                            $q.dark.isActive ? 'tx-row-title-dark' : 'tx-row-title-light',
+                            { 'tx-row-title-message': txTitle(tx).kind === 'message' }
+                          ]"
+                        >
+                          <template v-if="txTitle(tx).kind === 'message'">&#8220;{{ txTitle(tx).full }}&#8221;</template>
+                          <template v-else>{{ txTitle(tx).full }}</template>
+                        </span>
+                        <!-- L1 badge — calls out on-chain transactions
+                             (deposits + cooperative-exit withdrawals) so a
+                             user scanning history can tell on-chain apart
+                             from Lightning at a glance. Survives the
+                             post-claim transition because the claimed-tx
+                             ids are persisted to localStorage. Money back
+                             from a detour is no payment: its title says it all. -->
+                        <span
+                          v-if="isBitcoinTransaction(tx) && getTxMetadataSource(tx) !== 'returned'"
+                          class="tx-l1-badge"
+                          :class="$q.dark.isActive ? 'tx-l1-badge-dark' : 'tx-l1-badge-light'"
+                        >
+                          {{ $t('On-chain') }}
+                        </span>
+                        <!-- Source chip — same visual as the L1 badge, marking
+                             rows written by an auxiliary payment path (internal
+                             transfer, batch send, kiosk sale). At most one chip
+                             per row; on-chain wins when both would apply. -->
+                        <span
+                          v-else-if="getTxSourceChip(tx)"
+                          class="tx-l1-badge"
+                          :class="$q.dark.isActive ? 'tx-l1-badge-dark' : 'tx-l1-badge-light'"
+                        >
+                          {{ getTxSourceChip(tx) }}
+                        </span>
+                      </span>
+                      <span class="tx-row-sub" :class="$q.dark.isActive ? 'tx-row-muted-dark' : 'tx-row-muted-light'">
+                        {{ getTxSubtitle(tx) }}
+                      </span>
+                    </span>
+
+                    <!--
+                      Amount column.
+
+                      Headline shows the *recipient amount* (what the
+                      user typed when sending), not the gross deducted.
+                      The fee, when present, surfaces as a small inline
+                      note on the existing fiat sub-line so the user
+                      can reconcile "I sent X, the network took Y" at
+                      a glance — without adding a new row of vertical
+                      chrome. Spark-to-Spark and incoming transactions
+                      omit the fee badge entirely (getFeeBadge returns
+                      '').
+                    -->
+                    <span class="tx-row-amount-col">
                       <span
-                        v-else-if="getTxSourceChip(tx)"
-                        class="tx-l1-badge"
-                        :class="$q.dark.isActive ? 'tx-l1-badge-dark' : 'tx-l1-badge-light'"
+                        class="tx-row-amount"
+                        :class="[
+                          $q.dark.isActive ? 'tx-row-title-dark' : 'tx-row-title-light',
+                          {
+                            'tx-row-amount-in': tx.type === 'incoming' && tx.status === 'completed',
+                            'tx-row-amount-out': tx.type === 'outgoing' && tx.status === 'completed',
+                            'tx-row-amount-expired': tx.status === 'expired'
+                          }
+                        ]"
                       >
-                        {{ getTxSourceChip(tx) }}
+                        <HiddenAmount>{{ getFormattedAmount(tx) }}</HiddenAmount>
+                      </span>
+                      <span class="tx-row-fiat" :class="$q.dark.isActive ? 'tx-row-muted-dark' : 'tx-row-muted-light'">
+                        <!-- The fiat line is worked out once per row; without one the fee note stands alone. -->
+                        <template v-for="fiat in [getFiatAmount(tx)]" :key="fiat"><HiddenAmount v-if="fiat">{{ fiat }}</HiddenAmount><template v-if="getFeeBadge(tx)"><template v-if="fiat"> · </template>{{ getFeeBadge(tx) }}</template></template>
                       </span>
                     </span>
-                    <span class="tx-row-sub" :class="$q.dark.isActive ? 'tx-row-muted-dark' : 'tx-row-muted-light'">
-                      {{ getTxSubtitle(tx) }}
-                    </span>
-                  </span>
-
-                  <!--
-                    Amount column.
-
-                    Headline shows the *recipient amount* (what the
-                    user typed when sending), not the gross deducted.
-                    The fee, when present, surfaces as a small inline
-                    note on the existing fiat sub-line so the user
-                    can reconcile "I sent X, the network took Y" at
-                    a glance — without adding a new row of vertical
-                    chrome. Spark-to-Spark and incoming transactions
-                    omit the fee badge entirely (getFeeBadge returns
-                    '').
-                  -->
-                  <span class="tx-row-amount-col">
-                    <span
-                      class="tx-row-amount"
-                      :class="[
-                        $q.dark.isActive ? 'tx-row-title-dark' : 'tx-row-title-light',
-                        {
-                          'tx-row-amount-in': tx.type === 'incoming' && tx.status === 'completed',
-                          'tx-row-amount-out': tx.type === 'outgoing' && tx.status === 'completed',
-                          'tx-row-amount-expired': tx.status === 'expired'
-                        }
-                      ]"
-                    >
-                      <HiddenAmount>{{ getFormattedAmount(tx) }}</HiddenAmount>
-                    </span>
-                    <span class="tx-row-fiat" :class="$q.dark.isActive ? 'tx-row-muted-dark' : 'tx-row-muted-light'">
-                      <HiddenAmount>{{ getFiatAmount(tx) }}</HiddenAmount><template v-if="getFeeBadge(tx)"> · {{ getFeeBadge(tx) }}</template>
-                    </span>
-                  </span>
-                </button>
+                  </button>
+                </q-slide-item>
 
                 <!-- Micropayment group -->
                 <div v-if="tx.isGroup" class="tx-micro">
@@ -678,7 +723,7 @@
           @click="loadMoreTransactions"
         >
           <Icon icon="tabler:circle-plus" width="18" height="18" class="q-mr-sm" />
-          {{ $t('Load More') }}
+          {{ $t('Load more') }}
         </q-btn>
       </div>
 
@@ -693,7 +738,7 @@
     </q-scroll-area>
 
     <!-- Empty State -->
-    <div v-else-if="filteredTransactions.length === 0"
+    <div v-else-if="!receipts.length && filteredTransactions.length === 0"
          :class="$q.dark.isActive ? 'empty_state_dark' : 'empty_state_light'">
       <img
         src="/Onboarding wizard spark/storyset-receipt-bro.svg"
@@ -702,9 +747,9 @@
         aria-hidden="true"
       />
       <div class="empty-title" :class="$q.dark.isActive ? 'empty_title_dark' : 'empty_title_light'">
-        {{ activeFilter === 'all' ? $t('No transactions yet') : $t('No transactions found') }}
+        {{ requestedPayment ? $t('History') : activeFilter === 'all' ? $t('No transactions yet') : $t('No transactions found') }}
       </div>
-      <div class="empty-subtitle" :class="$q.dark.isActive ? 'empty_subtitle_dark' : 'empty_subtitle_light'">
+      <div v-if="!requestedPayment" class="empty-subtitle" :class="$q.dark.isActive ? 'empty_subtitle_dark' : 'empty_subtitle_light'">
         {{
           activeFilter === 'all'
             ? $t('Send or receive your first payment and it will show up here.')
@@ -725,14 +770,16 @@
 </template>
 
 <script>
-import { NostrWebLNProvider } from "@getalby/sdk";
 import PaymentConfirmation from '../components/PaymentConfirmation.vue';
 import ContactAvatar from '../components/AddressBook/ContactAvatar.vue';
+import { brantaAvatar } from '../utils/branta.js';
 import HiddenAmount from '../components/HiddenAmount.vue';
 import { fiatRatesService } from '../utils/fiatRates.js';
-import { formatAmount as formatAmountUtil, formatAmountWithPrefix } from '../utils/amountFormatting.js';
+import { approximately, formatSatoshis, formatAmount as formatAmountUtil, formatAmountWithPrefix, formatFiatAmount, formatPercent } from '../utils/amountFormatting.js';
+import { useOpenSendsStore } from '../stores/openSends';
 import { useWalletStore } from '../stores/wallet';
 import { useBitcoinDepositsStore } from '../stores/bitcoinDeposits';
+import { useMovedFundsStore } from '../stores/movedFunds';
 import { BITCOIN_DEPOSIT_POLL_MS, AUTO_CLAIM_THRESHOLDS } from '../stores/bitcoinPreferences';
 import { useAddressBookStore } from '../stores/addressBook';
 import { useTransactionMetadataStore } from '../stores/transactionMetadata';
@@ -745,8 +792,14 @@ import { zapInfoFromTx } from '../utils/zaps';
 import { zapperDisplayName, zapperPicture } from '../services/zapperProfiles';
 import { NOSTRICH_HEAD_ICON } from '../utils/nostrIcon.js';
 import { splitAddressForDisplay } from '../utils/addressUtils.js';
-import { getTxDescription, getTxMessage as resolveTxMessage, isPlaceholderDescription } from '../utils/txMessage.js';
+import { activityTitle, isRawPaymentIdentifier } from '../utils/paymentDestination.js';
+import { getTxDescription, getTxMessage as resolveTxMessage } from '../utils/txMessage.js';
 import { readCachedTransactions, mergeCachedTransactions } from '../utils/txCache.js';
+import { payAgainTarget } from '../utils/payAgain.js';
+import { nwcPaymentHash } from '../utils/nwcWallet.js';
+import { listNwcTransactions } from '../services/nwcReceive.js';
+import { usePayContact } from '../composables/usePayContact.js';
+import { haptics } from '../utils/haptics.js';
 
 // How often open history re-checks pending invoices against their expiry.
 const INVOICE_EXPIRY_CHECK_MS = 15000;
@@ -756,6 +809,7 @@ const INVOICE_EXPIRY_CHECK_MS = 15000;
 // (e.g. 'nostr', 'phone') and only need a new entry here, no logic change.
 const TX_SOURCE_CHIP_KEYS = {
   'internal-transfer': 'Transfer',
+  'auto-transfer': 'Auto-Transfer',
   'social-bucket': 'Profile payout',
   batch: 'Batch',
   kiosk: 'Kiosk',
@@ -768,8 +822,10 @@ const TX_SOURCE_CHIP_KEYS = {
 // avatar or arrow already tells the story).
 const TX_SOURCE_ICONS = {
   'internal-transfer': 'tabler:arrows-exchange',
+  'auto-transfer': 'tabler:arrow-autofit-right',
   'social-bucket': 'tabler:user-dollar',
   kiosk: 'tabler:building-store',
+  returned: 'tabler:arrow-loop-left',
 };
 
 export default {
@@ -784,17 +840,25 @@ export default {
       isLoading: true,
       isRefreshing: false,
       activeFilter: 'all',
+      // Capture the route owner for the entire lifetime of this read. Follow-up
+      // links must never switch the active wallet or fall through to another one.
+      initialWalletId: null,
+      requestedWallet: typeof this.$route?.query?.wallet === 'string' ? this.$route.query.wallet : '',
+      requestedPayment: typeof this.$route?.query?.payment === 'string' ? this.$route.query.payment : '',
       transactions: [],
       // Last known list, shown while the first fresh batch loads.
       cachedTransactions: [],
       walletState: {},
       walletStore: null,
       bitcoinDepositsStore: null,
+      movedFundsStore: null,
       depositPollingInterval: null,
       invoiceExpiryInterval: null,
       depositRead: 0,
       addressBookStore: null,
       metadataStore: null,
+      // A swipe past the Pay again threshold (one haptic tap per crossing).
+      payAgainArmed: false,
       expandedGroups: new Set(),
       expandedMicropaymentGroups: new Set(),
       showLoadingScreen: true,
@@ -843,22 +907,53 @@ export default {
     claimNeedsManual() {
       return this.manualClaimAllowed(this.claimingDeposit);
     },
-    /** BuhoGO mark shown on Learn & Earn reward rows. */
+    /** Learn & Earn mark shown on reward rows. */
     earnBrandLogo() {
       return EARN_BRAND.logo;
     },
 
-    /**
-     * The wallet this page is rendering. TransactionHistory always shows
-     * exactly one wallet's list (this.walletState.activeWalletId,
-     * refreshed at the top of loadTransactions), so every metadata
-     * read/write here is scoped to it. This is what stops a note/tag/
-     * contact written from this page leaking onto another wallet's
-     * transaction that happens to share the same provider-assigned id
-     * (see transactionMetadata.js).
-     */
     historyWalletId() {
-      return this.walletState?.activeWalletId || null;
+      return this.requestedWallet || this.initialWalletId || this.walletStore?.activeWalletId;
+    },
+
+    historyWallet() {
+      return this.walletStore?.wallets.find(wallet => wallet.id === this.historyWalletId);
+    },
+
+    focusedPayment() {
+      if (!this.requestedPayment || !this.requestedWallet) return null;
+      return this.filteredTransactions.find(tx => tx.type === 'outgoing' && tx.id === this.requestedPayment && (!tx.walletId || tx.walletId === this.requestedWallet)) || null;
+    },
+
+    // Keep an explicitly opened receipt visible even when Pay with chose
+    // a different wallet. Never silently change the active wallet.
+    receipts() {
+      if (!this.walletStore || this.walletStore.isKioskRestricted || this.activeFilter !== 'all') return [];
+      const ledger = useOpenSendsStore();
+      const selected = ledger.receipt(this.$route.query.receipt);
+      const open = ledger.live.filter(item => item.state === 'unknown' && item.walletId === this.historyWalletId && item.id !== selected?.id);
+      if (selected) open.unshift(selected);
+      return open.map(item => ({
+        id: item.id,
+        state: item.state,
+        title: item.state === 'settled' ? this.$t('Payment sent') : item.state === 'failed' ? this.$t('Payment failed')
+          : item.context === 'auto-transfer' ? this.$t('Transfer not confirmed') : this.$t('Payment not confirmed'),
+        source: this.walletStore.wallets.find(w => w.id === item.walletId)?.name || this.$t('Wallet'),
+        time: new Date(item.createdAt).toLocaleString(this.$i18n.locale, { dateStyle: 'short', timeStyle: 'short' }),
+        amount: formatSatoshis(item.amountSats, this.walletStore.useBip177Format),
+      }));
+    },
+
+    /** Per row: what Pay again would pay (utils/payAgain), for the rows that offer it. */
+    payAgainTargets() {
+      const targets = {};
+      if (!this.metadataStore) return targets;
+      for (const tx of this.filteredTransactions) {
+        if (!tx?.id || tx.isGroup) continue;
+        const target = payAgainTarget({ tx, metadata: this.metadataStore.getMetadataForTransaction(tx.id, this.historyWalletId) });
+        if (target) targets[tx.id] = target;
+      }
+      return targets;
     },
 
     filteredTransactions() {
@@ -927,7 +1022,7 @@ export default {
         timeWindowSeconds: 3600,
         descriptionSimilarity: 0.75,
         minGroupSize: 4,
-        enabled: true
+        enabled: !this.focusedPayment
       });
 
       // Time sections anchor rows: a bare "02:16" on a row from three days
@@ -1016,13 +1111,12 @@ export default {
       return this.pendingBitcoinDeposits.filter(d => this.manualClaimAllowed(d));
     },
 
-    activeWalletName() {
-      return this.walletStore?.activeWallet?.name || 'Wallet';
-    }
+
   },
   async created() {
     this.walletStore = useWalletStore();
     this.bitcoinDepositsStore = useBitcoinDepositsStore();
+    this.movedFundsStore = useMovedFundsStore();
     this.addressBookStore = useAddressBookStore();
     this.metadataStore = useTransactionMetadataStore();
 
@@ -1035,7 +1129,12 @@ export default {
     // saved wallets are loaded, while the wallet may still be connecting.
     await this.walletStore.whenHydrated();
     try { this.walletState = JSON.parse(localStorage.getItem('buhoGO_wallet_state')) || {}; } catch { /* defaults */ }
-    this.cachedTransactions = readCachedTransactions(this.walletStore.activeWalletId);
+    this.initialWalletId = this.walletStore.activeWalletId;
+    if (this.requestedWallet && !this.historyWallet) {
+      this.$router.replace('/wallet');
+      return;
+    }
+    this.cachedTransactions = readCachedTransactions(this.historyWalletId);
     this.expireStaleInvoices();
     // An invoice's deadline passes while the list sits open; re-judge
     // pending ones against the clock so "Awaiting payment" flips to
@@ -1064,12 +1163,15 @@ export default {
   },
 
   watch: {
+    focusedPayment(tx) {
+      if (tx) this.$nextTick(() => this.$el?.querySelector?.('.tx-row-focused')?.scrollIntoView({ block: 'nearest' }));
+    },
     claimNeedsManual(needed) {
       if (!needed && !this.isClaimingDeposit) this.showClaimDialog = false;
     },
     'walletStore.depositsRefreshSignal'() {
       const walletId = this.walletStore.activeWalletId;
-      if (this.walletStore.lastDepositsRefreshWalletId !== walletId) return;
+      if (this.historyWalletId !== walletId || this.walletStore.lastDepositsRefreshWalletId !== walletId) return;
       this.pendingBitcoinDeposits = this.pendingBitcoinDeposits.filter(d => !this.walletStore.isDepositClaimed(d.txId, d.outputIndex));
       this.loadPendingDeposits();
       this.loadTransactions();
@@ -1083,6 +1185,9 @@ export default {
     }
   },
   methods: {
+    showReceipt(id) {
+      useOpenSendsStore().showReceipt(id);
+    },
     manualClaimAllowed(deposit) {
       return !!this.bitcoinDepositsStore?.needsManual(deposit);
     },
@@ -1191,8 +1296,8 @@ export default {
 
     /**
      * The human message riding on a transaction: the payer's LUD-12
-     * comment when there is one, else the invoice memo. Returns '' when
-     * neither exists — never invents text.
+     * comment when there is one, else the invoice memo, else what the
+     * payment link said. Returns '' when none exists — never invents text.
      */
     getTxMessage(tx) {
       if (!tx) return '';
@@ -1200,8 +1305,14 @@ export default {
       // zapper attached ("Great note! ⚡"). Its description is machine
       // payload, so the shared resolver must not see it.
       const zap = this.getTxZap(tx);
-      if (zap) return zap.note || '';
-      return resolveTxMessage(tx);
+      if (zap) return isRawPaymentIdentifier(zap.note) ? '' : zap.note || '';
+      return resolveTxMessage(tx, this.getSavedDescription(tx));
+    },
+
+    /** What the payment link said this payment is for, kept at send time. '' when unset. */
+    getSavedDescription(tx) {
+      if (!tx?.id || !this.metadataStore) return '';
+      return this.metadataStore.getDescriptionForTransaction(tx.id, this.historyWalletId);
     },
 
     /**
@@ -1250,6 +1361,17 @@ export default {
      * phone-rail case — its explicit `picture` URL gate only accepts
      * https/data URLs, not a bundled asset path.
      */
+    /**
+     * The Branta-verified business a send went to, from the record saved with
+     * it: { name, avatar } (avatar null without a logo), or null.
+     */
+    getTxVerifiedBusiness(tx) {
+      if (!tx?.id || tx.type !== 'outgoing' || !this.metadataStore) return null;
+      const verified = this.metadataStore.getMerchantVerificationForTransaction(tx.id, this.historyWalletId);
+      if (!verified || !verified.name) return null;
+      return { name: verified.name, avatar: brantaAvatar(verified) };
+    },
+
     getTxAvatarPicture(tx) {
       if (!tx || !tx.id || !this.metadataStore) return null;
       try {
@@ -1279,7 +1401,8 @@ export default {
     /**
      * The top line of a transaction row, plus what kind of thing it is.
      *
-     * Priority, first hit wins: pending/expired status → contact name →
+     * Priority, first hit wins: pending/expired status → Branta-verified
+     * business → contact name →
      * metadata label (internal transfer / batch / kiosk) → Learn & Earn
      * reward → auto-withdraw note → zap sender → recipient address
      * (sends only) → the payment's own message → a generic direction
@@ -1305,27 +1428,34 @@ export default {
       if (!tx) return { full: '', kind: 'generic' };
       if (tx.status === 'pending') {
         return {
-          full: tx.type === 'incoming' ? this.$t('Awaiting payment') : this.$t('Sending...'),
+          full: tx.type === 'incoming' ? this.$t('Awaiting payment') : this.$t('Sending…'),
           kind: 'status'
         };
       }
       if (tx.status === 'expired') return { full: this.$t('Invoice expired'), kind: 'status' };
 
-      const contact = this.getContactForTransaction(tx);
-      if (contact) return { full: contact.name, kind: 'name' };
+      // A Branta-verified business is who was paid, as on the confirm sheet.
+      const business = this.getTxVerifiedBusiness(tx);
+      if (business?.name && !isRawPaymentIdentifier(business.name)) return { full: business.name, kind: 'name' };
 
-      const label = this.getTxMetadataLabel(tx);
+      const contact = this.getContactForTransaction(tx);
+      if (contact?.name && !isRawPaymentIdentifier(contact.name)) return { full: contact.name, kind: 'name' };
+
+      const candidate = this.getTxMetadataLabel(tx);
+      const label = isRawPaymentIdentifier(candidate) ? '' : candidate;
+      // An Auto-Transfer stamps its destination's name; the row says where it went.
+      if (this.getTxMetadataSource(tx) === 'auto-transfer') {
+        return { full: label ? this.$t('To {name}', { name: label }) : this.$t('Auto-Transfer'), kind: 'name' };
+      }
       if (label) return { full: label, kind: 'name' };
+      if (this.getTxMetadataSource(tx) === 'returned') return { full: this.$t('Back in your balance'), kind: 'name' };
 
       // Below anything the user assigned, but above the message fallback:
       // otherwise the row leaks the raw, untranslated invoice memo.
       const earnTitle = this.getEarnRewardTitle(tx);
       if (earnTitle) return { full: earnTitle, kind: 'name' };
 
-      if (this.isAutoWithdraw(tx)) {
-        const note = this.getAutoWithdrawNote(tx);
-        return { full: note || this.$t('Auto-Transfer'), kind: 'name' };
-      }
+      if (this.isAutoWithdraw(tx)) return { full: this.$t('Auto-Transfer'), kind: 'name' };
 
       // Zap: the row is about WHO zapped. Resolved profile name when the
       // relays have answered, a shortened npub until then — reactive, so
@@ -1337,25 +1467,11 @@ export default {
         return { full: zapperDisplayName(zap) || this.$t('Zap received'), kind: 'name' };
       }
 
-      // Sends answer "who did I pay", so the address outranks the memo.
-      const counterparty = this.getTxCounterparty(tx);
-      if (counterparty) return { full: counterparty, kind: 'address' };
-
-      const message = this.getTxMessage(tx);
-      if (message) return { full: message, kind: 'message' };
-
-      if (this.isBitcoinTransaction(tx)) {
-        return {
-          full: tx.type === 'incoming' ? this.$t('Bitcoin received') : this.$t('Bitcoin sent'),
-          kind: 'generic'
-        };
-      }
-      // Nothing identified this payment: no contact, no address, no text.
-      // Direction is already carried three ways — the signed amount, its
-      // colour, and the arrow badge on the avatar — so naming it again
-      // here would spend the row's most prominent line on a fact the
-      // reader has already read.
-      return { full: this.$t('Bitcoin payment'), kind: 'generic' };
+      return activityTitle({
+        address: this.getTxCounterparty(tx),
+        message: this.getTxMessage(tx),
+        incoming: tx.type === 'incoming',
+      }, this.$t.bind(this));
     },
 
     /**
@@ -1398,7 +1514,7 @@ export default {
      */
     getTxSecondaryMessage(tx) {
       if (!tx || this.getTxZap(tx)) return '';
-      const description = getTxDescription(tx);
+      const description = getTxDescription(tx, this.getSavedDescription(tx));
       if (!description || description === this.getTxMessage(tx)) return '';
       return description;
     },
@@ -1425,14 +1541,15 @@ export default {
       // The title already carries the localised reward label, so the raw
       // (untranslated) invoice memo must never be echoed underneath it.
       if (this.isEarnRewardTx(tx)) {
-        return comment ? `“${comment}” · ${time}` : time;
+        return comment && !isRawPaymentIdentifier(comment) ? `“${comment}” · ${time}` : time;
       }
 
-      const message = this.txTitle(tx).kind === 'message'
+      const title = this.txTitle(tx);
+      const message = title.kind === 'message'
         ? this.getTxSecondaryMessage(tx)
         : this.getTxMessage(tx);
 
-      return message ? `“${message}” · ${time}` : time;
+      return message && message !== title.full ? `“${message}” · ${time}` : time;
     },
 
     /**
@@ -1448,7 +1565,7 @@ export default {
         const breakdown = this.metadataStore.getSaleBreakdownForTransaction(tx.id, this.historyWalletId);
         if (!breakdown || !(Number(breakdown.tipSats) > 0)) return '';
         const amount = breakdown.tipPercent != null
-          ? `${breakdown.tipPercent}%`
+          ? formatPercent(breakdown.tipPercent)
           : this.formatAmount(breakdown.tipSats);
         return `${this.$t('Tip')} ${amount}`;
       } catch (error) {
@@ -1492,6 +1609,7 @@ export default {
       if (source === 'kiosk') return { icon: 'tabler:building-store', cls: 'tx-badge-pos' };
       if (source === 'batch') return { icon: 'tabler:stack-2', cls: 'tx-badge-aux' };
       if (source === 'internal-transfer') return { icon: 'tabler:arrows-exchange', cls: 'tx-badge-aux' };
+      if (source === 'auto-transfer') return { icon: 'tabler:arrow-autofit-right', cls: 'tx-badge-aux' };
       if (source === 'social-bucket') return { icon: 'tabler:user-dollar', cls: 'tx-badge-aux' };
       return tx.type === 'incoming'
         ? { icon: 'tabler:arrow-down-left', cls: 'tx-badge-in' }
@@ -1508,7 +1626,7 @@ export default {
       if (this.isPendingInvoice(tx)) return 'tabler:clock';
       if (tx.status === 'pending') return 'tabler:clock';
       if (tx.status === 'expired') return 'tabler:clock-x';
-      if (this.isAutoWithdraw(tx)) return 'tabler:send';
+      if (this.isAutoWithdraw(tx)) return 'tabler:arrow-autofit-right';
       if (this.isBitcoinTransaction(tx)) return 'tabler:currency-bitcoin';
       const sourceIcon = TX_SOURCE_ICONS[this.getTxMetadataSource(tx)];
       if (sourceIcon) return sourceIcon;
@@ -1587,7 +1705,7 @@ export default {
         // 1. A contact already resolved for any member transaction names
         // the whole group, same as the row avatar right above it.
         const contact = this.getContactForGroup(group);
-        if (contact?.name) {
+        if (contact?.name && !isRawPaymentIdentifier(contact.name)) {
           return contact.name;
         }
 
@@ -1603,7 +1721,7 @@ export default {
         // prefers the stable counterpartyKey stamped in normalizeForList.
         // A Lightning address is immediately recognisable, so show it
         // as-is instead of falling through to the description.
-        if (group.recipient && group.recipient.includes('@')) {
+        if (group.recipient?.includes('@') && !isRawPaymentIdentifier(group.recipient)) {
           return group.recipient;
         }
 
@@ -1611,8 +1729,8 @@ export default {
         // unless the description is one of the placeholder memos, which
         // names nobody and would read as "3 payments from BuhoGO Payment".
         let recipient = group.recipient || '';
-        if (!recipient || recipient.length > 20 || recipient.startsWith('lnbc')) {
-          recipient = isPlaceholderDescription(group.description) ? '' : group.description;
+        if (isRawPaymentIdentifier(recipient) || !recipient || recipient.length > 20 || recipient.startsWith('lnbc')) {
+          recipient = getTxDescription(group);
         }
 
         // Truncate if still too long
@@ -1708,7 +1826,7 @@ export default {
     async loadTransactions() {
       // Keep what is on screen (or the last known list) while this loads;
       // the skeleton is only for a wallet with nothing to show yet.
-      const walletId = this.walletStore.activeWalletId;
+      const walletId = this.historyWalletId;
       const previous = this.transactions.length ? this.transactions.slice() : readCachedTransactions(walletId);
       this.cachedTransactions = previous;
       this.isLoading = previous.length === 0;
@@ -1725,11 +1843,11 @@ export default {
         }
 
         // Phase 1: Load first batch (fast, always happens)
-        await this.loadFirstBatch();
+        await this.loadWalletBatch();
 
         this.transactions.sort((a, b) => b.settled_at - a.settled_at);
         this.cachedTransactions = [];
-        if (this.walletStore.activeWalletId === walletId) mergeCachedTransactions(walletId, this.transactions);
+        if (this.historyWalletId === walletId && this.historyWallet) mergeCachedTransactions(walletId, this.transactions);
 
         this.processZapTransactions();
 
@@ -1766,20 +1884,18 @@ export default {
       this.transactions = [];
     },
 
-    async loadFirstBatch() {
-      console.log('Loading first batch of transactions...');
-
-      if (this.walletStore.isActiveWalletSpark) {
-        await this.loadSparkTransactionsBatch();
-      } else if (this.walletStore.isActiveWalletArkade) {
-        await this.loadArkadeTransactionsBatch();
-      } else if (this.walletStore.isActiveWalletLNBits) {
-        await this.loadLNBitsTransactionsBatch();
-      } else {
-        await this.loadNWCTransactionsBatch();
+    async loadWalletBatch() {
+      const owner = this.historyWallet;
+      if (!owner) {
+        this.hasMoreTransactions = false;
+        return;
       }
-
-      console.log(`First batch loaded: ${this.transactions.length} transactions`);
+      switch (owner.type) {
+        case 'spark': return this.loadSparkTransactionsBatch();
+        case 'arkade': return this.loadArkadeTransactionsBatch();
+        case 'lnbits': return this.loadLNBitsTransactionsBatch();
+        default: return this.loadNWCTransactionsBatch();
+      }
     },
 
     async loadRemainingBatchesInBackground() {
@@ -1800,15 +1916,7 @@ export default {
 
           const beforeCount = this.transactions.length;
 
-          if (this.walletStore.isActiveWalletSpark) {
-            await this.loadSparkTransactionsBatch();
-          } else if (this.walletStore.isActiveWalletArkade) {
-            await this.loadArkadeTransactionsBatch();
-          } else if (this.walletStore.isActiveWalletLNBits) {
-            await this.loadLNBitsTransactionsBatch();
-          } else {
-            await this.loadNWCTransactionsBatch();
-          }
+          await this.loadWalletBatch();
 
           const afterCount = this.transactions.length;
           const fetchedInBatch = afterCount - beforeCount;
@@ -1918,7 +2026,7 @@ export default {
       }
 
       // Ensure Spark wallet is connected
-      const provider = await this.walletStore.ensureSparkConnected();
+      const provider = await this.walletStore.ensureSparkConnected(this.historyWalletId);
 
       if (!provider) {
         throw new Error('Could not connect to Spark wallet');
@@ -1948,45 +2056,43 @@ export default {
     },
 
     async loadNWCTransactionsBatch() {
-      const activeWallet = this.walletState.connectedWallets?.find(
-        w => w.id === this.walletState.activeWalletId
-      );
-
-      if (!activeWallet?.nwcString) {
+      const activeWallet = this.historyWallet;
+      if (!activeWallet?.nwcUrl) {
         throw new Error('No active NWC wallet found');
       }
 
-      const nwc = new NostrWebLNProvider({
-        nostrWalletConnectUrl: activeWallet.nwcString,
-      });
-
-      await nwc.enable();
+      // Every page over the wallet's one relay connection (#395).
+      const nwc = await this.walletStore.nwcConnection(activeWallet.id);
 
       // Fetch batch with current offset
-      const transactionsResponse = await nwc.listTransactions({
+      const listed = await listNwcTransactions(nwc, {
         limit: this.batchSize,
         offset: this.currentOffset
       });
 
-      if (!transactionsResponse || !transactionsResponse.transactions || transactionsResponse.transactions.length === 0) {
+      if (listed.length === 0) {
         this.hasMoreTransactions = false;
         return;
       }
 
       // Normalize and append to transactions array.
       //
-      // Note on units: NIP-47 reports `amount` and `fees_paid` in
-      // millisatoshis, BUT the @getalby/sdk NostrWebLNProvider that
-      // backs LightningPaymentService converts msats→sats
-      // internally (see `mapNip47TransactionToTransaction` in the
-      // SDK source). Values arrive in sats — no further unit
-      // conversion needed here.
-      const normalizedTransactions = transactionsResponse.transactions.map(tx => this.normalizeForList({
-        ...tx,
-        id: tx.id || tx.payment_hash || `tx-${Date.now()}-${Math.random()}`,
-        fee: tx.fee || tx.fees_paid || 0,
-        payment_request: tx.payment_request || tx.invoice || null
-      }, 'nwc'));
+      // Amounts arrive whole, by the one rule for an NWC record
+      // (services/nwcReceive listNwcTransactions): no conversion here.
+      //
+      // A payment's id is the hash its invoice names (utils/nwcWallet), as
+      // on Home and in every notification, so each opens the same payment
+      // even from a wallet that reports another hash.
+      const normalizedTransactions = listed.map(tx => {
+        const paymentHash = nwcPaymentHash(tx);
+        return this.normalizeForList({
+          ...tx,
+          id: paymentHash || tx.id || tx.payment_hash || `tx-${Date.now()}-${Math.random()}`,
+          payment_hash: paymentHash || tx.payment_hash,
+          fee: tx.fee || tx.fees_paid || 0,
+          payment_request: tx.payment_request || tx.invoice || null
+        }, 'nwc');
+      });
 
       console.log(`NWC batch loaded: ${normalizedTransactions.length} transactions`);
 
@@ -1994,14 +2100,14 @@ export default {
       this.currentOffset += this.batchSize;
 
       // Check if we got fewer transactions than requested (end of list)
-      if (transactionsResponse.transactions.length < this.batchSize) {
+      if (listed.length < this.batchSize) {
         this.hasMoreTransactions = false;
       }
     },
 
     async loadLNBitsTransactionsBatch() {
       // Ensure LNbits wallet is connected
-      const activeWallet = this.walletStore.activeWallet;
+      const activeWallet = this.historyWallet;
       if (!activeWallet) {
         throw new Error('No active LNbits wallet found');
       }
@@ -2048,7 +2154,7 @@ export default {
      * are no further batches to page through.
      */
     async loadArkadeTransactionsBatch() {
-      const activeWallet = this.walletStore.activeWallet;
+      const activeWallet = this.historyWallet;
       if (!activeWallet) {
         this.hasMoreTransactions = false;
         return;
@@ -2120,15 +2226,7 @@ export default {
 
       this.isLoadingMore = true;
       try {
-        if (this.walletStore.isActiveWalletSpark) {
-          await this.loadSparkTransactionsBatch();
-        } else if (this.walletStore.isActiveWalletArkade) {
-          await this.loadArkadeTransactionsBatch();
-        } else if (this.walletStore.isActiveWalletLNBits) {
-          await this.loadLNBitsTransactionsBatch();
-        } else {
-          await this.loadNWCTransactionsBatch();
-        }
+        await this.loadWalletBatch();
       } catch (error) {
         console.error('Error loading more transactions:', error);
       } finally {
@@ -2201,19 +2299,12 @@ export default {
       return tags.includes('auto-withdraw');
     },
 
-    getAutoWithdrawNote(tx) {
-      if (!tx?.id || !this.metadataStore) return null;
-      try {
-        return this.metadataStore.getNoteForTransaction(tx.id, this.historyWalletId) || null;
-      } catch { return null; }
-    },
-
     getTransactionTypeText(tx) {
       if (this.isPendingInvoice(tx)) return this.$t('Invoice created');
       if (this.isAutoWithdraw(tx)) return this.$t('Auto-Transfer');
       // Check for Bitcoin (L1) transactions
       if (this.isBitcoinTransaction(tx)) {
-        return tx.type === 'incoming' ? this.$t('Bitcoin Deposit') : this.$t('Bitcoin Withdrawal');
+        return tx.type === 'incoming' ? this.$t('Bitcoin deposit') : this.$t('Bitcoin withdrawal');
       }
       return tx.type === 'incoming' ? this.$t('Received') : this.$t('Sent');
     },
@@ -2228,7 +2319,7 @@ export default {
 
     getTransactionIcon(tx) {
       if (this.isPendingInvoice(tx)) return 'tabler:clock';
-      if (this.isAutoWithdraw(tx)) return 'tabler:send';
+      if (this.isAutoWithdraw(tx)) return 'tabler:arrow-autofit-right';
       if (this.isBitcoinTransaction(tx)) return 'tabler:currency-bitcoin';
       if (tx.senderNpub) return 'tabler:bolt';
       return tx.type === 'incoming' ? 'tabler:arrow-down' : 'tabler:arrow-up';
@@ -2401,49 +2492,36 @@ export default {
       }
     },
 
+    /**
+     * A row's fiat line, by the receipt's rule, so a payment reads the same
+     * on both: its value when it happened, where one was recorded; otherwise
+     * its value at today's rate, said as that.
+     */
     getFiatAmount(tx) {
-      if (this.loadingFiatRates) {
-        return '...';
+      const snapshot = tx?.fiatAtSettlement;
+      const recorded = Number(snapshot?.amount);
+      if (snapshot && Number.isFinite(recorded) && (tx.status || 'completed') === 'completed') {
+        return formatFiatAmount(recorded, snapshot.currency || 'USD');
       }
-
-      try {
-        const currency = this.walletState.preferredFiatCurrency || 'USD';
-        // Fiat tracks the row's headline amount so they can't disagree.
-        // For an outgoing payment with a fee, both reflect what the
-        // recipient received (gross − fee), not the gross deducted.
-        const fiatValue = fiatRatesService.convertSatsToFiatSync(this.getDisplayAmountSats(tx), currency);
-
-        // Handle unavailable rates
-        if (fiatValue === null) {
-          return '--';
-        }
-
-        return fiatRatesService.formatFiatAmount(fiatValue, currency);
-      } catch (error) {
-        console.error('Error converting to fiat:', error);
-        return '--';
-      }
+      // Fiat tracks the row's headline amount so they can't disagree.
+      // For an outgoing payment with a fee, both reflect what the
+      // recipient received (gross − fee), not the gross deducted.
+      return this.fiatAtTodaysRate(this.getDisplayAmountSats(tx));
     },
 
+    /** The totals span many days: always at today's rate, and said as that. */
     getFiatAmountForStats(amount) {
-      if (this.loadingFiatRates) {
-        return '...';
-      }
+      return this.fiatAtTodaysRate(Math.abs(amount));
+    },
 
-      try {
-        const currency = this.walletState.preferredFiatCurrency || 'USD';
-        const fiatValue = fiatRatesService.convertSatsToFiatSync(Math.abs(amount), currency);
-
-        // Handle unavailable rates
-        if (fiatValue === null) {
-          return '--';
-        }
-
-        return fiatRatesService.formatFiatAmount(fiatValue, currency);
-      } catch (error) {
-        console.error('Error converting to fiat:', error);
-        return '--';
-      }
+    /**
+     * "≈ $1.87 today", or nothing while the rates load or when none is
+     * current: no value beats a wrong one.
+     */
+    fiatAtTodaysRate(sats) {
+      if (this.loadingFiatRates) return '';
+      const value = fiatRatesService.formatSatsAsFiat(sats, this.walletState?.preferredFiatCurrency || 'USD');
+      return value ? approximately(this.$t('{amount} today', { amount: value })) : '';
     },
 
     formatTime(timestamp) {
@@ -2455,11 +2533,25 @@ export default {
       });
     },
 
+    /** A light tap once a swipe has gone far enough to Pay again on release. */
+    onPayAgainSlide({ ratio, isReset }) {
+      const armed = !isReset && ratio >= 1;
+      if (armed && !this.payAgainArmed) haptics.tap();
+      this.payAgainArmed = armed;
+    },
+
+    /** A full swipe on a row: the row slides back, and the payment opens again. */
+    onPayAgainSwipe(tx, { reset }) {
+      reset();
+      this.payAgainArmed = false;
+      usePayContact(this).payAgain(this.payAgainTargets[tx.id], { walletId: this.historyWalletId });
+    },
+
     viewTransaction(tx) {
       // Carry the owning wallet so the details page resolves the tx
       // against THIS wallet instead of whatever is active by then.
-      const walletId = this.walletState.activeWalletId || '';
-      this.$router.push(`/transaction/${tx.id}?wallet=${encodeURIComponent(walletId)}`);
+      const walletId = this.historyWalletId || '';
+      this.$router.push(`/transaction/${encodeURIComponent(tx.id)}?wallet=${encodeURIComponent(walletId)}`);
     },
 
     // ==========================================
@@ -2467,7 +2559,7 @@ export default {
     // ==========================================
 
     async loadPendingDeposits() {
-      if (!this.walletStore.isActiveWalletSpark) return;
+      if (this.historyWalletId !== this.walletStore.activeWalletId || !this.walletStore.isActiveWalletSpark) return;
       const walletId = this.walletStore.activeWalletId;
       const read = ++this.depositRead;
       const current = () => read === this.depositRead && walletId === this.walletStore.activeWalletId;
@@ -2573,7 +2665,7 @@ export default {
         // Show info toast instead of error - the SDK may still complete the claim
         this.$q.notify({
           type: 'info',
-          message: this.$t('Processing your deposit...'),
+          message: this.$t('Processing your deposit…'),
           caption: this.$t('This may take a few seconds'),
 
           timeout: 3000
@@ -2731,6 +2823,17 @@ export default {
    sticky header slid over the filter tabs) and left a blank gap above the
    title. The header now owns the top inset (see .page_header_*), so the global
    .q-page top padding is cancelled here; the bottom inset clears the nav bar. */
+.receipt-list { max-height: 28vh; overflow: auto; margin: 0 16px 8px; flex-shrink: 0; }
+.receipt-item {
+  display: flex; align-items: center; gap: 10px; text-align: left;
+  background: var(--bg-card); border: 1px solid var(--border-card);
+  color: var(--text-primary); font: 600 14px/1.4 'Manrope', sans-serif;
+  width: 100%; padding: 14px; border-radius: 16px; cursor: pointer;
+}
+.receipt-item + .receipt-item { margin-top: 6px; }
+.receipt-item > span:first-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.receipt-item small { display: block; color: var(--text-secondary); font-size: 12px; }
+
 .transaction-history-page-dark {
   background: #171717;
   height: 100vh;
@@ -2831,6 +2934,16 @@ export default {
 }
 
 /* Filter Section */
+.history-owner {
+  padding: 6px 16px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.history-owner span { display: block; }
+.tx-slide .tx-row-focused { box-shadow: inset 3px 0 var(--brand-accent); }
+
 .filter-section {
   flex: 0 0 auto;
 }
@@ -3103,6 +3216,41 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* Pay again swipe (Quasar slide item): transparent, shaped like the row it
+   holds. The swipe fires 40 px past the action's width, about half a phone
+   row: a scroll that drifts sideways never pays, and the swipe need not
+   start at the screen edge, where Android's Back gesture lives. */
+.tx-slide {
+  background: transparent;
+  border-radius: 14px;
+}
+
+.tx-slide :deep(.q-slide-item__right) {
+  /* The deeper brand green, with the theme's primary-button text on it:
+     readable at 13 px in both themes. */
+  background: var(--brand-accent-text);
+  color: var(--btn-primary-fg);
+  border-radius: 14px;
+  padding: 0 8px;
+}
+
+/* The slide item clips its content, so keyboard focus is drawn inside the row. */
+.tx-slide .tx-row:focus-visible {
+  outline: 2px solid var(--brand-accent-text);
+  outline-offset: -2px;
+}
+
+.tx-slide-action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 128px;
+  font-family: 'Manrope', sans-serif;
+  font-size: 13px;
+  font-weight: 700;
 }
 
 .tx-row {
@@ -3969,6 +4117,7 @@ export default {
   max-width: 100%;
   border-radius: 20px 20px 0 0;
   margin: 0;
+  padding-bottom: var(--safe-bottom, 0px);
 }
 
 .claim-action-sheet.sheet-dark {

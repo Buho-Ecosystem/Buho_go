@@ -1,4 +1,7 @@
 import * as kioskIntake from '../../services/kioskPaymentIntake.js';
+import * as paymentLink from '../../utils/paymentLink.js';
+import * as nwcIntake from '../../services/nwcConnectionIntake.js';
+import * as openActionIntake from '../../services/openActionIntake.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -12,7 +15,7 @@ const url = `https://game.example/request?tag=addressRequest&k1=${'a'.repeat(64)
 const encoded = bech32.encode('lnurl', bech32.toWords(new TextEncoder().encode(url)), 4096);
 const direct = `lightning:addressRequest?callback=https%3A%2F%2Fgame.example%2Fshare&k1=${'a'.repeat(64)}&description=Rewards`;
 
-function harness(file, launchInput, kiosk = false) {
+function harness(file, launchInput, kiosk = false, stubs = {}) {
   const listeners = {};
   let foregroundScan;
   let pending = launchInput;
@@ -23,6 +26,7 @@ function harness(file, launchInput, kiosk = false) {
   });
   const dependencies = {
     '../services/kioskPaymentIntake.js': kioskIntake,
+    './i18n': { i18n: { global: { t: (key) => `t:${key}` } } },
     'quasar/wrappers': { boot: callback => callback },
     quasar: { Notify: { create: () => assert.fail('sharing must not hit a payment error') } },
     '@capacitor/core': { Capacitor: { isNativePlatform: () => true } },
@@ -30,6 +34,10 @@ function harness(file, launchInput, kiosk = false) {
       addListener: (name, fn) => { listeners[name] = fn; },
       getLaunchUrl: async () => ({ url: launchInput }),
     } },
+    '../services/nwcConnectionIntake.js': nwcIntake,
+    '../services/openActionIntake.js': openActionIntake,
+    '../services/quickAccess.js': { async listenForQuickActions() {}, reportShortcutUsed() {} },
+    '../stores/paymentFlow': { usePaymentFlowStore: () => ({ active: false }) },
     '../services/addressRequestIntake.js': { offerAddressRequest: input => {
       if (!isAddressRequest(input)) return false;
       session.open(input);
@@ -40,7 +48,9 @@ function harness(file, launchInput, kiosk = false) {
     '../utils/walletHydration': { triggerWalletStoreHydration: () => assert.fail('must not connect wallets for sharing') },
     '../utils/nostrLookup': { classifyIdentifier: () => null },
     '../utils/deepLinkRouting': { cardRouteForDeepLink: () => null, createDeepLinkDeduper },
+    '../utils/paymentLink': paymentLink,
     '../utils/logRedaction': { redactPaymentInput: () => '(redacted)' },
+    ...stubs,
     '../utils/nfc': {
       addNfcListener: callback => { foregroundScan = callback; }, addNfcErrorListener: () => {}, isNfcAvailable: async () => true,
       consumePendingNfcScan: async () => { const raw = pending; pending = null; return raw ? { raw, source: 'system_dispatch' } : null; },
@@ -84,5 +94,19 @@ test('kiosk rejects both native entry points without retaining a request', async
   for (const file of ['deep-links.js', 'nfc.js']) {
     const h = harness(file, direct, true); await h.start(); await Promise.resolve();
     assert.equal(h.state.stage, 'idle');
+  }
+});
+
+test('a silent payment address nobody can pay yet says so, from a link and from a tag', async () => {
+  for (const file of ['deep-links.js', 'nfc.js']) {
+    const explained = [];
+    const walletStore = { activeWallet: null, kioskEnabled: false, showUnsupportedSilentPayment: ({ route }) => explained.push(route) };
+    const h = harness(file, 'bitcoin:?sp=sp1later', false, {
+      '../providers/WalletFactory': { parsePaymentDestination: () => ({ type: 'unsupported_silent_payment', address: 'sp1later', valid: false, unsupported: true }) },
+      '../stores/wallet': { useWalletStore: () => walletStore },
+      '../utils/walletHydration': { triggerWalletStoreHydration() {} },
+    });
+    await h.start(); await Promise.resolve();
+    assert.equal(explained.length, 1, file);
   }
 });

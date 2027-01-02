@@ -57,6 +57,15 @@ export async function isBiometricAvailable () {
   }
 }
 
+// A system prompt may briefly take the app out of the foreground. It must
+// neither trigger another launch lock nor approve a second simultaneous action.
+let prompting = false
+export const devicePromptActive = () => prompting
+
+export function verifyDevice (reason, description = '') {
+  return authenticate({ title: 'BuhoGO', reason, subtitle: reason, description })
+}
+
 /**
  * Prompt the user to authenticate with the strongest available method.
  * @returns {boolean} true if authenticated, false if cancelled/failed
@@ -68,9 +77,8 @@ export async function authenticate ({
   description = '',
   useFallback = true
 } = {}) {
-  if (!Capacitor.isNativePlatform()) {
-    return false
-  }
+  if (prompting || !Capacitor.isNativePlatform()) return false
+  prompting = true
   try {
     if (isAndroid()) {
       // Device-credential fallback is always on; the system sheet owns
@@ -86,9 +94,10 @@ export async function authenticate ({
       useFallback
     })
     return true
-  } catch (err) {
-    console.warn('[biometric] auth failed:', err)
+  } catch {
     return false
+  } finally {
+    prompting = false
   }
 }
 

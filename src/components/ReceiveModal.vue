@@ -45,7 +45,7 @@
           <div class="header-title" :class="$q.dark.isActive ? 'main_page_title_dark' : 'main_page_title_light'">
             {{ headerTitle }}
           </div>
-          <div class="header-actions"></div>
+          <div class="header-actions"><button v-if="chatAvailable" type="button" class="receive-requests" @click="$emit('open-requests')">{{ $t('Requests') }}</button></div>
         </div>
       </q-card-section>
 
@@ -58,7 +58,7 @@
       <button
         v-if="vouchers.length"
         type="button"
-        class="voucher-summary"
+        class="disclosure-row"
         ref="voucherSummary"
         :aria-label="voucherSummaryTitle + ', ' + voucherSummaryLeft"
         @click="openVouchers"
@@ -66,12 +66,31 @@
         <span class="voucher-summary-icon" aria-hidden="true">
           <Icon icon="tabler:ticket" width="18" height="18" />
         </span>
-        <span class="voucher-summary-copy" aria-hidden="true">
-          <strong class="voucher-summary-title">{{ voucherSummaryTitle }}</strong>
-          <small class="voucher-summary-sub">{{ voucherSummaryLeft }}</small>
+        <span class="disclosure-row-copy" aria-hidden="true">
+          <strong class="disclosure-row-title">{{ voucherSummaryTitle }}</strong>
+          <small class="disclosure-row-sub">{{ voucherSummaryLeft }}</small>
         </span>
-        <Icon icon="tabler:chevron-right" width="18" height="18" class="voucher-summary-chevron" aria-hidden="true" />
+        <Icon icon="tabler:chevron-right" width="18" height="18" class="disclosure-row-chevron" />
       </button>
+
+      <!-- Another wallet app on this phone pays this request. Beside the
+           voucher row, outside the content section, so every receive view
+           offers it; it steps aside while the keypad is up and shows only
+           when such an app is installed. -->
+      <PayFromWallet
+        :request="payFromWalletRequest"
+        :kind="payFromWalletKind"
+        :amount-label="payFromWalletRequest ? formatInvoiceAmount(generatedInvoice.amount) : ''"
+        :row-visible="!showAmountKeypadView"
+        @need-amount="tapAmountButton"
+        @copy="copyPaymentCode"
+      />
+
+      <!-- Money that arrives during an emergency exit is not part of it:
+           it stays in the wallet, and cannot be sent until the exit is done. -->
+      <p v-if="exitRunning" class="receive-exit-note" role="note">
+        {{ $t('Money received now stays in {wallet}. You can send it once the emergency exit is done.', { wallet: walletStore.activeWallet?.name || $t('Wallet') }) }}
+      </p>
 
       <!-- Content -->
       <q-card-section class="receive-content">
@@ -102,7 +121,7 @@
             </template>
 
             <div v-if="arkadeBoardingAddress" class="qr-section">
-              <div class="qr-card" @click="copyArkadeBoardingAddress">
+              <button type="button" class="qr-card" :aria-label="$t('Copy payment code')" @click="copyArkadeRequest">
                 <div class="qr-frame">
                   <vue-qrcode
                     ref="arkadeBoardingQr"
@@ -116,13 +135,13 @@
                     <img src="/buho_logo.svg" alt="" />
                   </span>
                 </div>
-              </div>
+              </button>
             </div>
 
             <div v-else class="default-zero-loading">
               <q-spinner-dots size="40px" :color="$q.dark.isActive ? 'white' : 'grey-7'" />
               <div class="default-zero-loading-text" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'">
-                {{ $t('Preparing address...') }}
+                {{ $t('Preparing address…') }}
               </div>
             </div>
 
@@ -164,23 +183,17 @@
               <span class="cta-label" :class="$q.dark.isActive ? 'cta-label-dark' : 'cta-label-light'">{{ $t('Copy') }}</span>
               <q-menu anchor="top middle" self="bottom middle" :offset="[0, 6]">
                 <q-list class="copy-menu">
+                  <q-item v-close-popup clickable @click="copyArkadeRequest">
+                    <PaymentCopyOption>{{ $t('Payment request') }}</PaymentCopyOption>
+                  </q-item>
                   <q-item v-if="generatedInvoice && generatedInvoice.amount > 0 && generatedInvoice.payment_request" v-close-popup clickable @click="copyInvoice">
-                    <div class="copy-item">
-                      <span>{{ $t('Lightning invoice') }}</span>
-                      <small>{{ truncateArkadeAddress(generatedInvoice.payment_request) }}</small>
-                    </div>
+                    <PaymentCopyOption address-type="lightning">{{ $t('Lightning invoice') }}</PaymentCopyOption>
                   </q-item>
                   <q-item v-close-popup clickable @click="copyArkadeBoardingAddress">
-                    <div class="copy-item">
-                      <span>{{ $t('Bitcoin address') }}</span>
-                      <small>{{ truncateArkadeAddress(arkadeBoardingAddress) }}</small>
-                    </div>
+                    <PaymentCopyOption address-type="bitcoin">{{ $t('Bitcoin address') }}</PaymentCopyOption>
                   </q-item>
                   <q-item v-if="arkadeAddress" v-close-popup clickable @click="copyArkadeAddress">
-                    <div class="copy-item">
-                      <span>{{ $t('Arkade address') }}</span>
-                      <small>{{ truncateArkadeAddress(arkadeAddress) }}</small>
-                    </div>
+                    <PaymentCopyOption address-type="arkade">{{ $t('Arkade address') }}</PaymentCopyOption>
                   </q-item>
                 </q-list>
               </q-menu>
@@ -196,6 +209,13 @@
                 <Icon icon="tabler:scan" width="20" height="20" />
               </span>
               <span class="cta-label" :class="$q.dark.isActive ? 'cta-label-dark' : 'cta-label-light'">{{ $t('Redeem') }}</span>
+            </button>
+            <!-- Ask a contact for this amount: a chat request (RequestMoneyFlow). -->
+            <button v-if="chatAvailable" class="cta" @click="$emit('request-money')">
+              <span class="cta-circle" :class="$q.dark.isActive ? 'cta-request-dark' : 'cta-request-light'">
+                <Icon icon="buho:request" width="20" height="20" />
+              </span>
+              <span class="cta-label" :class="$q.dark.isActive ? 'cta-label-dark' : 'cta-label-light'">{{ $t('Request') }}</span>
             </button>
           </div>
         </div>
@@ -214,6 +234,7 @@
           @deposits-updated="handleBitcoinDepositsUpdated"
           @request-amount="tapAmountButton"
           @scan-withdraw="$emit('scan-withdraw')"
+          @request-money="$emit('request-money')"
         />
 
         <!-- Specific-amount Lightning Invoice Display -->
@@ -247,7 +268,7 @@
             <!-- Status -->
             <div class="ln-status" :class="paymentStatusClass">
               <div class="ln-status-dot"></div>
-              <span>{{ paymentStatusMessage || $t('Waiting for payment...') }}</span>
+              <span>{{ paymentStatusMessage || $t('Waiting for payment…') }}</span>
             </div>
           </div>
 
@@ -259,7 +280,7 @@
               @click="copyInvoice"
             >
               <Icon icon="tabler:copy" width="18" height="18" />
-              <span>{{ $t('Copy Request') }}</span>
+              <span>{{ $t('Copy request') }}</span>
             </button>
             <button
               class="action-btn"
@@ -267,7 +288,7 @@
               @click="shareInvoice"
             >
               <Icon icon="tabler:share" width="18" height="18" />
-              <span>{{ $t('Share Invoice') }}</span>
+              <span>{{ $t('Share invoice') }}</span>
             </button>
           </div>
         </div>
@@ -323,33 +344,26 @@
               </span>
               <span class="cta-label" :class="$q.dark.isActive ? 'cta-label-dark' : 'cta-label-light'">{{ $t('Redeem') }}</span>
             </button>
+            <!-- Ask a contact for this amount: a chat request (RequestMoneyFlow). -->
+            <button v-if="chatAvailable" class="cta" @click="$emit('request-money')">
+              <span class="cta-circle" :class="$q.dark.isActive ? 'cta-request-dark' : 'cta-request-light'">
+                <Icon icon="buho:request" width="20" height="20" />
+              </span>
+              <span class="cta-label" :class="$q.dark.isActive ? 'cta-label-dark' : 'cta-label-light'">{{ $t('Request') }}</span>
+            </button>
           </div>
         </div>
 
         <!-- Keypad View: amount display + description link + numeric grid -->
-        <div class="keypad-view" v-else-if="showAmountKeypadView">
-          <!-- Amount display: primary on top, secondary (with swap) below -->
-          <div class="keypad-amount">
-            <div
-              class="keypad-amount-primary"
-              :class="[
-                $q.dark.isActive ? 'text-white' : 'text-grey-9',
-                amountInSats === 0 ? 'keypad-amount-empty' : ''
-              ]"
-              :style="{ fontSize: primaryFontSize }"
-            >
-              {{ primaryDisplay }}<span v-if="!isFiatMode" class="keypad-amount-suffix">sats</span>
-            </div>
-            <div
-              class="keypad-amount-secondary"
-              :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'"
-              @click="swapKeypadMode"
-            >
-              <span>{{ secondaryDisplay }}</span>
-              <Icon v-if="fiatRate" icon="tabler:arrows-up-down" width="16" height="16" class="keypad-swap-icon" />
-            </div>
-          </div>
-
+        <AmountKeypad
+          v-else-if="showAmountKeypadView"
+          v-model="keypadValue"
+          v-model:fiat="isFiatMode"
+          v-model:kept="keypadKept"
+          :fiat-code="fiatCode"
+          :fiat-rate="fiatRate"
+          :bip177="walletStore.useBip177Format !== false"
+        >
           <!-- Description: link if empty, chip if set. Both open the sheet. -->
           <button
             v-if="!description"
@@ -359,7 +373,7 @@
             @click="openDescriptionSheet"
           >
             <Icon icon="tabler:notes" width="18" height="18" />
-            <span>{{ $t('Add Description') }}</span>
+            <span>{{ $t('Add description') }}</span>
           </button>
           <button
             v-else
@@ -372,22 +386,7 @@
             <span class="keypad-desc-chip-text">{{ description }}</span>
             <Icon icon="tabler:edit" width="14" height="14" />
           </button>
-
-          <!-- Numeric keypad grid -->
-          <div class="keypad-grid">
-            <button
-              v-for="key in keypadKeys"
-              :key="key"
-              type="button"
-              class="keypad-key"
-              :class="$q.dark.isActive ? 'keypad-key-dark' : 'keypad-key-light'"
-              @click="keypadTap(key)"
-            >
-              <Icon v-if="key === 'del'" icon="tabler:backspace" width="22" height="22" />
-              <template v-else>{{ key }}</template>
-            </button>
-          </div>
-        </div>
+        </AmountKeypad>
       </q-card-section>
 
       <!-- Footer (only on the keypad) -->
@@ -413,10 +412,10 @@
             no-caps
             unelevated
           >
-            <span v-if="!isCreatingInvoice">{{ isArkadeWallet ? $t('Set Amount') : $t('Create Invoice') }}</span>
+            <span v-if="!isCreatingInvoice">{{ isArkadeWallet ? $t('Set amount') : $t('Create invoice') }}</span>
             <template v-slot:loading>
               <q-spinner-dots class="q-mr-sm"/>
-              {{ $t('Creating...') }}
+              {{ $t('Creating…') }}
             </template>
           </q-btn>
         </div>
@@ -429,7 +428,7 @@
         <q-card-section class="desc-sheet-section">
           <div class="desc-sheet-header">
             <span class="desc-sheet-title" :class="$q.dark.isActive ? 'text-white' : 'text-grey-9'">
-              {{ $t('Add Description') }}
+              {{ $t('Add description') }}
             </span>
             <q-btn flat round dense @click="closeDescriptionSheet" class="desc-sheet-close">
               <Icon icon="tabler:x" width="20" height="20" />
@@ -471,11 +470,14 @@
 <script>
 import VueQrcode from '@chenfengyuan/vue-qrcode';
 import ArkadeLogo from './ArkadeLogo.vue';
-import { NostrWebLNProvider } from "@getalby/sdk";
+import { capabilitiesOf } from '../utils/nwcWallet.js';
+import { lookupNwcInvoice, notifiesPayments } from '../services/nwcReceive.js';
+import { onAppVisibility } from '../utils/appVisibility.js';
 import { Invoice } from "@getalby/lightning-tools";
-import { formatAmount } from '../utils/amountFormatting.js';
-import { fiatSymbol as fiatSymbolFor } from '../utils/fiatCurrencies.js';
-import { fiatRatesService } from '../utils/fiatRates.js';
+import { approximately, formatAmount, formatFiatAmount } from '../utils/amountFormatting.js';
+import { keypadSats, satsToFiat } from '../utils/amountKeypad.js';
+import AmountKeypad from './AmountKeypad.vue';
+import { useChatRuntime } from '../composables/useChatRuntime.js';
 import { paymentHashOf } from '../utils/breezPayments.js';
 
 /** Does this settled SDK payment pay the invoice with this payment hash? */
@@ -490,28 +492,41 @@ function receivedSats(payment) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 import { useWalletStore } from '../stores/wallet';
-import { createPaymentMonitor, PaymentStatus, checkNWCPaymentStatus } from '../utils/paymentMonitor';
+import { createPaymentMonitor, PaymentStatus } from '../utils/paymentMonitor';
 import { shareContent } from '../utils/share';
 import { qrBlobFromRef } from '../utils/qrShare';
-import { truncateAddress } from '../utils/addressUtils';
+import PaymentCopyOption from './PaymentCopyOption.vue';
 import { getQrOptions } from '../utils/qrConfig';
 import { composeUnifiedBip21 } from '../utils/bip21';
 import PaymentConfirmation from './PaymentConfirmation.vue';
 import L1BitcoinReceive from './L1BitcoinReceive.vue';
+import PayFromWallet from './PayFromWallet.vue';
 import VoucherSheet from './VoucherSheet.vue';
+import { haptics } from '../utils/haptics.js';
+import { expectReceiveInvoice, confirmReceivePayment, forgetReceiveInvoice, expectReceiveFunds, forgetReceiveFunds } from '../services/incomingPayments.js';
+import { noteReceiptShown } from '../services/paymentReceiptsApp.js';
+
+/** NWC receive polling: start after 4 s, back off to one check every 15 s. */
+const NWC_POLLING = Object.freeze({ initialInterval: 4000, maxInterval: 15000, backoffMultiplier: 1.5, maxAttempts: 18, expiryBuffer: 0 });
+/** Notifications lead; check once a minute in case the relay missed one.
+ * Bound the fallback to an hour, with the invoice's actual expiry deciding first. */
+const NWC_NOTIFICATION_FALLBACK = Object.freeze({ initialInterval: 60000, maxInterval: 60000, backoffMultiplier: 1, maxAttempts: 61, expiryBuffer: 0 });
 
 export default {
   name: 'ReceiveModal',
   components: {
+    PaymentCopyOption,
     VueQrcode,
     ArkadeLogo,
     PaymentConfirmation,
     L1BitcoinReceive,
-    VoucherSheet
+    PayFromWallet,
+    VoucherSheet,
+    AmountKeypad,
   },
   setup() {
     const walletStore = useWalletStore();
-    return { walletStore };
+    return { walletStore, chatAvailable: useChatRuntime().available };
   },
   props: {
     voucherChecking: { type: Object, default: () => ({}) },
@@ -534,8 +549,9 @@ export default {
     }
   },
   emits: [
+    'open-requests',
     'update:modelValue', 'invoice-created', 'bitcoin-deposits-updated', 'scan-withdraw',
-    'open-vouchers', 'redeem-voucher', 'remove-voucher',
+    'open-vouchers', 'redeem-voucher', 'remove-voucher', 'request-money',
   ],
   data() {
     return {
@@ -546,6 +562,8 @@ export default {
       // digits only in sats mode). The actual sats amount is computed.
       keypadValue: '',
       isFiatMode: false,
+      // What was typed before the unit was switched (utils/amountSwitch.js).
+      keypadKept: null,
       showDescriptionSheet: false,
       description: '',
       isCreatingInvoice: false,
@@ -563,8 +581,9 @@ export default {
       // Payment monitoring
       paymentMonitor: null,
       sparkEventUnsubscribe: null, // For Spark event-based monitoring
-      sparkMonitorGeneration: 0, // bumped on stop: late async work of an old monitor is dropped
-      nwcNotificationUnsubscribe: null, // For NWC notification-based monitoring
+      receiveReceipts: null, // { walletId, addresses, stop }: shared receipts this sheet confirms
+      nwcResumeStop: null,
+      monitorGeneration: 0, // bumped on stop: late async work of an old monitor is dropped
       sparkPollState: null, // { cancelled: boolean } cancellation token for Spark invoice polling
       sparkVisibilityHandler: null, // visibilitychange listener for mobile resume catch-up
       paymentStatus: PaymentStatus.PENDING,
@@ -605,6 +624,10 @@ export default {
      * store is empty (fresh install, HMR state wipe, etc.) instead of
      * letting `activeWalletType` crash inside `inferWalletType(undefined)`.
      */
+    /** The receiving wallet's emergency exit is under way. */
+    exitRunning() {
+      return this.walletStore.exitingWalletIds.includes(this.walletStore.activeWalletId);
+    },
     hasActiveWallet() {
       const id = this.walletStore.activeWalletId;
       const wallets = this.walletStore.wallets || [];
@@ -616,11 +639,7 @@ export default {
      * mode parses the integer directly.
      */
     amountInSats() {
-      if (this.isFiatMode) {
-        const fiat = parseFloat(this.keypadValue) || 0;
-        return this.fiatToSats(fiat);
-      }
-      return parseInt(this.keypadValue, 10) || 0;
+      return keypadSats(this.keypadValue, { fiat: this.isFiatMode, rate: this.fiatRate, kept: this.keypadKept });
     },
     /**
      * Active fiat currency for the keypad's secondary display + fiat-mode
@@ -634,60 +653,6 @@ export default {
       return this.walletStore.exchangeRates?.[this.fiatCode]
         || this.walletState.exchangeRates?.[this.fiatCode]
         || 0;
-    },
-    /**
-     * The typed amount must always fit on one line. 44px holds about eleven
-     * characters on a 360px phone; past that the size steps down with the
-     * length shown, so 999,999,999,999 sats stays fully visible.
-     */
-    primaryFontSize() {
-      const chars = String(this.primaryDisplay).length + (this.isFiatMode ? 0 : 3);
-      if (chars <= 11) return '44px';
-      return `${Math.max(22, Math.floor(44 * 11 / chars))}px`;
-    },
-    fiatSymbol() {
-      return fiatSymbolFor(this.fiatCode);
-    },
-    /**
-     * Keys for the 3x4 keypad grid. The bottom-left key swaps between
-     * `000` (sats mode — fast PoS-style entry) and `.` (fiat mode — for
-     * cents). Bottom-right is always backspace.
-     */
-    keypadKeys() {
-      return [
-        '1', '2', '3',
-        '4', '5', '6',
-        '7', '8', '9',
-        this.isFiatMode ? '.' : '000',
-        '0',
-        'del',
-      ];
-    },
-    /**
-     * Primary display: what the user is actively typing.
-     * Sats mode: "1,000 sats". Fiat mode: "$ 0.00".
-     */
-    primaryDisplay() {
-      if (this.isFiatMode) {
-        return `${this.fiatSymbol}${this.groupedFiatInput(this.keypadValue)}`;
-      }
-      const formatted = this.keypadValue
-        ? Number(this.keypadValue).toLocaleString('en-US')
-        : '0';
-      return formatted;
-    },
-    /**
-     * Secondary display: the *other* unit's value, derived from the
-     * primary input. Tapping the swap icon promotes this to primary.
-     */
-    secondaryDisplay() {
-      if (this.isFiatMode) {
-        const sats = this.amountInSats;
-        return sats > 0 ? `${sats.toLocaleString('en-US')} sats` : '0 sats';
-      }
-      // No rate is "unknown", never a zero value.
-      if (!this.fiatRate) return '--';
-      return fiatRatesService.formatFiatAmount(this.satsToFiat(this.amountInSats), this.fiatCode);
     },
     hasLightningAddress() {
       return !!this.walletStore.activeWalletLightningAddress;
@@ -760,7 +725,7 @@ export default {
       if (this.showSpecificInvoiceView || this.showAmountKeypadView) {
         // Arkade mints no invoice while its Lightning rail is out - the
         // keypad only sets the request amount on the unified code.
-        return this.isArkadeWallet ? this.$t('Set Amount') : this.$t('Invoice');
+        return this.isArkadeWallet ? this.$t('Set amount') : this.$t('Invoice');
       }
       return this.$t('Receive');
     },
@@ -773,6 +738,30 @@ export default {
         && !this.showArkadeUnifiedView
         && !this.showSpecificInvoiceView
         && !this.showLightningAddressView;
+    },
+    /**
+     * What another wallet app pays: the request with its amount, '' while
+     * there is none. The Lightning invoice when there is one, since most
+     * wallets pay those, in lower case (an invoice reads the same in either
+     * case, and some wallets only recognise lower case); else (Arkade
+     * without its Lightning rail) the unified Bitcoin request with the
+     * amount.
+     */
+    payFromWalletRequest() {
+      const invoice = this.generatedInvoice;
+      if (!(invoice?.amount > 0)) return '';
+      if (invoice.payment_request) return `lightning:${invoice.payment_request.toLowerCase()}`;
+      if (this.showArkadeUnifiedView) return this.arkadeUnifiedQrValue;
+      return '';
+    },
+    /**
+     * The kind of request payFromWalletRequest is expected to be once there
+     * is an amount, so the row names the right apps before then. Every
+     * wallet hands over an invoice, except Arkade, whose request is its
+     * unified Bitcoin one unless it could also make an invoice.
+     */
+    payFromWalletKind() {
+      return this.isArkadeWallet ? 'bitcoin' : 'lightning';
     },
     /**
      * Public accessor — the sats amount the user currently intends to
@@ -853,8 +842,8 @@ export default {
         this.resetForm();
         // Land on a scannable code with no taps: Spark mints the default
         // zero-amount invoice for the unified QR's lightning= rail; Arkade
-        // loads its boarding address and arms the live incoming-funds
-        // monitor so an ark1 receipt shows the in-modal success.
+        // loads its boarding address and takes the wallet's receipts so a
+        // payment shows the in-modal success.
         this.$nextTick(() => {
           if (this.isSparkWallet) {
             this.mintDefaultZeroInvoice();
@@ -865,8 +854,27 @@ export default {
         });
       } else {
         this.stopPaymentMonitor();
+        forgetReceiveInvoice(this.generatedInvoice?.payment_hash);
       }
-    }
+    },
+    // This sheet confirms the invoices it shows with its own screen; the
+    // app-wide announcement leaves them to it (services/incomingPayments.js).
+    // One it stops showing unpaid is news again when it is paid later.
+    generatedInvoice(next, previous) {
+      if (previous?.payment_hash && previous.payment_hash !== next?.payment_hash) {
+        forgetReceiveInvoice(previous.payment_hash);
+      }
+      if (next?.payment_hash) {
+        expectReceiveInvoice({
+          walletId: next.walletId || this.walletStore.activeWalletId,
+          paymentHash: next.payment_hash,
+          amountSats: next.amount,
+        });
+      }
+    },
+    'walletStore.activeWalletId'(next, previous) {
+      if (next !== previous) this.stopPaymentMonitor();
+    },
   },
   mounted() {
     // Listen for window resize to update QR size
@@ -957,8 +965,8 @@ export default {
         if (this.isSparkWallet && !this.generatedInvoice) {
           this.mintDefaultZeroInvoice();
         } else if (this.isArkadeWallet && !this.generatedInvoice) {
-          // The unified view's live incoming-funds monitor was stopped when
-          // the keypad took over - re-arm it.
+          // The unified view's receipt watch was stopped when the keypad
+          // took over - re-arm it.
           this.startArkadeNativeMonitor();
         }
         return;
@@ -984,8 +992,8 @@ export default {
         this.paymentStatus = PaymentStatus.PENDING;
         this.paymentStatusMessage = '';
       } else if (this.isArkadeWallet) {
-        // The native ark1 monitor runs without an invoice; stop it so the
-        // upcoming invoice's monitor is the only listener.
+        // The Arkade receipt watch runs without an invoice; stop it while
+        // the keypad is up.
         this.stopPaymentMonitor();
       }
       this.showAmountInput = true;
@@ -1107,8 +1115,17 @@ export default {
     handleBitcoinDepositClaimed(result) {
       // A pending claim already has progress feedback in the claim sheet;
       // do not cover it with a completed-payment confirmation.
-      if (result.processing) return;
+      if (result.processing || result.settled === false) return;
+      const walletId = result.walletId || this.walletStore.activeWalletId;
+      this.walletStore.recordConfirmedReceive({
+        walletId,
+        paymentId: result.paymentId || result.transferId || result.claimId || null,
+        aliases: result.aliases,
+        amountSats: result.amount,
+        settledAt: result.settledAt,
+      });
       // Show success confirmation similar to Lightning payments
+      confirmReceivePayment({ walletId, amountSats: result.amount });
       this.confirmedAmount = result.amount;
       this.confirmedFiatAmount = this.calculateFiatAmount(result.amount);
       this.showPaymentConfirmation = true;
@@ -1127,23 +1144,15 @@ export default {
      */
     calculateFiatAmount(sats) {
       if (!this.fiatRate) return '--';
-      return fiatRatesService.formatFiatAmount(this.satsToFiat(sats), this.fiatCode);
-    },
-
-    /** "1234567.5" -> "1,234,567.5": groups the whole part, keeps typed decimals. */
-    groupedFiatInput(value) {
-      if (!value) return '0';
-      const [whole, decimals] = String(value).split('.');
-      const grouped = Number(whole || 0).toLocaleString('en-US');
-      return decimals !== undefined ? `${grouped}.${decimals}` : grouped;
+      return formatFiatAmount(satsToFiat(sats, this.fiatRate), this.fiatCode);
     },
 
     /**
      * Stop the payment monitor if running
      */
     stopPaymentMonitor() {
-      this.sparkMonitorGeneration = (this.sparkMonitorGeneration || 0) + 1;
-      // Stop polling-based monitor (NWC)
+      this.monitorGeneration = (this.monitorGeneration || 0) + 1;
+      // Stop invoice polling (LNbits and the NWC fallback).
       if (this.paymentMonitor) {
         this.paymentMonitor.stop();
         this.paymentMonitor = null;
@@ -1152,11 +1161,6 @@ export default {
       if (this.sparkEventUnsubscribe) {
         this.sparkEventUnsubscribe();
         this.sparkEventUnsubscribe = null;
-      }
-      // Unsubscribe from NWC notifications
-      if (this.nwcNotificationUnsubscribe) {
-        this.nwcNotificationUnsubscribe();
-        this.nwcNotificationUnsubscribe = null;
       }
       // Cancel Spark invoice polling
       if (this.sparkPollState) {
@@ -1168,16 +1172,15 @@ export default {
         document.removeEventListener('visibilitychange', this.sparkVisibilityHandler);
         this.sparkVisibilityHandler = null;
       }
-      // Stop the Arkade incoming-funds subscription
-      if (this._arkadeStopIncoming) {
-        try { this._arkadeStopIncoming(); } catch (e) { /* ignore */ }
-        this._arkadeStopIncoming = null;
-      }
+      this.nwcResumeStop?.();
+      this.nwcResumeStop = null;
+      this.stopReceiptMonitor();
     },
 
     /**
      * Start monitoring for payment confirmation
-     * Uses event-based for Spark (instant), polling for LNbits/NWC
+     * Spark uses SDK events; NWC consumes shared receipts with a polling
+     * fallback. LNbits checks its invoice through the existing monitor.
      */
     async startPaymentMonitor() {
       if (!this.generatedInvoice?.payment_hash) {
@@ -1186,57 +1189,56 @@ export default {
       }
 
       this.paymentStatus = PaymentStatus.PENDING;
-      this.paymentStatusMessage = this.$t('Waiting for payment...');
+      this.paymentStatusMessage = this.$t('Waiting for payment…');
 
       if (this.isSparkWallet) {
         await this.startSparkEventMonitor();
       } else if (this.isLNBitsWallet) {
         await this.startLNBitsPollingMonitor();
       } else {
-        await this.startNWCPollingMonitor();
+        this.startNWCReceiveMonitor();
       }
     },
 
     /**
-     * Live monitor for the native ark1 address tab (no generated invoice). The
-     * received amount isn't known up front, so we capture the balance at open
-     * and report the delta when funds land. Best-effort: balance/tx list still
-     * reflect the payment if the stream is unavailable.
+     * Arkade: confirm what arrives at this wallet's addresses while the
+     * sheet shows them. The app-wide watch (services/walletWatch) reads the
+     * wallet's history whenever a new output lands and announces each
+     * received payment once, by its id, with its own amount; this sheet
+     * takes those receipts, and the app-wide host leaves them to it. Change,
+     * renewals and recovered outputs are no receipt, so they never confirm
+     * here; an on-chain deposit confirms once it is spendable.
      */
-    async startArkadeNativeMonitor() {
-      let provider;
-      try {
-        provider = await this.walletStore.ensureArkadeConnected();
-      } catch (error) {
-        console.warn('Could not connect Arkade provider for native monitoring:', error);
-        return;
-      }
-      let baseline = 0;
-      try { baseline = Number((await provider.getBalance())?.balance ?? 0); } catch (e) { /* ignore */ }
-      // The awaits above race a quick modal close (and the four call sites
-      // never await this method): registering now would orphan a listener
-      // that pops the success screen with a stale baseline after close.
-      if (!this.show) return;
-      if (this._arkadeStopIncoming) {
-        try { this._arkadeStopIncoming(); } catch { /* already gone */ }
-        this._arkadeStopIncoming = null;
-      }
+    startArkadeNativeMonitor() {
+      const walletId = this.walletStore.activeWalletId;
+      if (!walletId) return;
+      const since = Date.now();
       this.paymentStatus = PaymentStatus.PENDING;
-      try {
-        this._arkadeStopIncoming = await provider.startIncomingFundsListener(async () => {
-          if (!this.show) return;
-          if (this.isPaymentConfirmed) return;
-          let received;
-          try {
-            const now = Number((await provider.getBalance())?.balance ?? 0);
-            const delta = now - baseline;
-            received = delta > 0 ? delta : undefined;
-          } catch (e) { /* fall back to unknown amount */ }
-          this.handlePaymentStatus(PaymentStatus.CONFIRMED, { amount: received });
-        });
-      } catch (error) {
-        console.warn('Could not start Arkade native incoming monitor:', error);
-      }
+      this.startReceiptMonitor(walletId, receipt => receipt.at >= since, { addresses: true });
+    },
+
+    /** The app already verified these receipts. Match the sheet's request,
+     * keeping one synchronous watcher for both invoice and address receives. */
+    startReceiptMonitor(walletId, matches, { addresses = false } = {}) {
+      this.stopReceiptMonitor();
+      if (addresses) expectReceiveFunds(walletId);
+      // Synchronously, like the app-wide host: every receipt, not the last of a batch.
+      const stop = this.$watch(() => this.walletStore.lastReceipt, (receipt) => {
+        if (!this.show || this.isPaymentConfirmed) return;
+        if (this.walletStore.activeWalletId !== walletId) return;
+        if (receipt?.walletId !== walletId || !matches(receipt)) return;
+        if (!Number.isSafeInteger(receipt.amountSats) || receipt.amountSats <= 0) return;
+        this.handlePaymentStatus(PaymentStatus.CONFIRMED, { amount: receipt.amountSats, receipt });
+      }, { flush: 'sync' });
+      this.receiveReceipts = { walletId, addresses, stop };
+    },
+
+    stopReceiptMonitor() {
+      const watching = this.receiveReceipts;
+      this.receiveReceipts = null;
+      if (!watching) return;
+      watching.stop();
+      if (watching.addresses) forgetReceiveFunds(watching.walletId);
     },
 
     /**
@@ -1255,18 +1257,18 @@ export default {
      * stall while the app is backgrounded.
      */
     async startSparkEventMonitor() {
-      // Bound to the invoice's own wallet and payment hash. With both Spark
-      // accounts live, "some receive on the active provider" is not proof:
-      // a payment to the other account, or an unrelated receive on this one,
+      // Bound to the invoice's own wallet and payment hash. With every Spark
+      // account live, "some receive on the active provider" is not proof:
+      // a payment to another account, or an unrelated receive on this one,
       // must never confirm the invoice on screen.
       const invoice = this.generatedInvoice;
       const walletId = invoice?.walletId || this.walletStore.activeWalletId;
       const expectedHash = String(invoice?.payment_hash || '').toLowerCase();
       const invoiceId = invoice?.invoice_id;
-      const generation = this.sparkMonitorGeneration || 0;
+      const generation = this.monitorGeneration || 0;
       // Still the same monitor for the same invoice: a closed sheet or a
       // replacement invoice must not be confirmed by this one's late work.
-      const current = () => generation === (this.sparkMonitorGeneration || 0) && this.generatedInvoice === invoice;
+      const current = () => generation === (this.monitorGeneration || 0) && this.generatedInvoice === invoice;
       let provider;
       try {
         provider = await this.walletStore.ensureSparkConnected(walletId);
@@ -1350,13 +1352,13 @@ export default {
 
     async checkSparkInvoiceOnce(provider, invoiceId, walletId) {
       if (!invoiceId || this.isPaymentConfirmed) return;
-      const generation = this.sparkMonitorGeneration || 0;
+      const generation = this.monitorGeneration || 0;
       try {
         const liveProvider = walletId ? await this.walletStore.ensureSparkConnected(walletId) : provider;
         const status = await liveProvider.getLightningReceiveStatus(invoiceId);
         // The resume lookup belongs to one invoice: a newer invoice (or a
         // closed sheet) must not be confirmed by it.
-        if (this.isPaymentConfirmed || generation !== (this.sparkMonitorGeneration || 0)
+        if (this.isPaymentConfirmed || generation !== (this.monitorGeneration || 0)
           || this.generatedInvoice?.invoice_id !== invoiceId) return;
         if (status.isPaid) {
           this.handlePaymentStatus(PaymentStatus.CONFIRMED, {
@@ -1372,122 +1374,57 @@ export default {
     },
 
     /**
-     * Start NWC payment monitoring using polling
-     * Falls back to listTransactions if lookupInvoice is not supported
+     * Take the existing wallet watch's verified receipts by wallet and hash.
+     * No second relay subscription: notifications, reconnect and history
+     * verification belong to walletWatch. The invoice lookup only covers a
+     * missed notification or a connection without notifications/history.
      */
-    async startNWCPollingMonitor() {
-      let rawProvider = null;
-      let wrappedProvider = null;
+    startNWCReceiveMonitor() {
+      this.stopPaymentMonitor();
+      const invoice = this.generatedInvoice;
+      const walletId = invoice?.walletId || this.walletStore.activeWalletId;
+      const paymentHash = String(invoice?.payment_hash || '').toLowerCase();
+      const wallet = this.walletStore.wallets.find(w => w.id === walletId);
+      if (!wallet || !paymentHash || !this.show || this.isPaymentConfirmed
+        || this.walletStore.activeWalletId !== walletId) return;
+      const generation = this.monitorGeneration;
+      const current = () => generation === this.monitorGeneration && this.show && !this.isPaymentConfirmed
+        && this.walletStore.activeWalletId === walletId && this.walletStore.wallets.some(w => w.id === walletId)
+        && this.generatedInvoice === invoice;
 
-      try {
-        rawProvider = this.walletStore.getActiveProvider();
+      this.startReceiptMonitor(walletId, receipt => current()
+        && String(receipt.paymentHash || '').toLowerCase() === paymentHash);
 
-        if (!rawProvider) {
-          // Create NWC provider on-the-fly
-          const activeWallet = this.walletState.connectedWallets?.find(
-            w => w.id === this.walletState.activeWalletId
-          );
-
-          if (activeWallet?.nwcString) {
-            rawProvider = new NostrWebLNProvider({
-              nostrWalletConnectUrl: activeWallet.nwcString,
-            });
-            await rawProvider.enable();
-          }
-        }
-      } catch (error) {
-        console.warn('Could not get provider for payment monitoring:', error.message);
-        return;
-      }
-
-      if (!rawProvider) {
-        console.warn('No provider available for payment monitoring');
-        return;
-      }
-
-      // Per-session capability flag for `lookup_invoice`.
-      //
-      // Some NWC wallets either don't implement lookup_invoice or only
-      // index invoices once they've been paid — both surface as
-      // "invoice not found" rejections when we poll. The Alby SDK logs
-      // each failure to console.error *before* rejecting the promise,
-      // so a multi-minute receive window can produce 30+ noisy log
-      // lines for a flow that's actually working (via the
-      // listTransactions fallback below).
-      //
-      // After the first failure we mark lookup_invoice unavailable for
-      // the rest of this monitor session and skip straight to the
-      // fallback. The flag is intentionally per-session (closure-scoped)
-      // rather than memoised across sessions — wallet capabilities can
-      // change between connections, so the next receive should re-probe.
-      let lookupInvoiceAvailable = true;
-
-      wrappedProvider = {
-        lookupInvoice: async (hash) => {
-          if (lookupInvoiceAvailable) {
-            try {
-              const invoice = await rawProvider.lookupInvoice({ payment_hash: hash });
-              if (invoice && checkNWCPaymentStatus(invoice)) {
-                return { paid: true, preimage: invoice?.preimage, amount: invoice?.amount };
-              }
-            } catch {
-              // Sticky-flag the wallet's lookup_invoice as unreliable
-              // for the rest of this monitor session — see comment
-              // above. The fallback below takes over from here.
-              lookupInvoiceAvailable = false;
-            }
-          }
-
-          // Fallback: scan recent incoming transactions for our
-          // payment_hash. Used when lookup_invoice isn't available, or
-          // when it returned an unpaid result and the transaction list
-          // might already reflect a payment the invoice index hasn't.
-          try {
-            const txResponse = await rawProvider.listTransactions({
-              limit: 50,
-              unpaid: false,
-              type: 'incoming'
-            });
-
-            if (txResponse?.transactions) {
-              const found = txResponse.transactions.find(tx =>
-                tx.payment_hash === hash || tx.paymentHash === hash
-              );
-
-              if (found && checkNWCPaymentStatus(found)) {
-                return {
-                  paid: true,
-                  preimage: found.preimage,
-                  amount: Math.abs(found.amount || 0)
-                };
-              }
-            }
-          } catch {
-            // listTransactions also failed — return not paid; the
-            // monitor accumulates consecutive errors and stops after
-            // the configured threshold.
-          }
-
-          return { paid: false };
-        }
-      };
-
-      // Start polling for payment confirmation
-      this.paymentMonitor = createPaymentMonitor();
-
-      this.paymentMonitor.start({
-        invoice: {
-          payment_hash: this.generatedInvoice.payment_hash,
-          expires_at: this.generatedInvoice.expires_at,
-          amount: this.generatedInvoice.amount
+      // A lookup-only connection has no per-invoice receipts from the
+      // shared history watch. Keep its regular checks even if it advertises
+      // notifications; a balance rise cannot identify this invoice.
+      const hasReceiptNotifications = notifiesPayments(wallet) && capabilitiesOf(wallet).history;
+      const monitor = createPaymentMonitor(hasReceiptNotifications ? NWC_NOTIFICATION_FALLBACK : NWC_POLLING);
+      this.paymentMonitor = monitor;
+      monitor.start({
+        invoice: { ...invoice, payment_hash: paymentHash },
+        provider: {
+          lookupInvoice: async (hash) => {
+            if (!current()) return { paid: false };
+            // Ask the store each time: reconnects replace the connection.
+            const connection = await this.walletStore.nwcConnection(walletId);
+            if (!current()) return { paid: false };
+            return lookupNwcInvoice(connection, hash, { methods: wallet.metadata?.methods });
+          },
         },
-        provider: wrappedProvider,
         onStatusChange: (status, data) => {
-          if (!this.isPaymentConfirmed) {
-            this.handlePaymentStatus(status, data);
-          }
-        }
+          if (current()) this.handlePaymentStatus(status, data);
+        },
       });
+
+      // Covers lookup-only grants as well as a relay missed while suspended.
+      const check = () => { if (current()) monitor.checkNow(); };
+      const stopVisibility = onAppVisibility(visible => { if (visible) check(); });
+      window.addEventListener('online', check);
+      this.nwcResumeStop = () => {
+        stopVisibility();
+        window.removeEventListener('online', check);
+      };
     },
 
     /**
@@ -1552,7 +1489,28 @@ export default {
           // Idempotency guard — event and poll can both fire for the same payment.
           if (this.isPaymentConfirmed) return;
           this.isPaymentConfirmed = true;
-          this.paymentStatusMessage = this.$t('Payment received!');
+          // Home observes verified activity independently of the announcement
+          // ledger: this sheet can suppress a later ledger delivery entirely.
+          const receiveWalletId = data.receipt?.walletId || this.generatedInvoice?.walletId || this.walletStore.activeWalletId;
+          this.walletStore.recordConfirmedReceive({
+            walletId: receiveWalletId,
+            paymentId: data.receipt?.paymentId || data.paymentId || data.transferId || null,
+            paymentHash: data.receipt?.paymentHash || this.generatedInvoice?.payment_hash,
+            aliases: data.receipt?.aliases,
+            amountSats: data.receivedSats ?? (data.amount || this.generatedInvoice?.amount || null),
+            settledAt: data.receipt?.settledAt || data.settledAt,
+            observedAt: data.receipt?.at,
+          });
+          // This sheet confirms it; the app-wide announcement must not repeat
+          // it, now or when the wallet's history is read later.
+          confirmReceivePayment({
+            walletId: receiveWalletId,
+            paymentHash: this.generatedInvoice?.payment_hash,
+            amountSats: data.amount || this.generatedInvoice?.amount,
+          });
+          noteReceiptShown(receiveWalletId, this.generatedInvoice?.payment_hash);
+          this.paymentStatusMessage = this.$t('Bitcoin received');
+          haptics.success();
 
           // Stop monitoring
           this.stopPaymentMonitor();
@@ -1568,8 +1526,8 @@ export default {
           });
 
           // Refresh wallet balance in background
-          if (this.walletStore.activeWalletId) {
-            this.walletStore.refreshWalletData(this.walletStore.activeWalletId);
+          if (receiveWalletId) {
+            this.walletStore.refreshWalletData(receiveWalletId);
           }
           break;
 
@@ -1585,83 +1543,14 @@ export default {
           break;
 
         case PaymentStatus.ERROR:
-          this.paymentStatusMessage = data.message || this.$t('Error checking payment');
+          this.paymentStatusMessage = this.$t('Error checking payment');
           break;
 
         case PaymentStatus.PENDING:
         default:
-          this.paymentStatusMessage = this.$t('Waiting for payment...');
+          this.paymentStatusMessage = this.$t('Waiting for payment…');
           break;
       }
-    },
-
-    /**
-     * Handle a key press from the in-app keypad.
-     * - digits: append, collapsing leading zeros (so '0' + '5' = '5', not '05')
-     * - '0': allowed as a stable single-zero state
-     * - '000' (sats mode): append three zeros
-     * - '.' (fiat mode): append decimal if not already present; cap to 2 places
-     * - 'del': pop last char
-     */
-    keypadTap(key) {
-      if (key === 'del') {
-        this.keypadValue = this.keypadValue.slice(0, -1);
-        return;
-      }
-      if (key === '.') {
-        if (this.keypadValue.includes('.')) return;
-        this.keypadValue = (this.keypadValue || '0') + '.';
-        return;
-      }
-      // Cap input length to keep the display readable.
-      if (this.keypadValue.length >= 12) return;
-
-      // Fiat mode: enforce 2 decimal places max.
-      if (this.isFiatMode && this.keypadValue.includes('.')) {
-        const decimals = this.keypadValue.split('.')[1] || '';
-        if (decimals.length >= 2) return;
-      }
-
-      let next = this.keypadValue + key;
-      // Collapse leading zeros (e.g. '00' → '0', '05' → '5'), but keep
-      // '0.' / '0.5' intact for fiat decimal entry.
-      while (next.length > 1 && next.startsWith('0') && !next.startsWith('0.')) {
-        next = next.slice(1);
-      }
-      // Re-cap after the 000 expansion may have pushed us over.
-      if (next.length > 12) next = next.slice(0, 12);
-      this.keypadValue = next;
-    },
-
-    /**
-     * Swap the primary input mode (sats ↔ fiat) and convert the current
-     * value so the displayed amount stays roughly the same. Conversions
-     * are floor-rounded for sats and 2-decimal for fiat.
-     */
-    swapKeypadMode() {
-      if (!this.fiatRate) return; // Can't swap without an exchange rate.
-      if (this.isFiatMode) {
-        const sats = this.amountInSats;
-        this.keypadValue = sats > 0 ? String(sats) : '';
-        this.isFiatMode = false;
-      } else {
-        const fiat = this.satsToFiat(this.amountInSats);
-        this.keypadValue = fiat > 0 ? fiat.toFixed(2) : '';
-        this.isFiatMode = true;
-      }
-    },
-
-    /** Convert a fiat amount (in fiatCode) to integer sats. */
-    fiatToSats(fiat) {
-      if (!this.fiatRate || fiat <= 0) return 0;
-      const btc = fiat / this.fiatRate;
-      return Math.floor(btc * 100000000);
-    },
-
-    /** Convert integer sats to fiat (in fiatCode). */
-    satsToFiat(sats) {
-      if (!this.fiatRate || sats <= 0) return 0;
-      return (sats / 100000000) * this.fiatRate;
     },
 
     openDescriptionSheet() {
@@ -1686,6 +1575,10 @@ export default {
         return;
       }
 
+      const walletId = this.walletStore.activeWalletId;
+      const generation = this.monitorGeneration;
+      const current = () => this.show && generation === this.monitorGeneration
+        && walletId === this.walletStore.activeWalletId && this.walletStore.wallets.some(w => w.id === walletId);
       this.isCreatingInvoice = true;
       try {
         // LUD-09 note: `successAction` does not apply to a plain BOLT11 invoice.
@@ -1751,37 +1644,18 @@ export default {
             created_at: Math.floor(Date.now() / 1000)
           };
           this.showAmountInput = false;
-          // tapAmountButton stopped the native ark1 monitor; nothing
+          // tapAmountButton stopped the receipt watch; nothing
           // invoice-shaped will watch for the payment, so re-arm it.
           this.startArkadeNativeMonitor();
           this.isCreatingInvoice = false;
           return;
         } else {
-          // Use NWC for NWC wallets
-          const activeWallet = this.walletState.connectedWallets?.find(
-            w => w.id === this.walletState.activeWalletId
-          );
-
-          if (!activeWallet || !activeWallet.nwcString) {
-            throw new Error('No active wallet found');
-          }
-
-          const nwc = new NostrWebLNProvider({
-            nostrWalletConnectUrl: activeWallet.nwcString,
-          });
-
-          await nwc.enable();
-          // @getalby/sdk's NostrWebLNProvider.makeInvoice only reads
-          // `defaultMemo` for the invoice description — passing our
-          // `description` key (as used by every other provider's
-          // createInvoice) is silently ignored, which is why NWC invoices
-          // came back with an empty d-tag despite the user typing a note.
-          invoice = await nwc.makeInvoice({
-            amount: invoiceParams.amount,
-            defaultMemo: invoiceParams.description,
-          });
+          // Reuse the same NIP-47 invoice path as transfers and the kiosk.
+          // It preserves the hash and expiry that WebLN.makeInvoice drops.
+          invoice = await this.walletStore.createInvoiceDetailsOnWallet(walletId, invoiceParams.amount, invoiceParams.description);
         }
 
+        if (!current()) return;
         const paymentRequest = invoice.paymentRequest || invoice.payment_request;
         if (!paymentRequest) {
           throw new Error('Invalid invoice: missing payment request');
@@ -1799,9 +1673,9 @@ export default {
           payment_request: paymentRequest,
           payment_hash: paymentHash,
           invoice_id: invoice.invoice_id || invoice.id || null,
-          walletId: this.walletStore.activeWalletId,
-          amount: invoice.amount || this.amountInSats,
-          description: invoice.description || this.description || 'BuhoGO Payment',
+          walletId,
+          amount: invoice.amount || invoiceParams.amount,
+          description: invoice.description || invoiceParams.description,
           expires_at: invoice.expires_at || invoice.expiresAt,
           created_at: Math.floor(Date.now() / 1000)
         };
@@ -1815,16 +1689,11 @@ export default {
           this.showAmountInput = false;
         }
 
-        this.$q.notify({
-          type: 'positive',
-          message: this.$t('Invoice ready'),
-          
-        });
-
         // Start monitoring for payment confirmation
         this.startPaymentMonitor();
 
       } catch (error) {
+        if (!current()) return;
         console.error('Error creating invoice:', error);
 
         // Funnel into the global payment-error dialog so the upstream
@@ -1835,6 +1704,7 @@ export default {
         this.walletStore.showPaymentError(error, {
           context: 'receive',
           walletType: this.walletStore.activeWalletType,
+          walletName: this.walletStore.activeWallet?.name || '',
           route: 'Invoice creation',
           amountSats: this.amountInSats,
           t: this.$t.bind(this),
@@ -1866,12 +1736,25 @@ export default {
       }
     },
 
+    /** "₿2,100 · ≈ $1.78" for the invoice share card; empty without an amount. */
+    invoiceShareAmount() {
+      const sats = this.generatedInvoice?.amount;
+      if (!(sats > 0)) return '';
+      const fiat = this.formatInvoiceFiat(sats);
+      return fiat ? `${this.formatInvoiceAmount(sats)} · ${fiat}` : this.formatInvoiceAmount(sats);
+    },
+
     async shareLightningAddress() {
       if (!this.lightningAddress) return;
 
-      const qrBlob = await qrBlobFromRef(this.$refs.lightningAddressQr, { label: this.lightningAddress });
+      const qrBlob = await qrBlobFromRef(this.$refs.lightningAddressQr, {
+        label: this.lightningAddress,
+        title: this.$t('Lightning address'),
+        hint: this.$t('Scan with any Bitcoin wallet'),
+        rails: ['Lightning'],
+      });
       const result = await shareContent({
-        title: this.$t('Lightning Address'),
+        title: this.$t('Lightning address'),
         text: this.lightningAddress,
         files: qrBlob ? [{ blob: qrBlob, name: 'lightning-address.png', mimeType: 'image/png' }] : undefined,
       });
@@ -1905,10 +1788,6 @@ export default {
       }
     },
 
-    truncateArkadeAddress(address) {
-      return truncateAddress(address);
-    },
-
     async loadArkadeBoardingAddress() {
       try {
         const provider = await this.walletStore.ensureArkadeConnected();
@@ -1922,11 +1801,24 @@ export default {
       }
     },
 
-    async copyArkadeBoardingAddress() {
-      if (!this.arkadeBoardingAddress) return;
+    /** The code on screen, copied: the invoice, or Arkade's unified request. */
+    copyPaymentCode() {
+      return this.showArkadeUnifiedView ? this.copyArkadeRequest() : this.copyInvoice();
+    },
+
+    copyArkadeRequest() {
+      return this.copyReceiveText(this.arkadeUnifiedQrValue, 'Copied payment request');
+    },
+
+    copyArkadeBoardingAddress() {
+      return this.copyReceiveText(this.arkadeBoardingAddress, 'Address copied');
+    },
+
+    async copyReceiveText(value, message) {
+      if (!value) return;
       try {
-        await navigator.clipboard.writeText(this.arkadeBoardingAddress);
-        this.$q.notify({ type: 'positive', message: this.$t('Address copied') });
+        await navigator.clipboard.writeText(value);
+        this.$q.notify({ type: 'positive', message: this.$t(message) });
       } catch (error) {
         this.$q.notify({ type: 'negative', message: this.$t('Couldn\'t copy') });
       }
@@ -1934,9 +1826,13 @@ export default {
 
     async shareArkadeBoardingAddress() {
       if (!this.arkadeBoardingAddress) return;
-      const qrBlob = await qrBlobFromRef(this.$refs.arkadeBoardingQr, { label: this.arkadeBoardingAddress });
+      const qrBlob = await qrBlobFromRef(this.$refs.arkadeBoardingQr, {
+        label: this.arkadeBoardingAddress,
+        title: this.$t('Bitcoin address'),
+        hint: this.$t('Scan with any Bitcoin wallet'),
+      });
       const result = await shareContent({
-        title: this.$t('Bitcoin Address'),
+        title: this.$t('Bitcoin address'),
         // The full unified string - exactly what the QR encodes, so the
         // recipient's wallet gets every rail.
         text: this.arkadeUnifiedQrValue,
@@ -1946,24 +1842,12 @@ export default {
         this.$q.notify({ type: 'positive', message: this.$t('Shared') });
       } else if (result.reason === 'unsupported' || result.reason === 'error') {
         if (result.reason === 'error') console.error('Failed to share boarding address:', result.error);
-        await this.copyArkadeBoardingAddress();
+        await this.copyArkadeRequest();
       }
     },
 
     async copyArkadeAddress() {
-      if (!this.arkadeAddress) return;
-      try {
-        await navigator.clipboard.writeText(this.arkadeAddress);
-        this.$q.notify({
-          type: 'positive',
-          message: this.$t('Arkade address copied'),
-        });
-      } catch (error) {
-        this.$q.notify({
-          type: 'negative',
-          message: this.$t('Couldn\'t copy'),
-        });
-      }
+      return this.copyReceiveText(this.arkadeAddress, 'Arkade address copied');
     },
 
     formatInvoiceAmount(sats) {
@@ -1980,7 +1864,7 @@ export default {
       const btcAmount = sats / 100000000;
       const fiatAmount = btcAmount * rate;
 
-      return `≈ $${fiatAmount.toFixed(2)} ${fiatCurrency}`;
+      return approximately(formatFiatAmount(fiatAmount, fiatCurrency));
     },
 
     async shareInvoice() {
@@ -1989,9 +1873,15 @@ export default {
       // Lightning URI so every wallet we share to can open it directly.
       const lightningUri = `lightning:${this.generatedInvoice.payment_request}`;
 
-      const qrBlob = await qrBlobFromRef(this.$refs.invoiceQr, { label: this.generatedInvoice?.payment_request || '' });
+      const qrBlob = await qrBlobFromRef(this.$refs.invoiceQr, {
+        label: this.generatedInvoice?.payment_request || '',
+        title: this.$t('Lightning invoice'),
+        amount: this.invoiceShareAmount(),
+        hint: this.$t('Scan with any Bitcoin wallet'),
+        rails: ['Lightning'],
+      });
       const result = await shareContent({
-        title: this.$t('Lightning Invoice'),
+        title: this.$t('Lightning invoice'),
         // Pure invoice URI so recipients can copy-paste cleanly. The
         // BuhoGO wordmark is baked into the QR image by qrShare.
         text: lightningUri,
@@ -2061,6 +1951,18 @@ export default {
 </script>
 
 <style scoped>
+.receive-requests {
+  border: 0;
+  background: none;
+  color: var(--brand-accent-text);
+  min-height: 44px;
+  padding: 0 4px;
+  font:
+    600 12px Manrope,
+    sans-serif;
+  cursor: pointer;
+}
+
 .receive-modal :deep(.q-dialog__inner) {
   padding: 0;
 }
@@ -2092,34 +1994,49 @@ export default {
 }
 
 /* Header */
+.receive-exit-note {
+  margin: 0 20px 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+  background: rgba(245, 158, 11, 0.10);
+  color: #B45309;
+}
+.body--dark .receive-exit-note { background: rgba(245, 158, 11, 0.12); color: #F59E0B; }
+
 .receive-header {
   padding: 0.25rem 1rem 0.5rem;
   flex-shrink: 0;
 }
 
 .header-content {
-  display: flex;
+  /* Equal side columns keep the title centred, also with Requests on the right. */
+  display: grid;
+  grid-template-columns: minmax(40px, 1fr) auto minmax(40px, 1fr);
   align-items: center;
-  justify-content: space-between;
   height: 44px;
+}
+
+.header-content > :first-child {
+  justify-self: start;
 }
 
 /* The back circle itself comes from the shared .glass-back-btn utility
    (src/css/app.css); the inline SVG keeps its per-theme fill. */
 
 .header-title {
-  flex: 1;
   text-align: center;
-  margin: 0 1rem;
+  margin: 0 0.75rem;
 }
 
-/* Phantom right-side spacer that mirrors the back button's footprint, so
-   the centered title is visually centered on screen rather than centered
-   between the back button and the right edge. */
+/* The right column: Requests when the chat is available, else empty. */
 .header-actions {
-  width: 40px;
+  justify-self: end;
+  display: flex;
+  align-items: center;
   height: 40px;
-  flex-shrink: 0;
 }
 
 .address-btn {
@@ -2164,6 +2081,9 @@ export default {
 }
 
 .qr-card {
+  padding: 0;
+  border: 0;
+  background: transparent;
   cursor: pointer;
   transition: transform 0.2s ease;
 }
@@ -2854,18 +2774,22 @@ export default {
 .cta-row {
   display: flex;
   justify-content: center;
-  gap: 20px;
+  gap: 8px;
   align-self: stretch;
   margin-top: 13px;
   padding-bottom: max(10px, var(--safe-bottom, 0px));
 }
 
+/* The actions share the row, so five (with Request) fit a 360px phone;
+   a label a little wider than its share runs into the gap, centred. */
 .cta {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 72px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  min-width: 56px;
   padding: 0;
   border: 0;
   background: none;
@@ -2897,11 +2821,18 @@ export default {
 .cta-accent-light:hover { background: rgba(247, 147, 26, 0.20); }
 .cta-accent-dark { background: rgba(247, 147, 26, 0.18); color: #FBBF77; }
 .cta-accent-dark:hover { background: rgba(247, 147, 26, 0.24); }
+/* Request closes the row in the chat's request green, a quiet counterpart
+   to Amount's warm accent at the other end. */
+.cta-request-light { background: rgba(5, 149, 115, 0.12); color: #0B7A55; }
+.cta-request-light:hover { background: rgba(5, 149, 115, 0.18); }
+.cta-request-dark { background: rgba(21, 222, 114, 0.14); color: #15DE72; }
+.cta-request-dark:hover { background: rgba(21, 222, 114, 0.2); }
 
 .cta-label {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: -0.005em;
+  white-space: nowrap;
 }
 
 .cta-label-light { color: rgba(0, 0, 0, 0.65); }
@@ -2930,24 +2861,6 @@ export default {
   min-width: 230px;
   padding: 4px 0;
 }
-
-.copy-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.copy-item span {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.copy-item small {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  opacity: 0.55;
-}
-
 
 .invoice-badge {
   display: inline-flex;
@@ -3113,8 +3026,7 @@ export default {
 /* Spark/Lightning Toggle */
 
 /* Spark / Lightning / Bitcoin segmented control — compact row of
-   tabs matching the Wallet page's Business/Personal spark-tabs
-   grammar: tight padding, icons tucked left of each label. Active
+   tabs: tight padding, icons tucked left of each label. Active
    segment keeps the green tinted fill that matches the rest of the
    receive flow. */
 
@@ -3219,82 +3131,9 @@ export default {
 }
 
 /* ===========================================
-   In-app Keypad (Alby-inspired)
+   Keypad view: the amount and keys are AmountKeypad.vue; the description
+   link and chip below belong to this sheet.
    =========================================== */
-.keypad-view {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1rem;
-  padding-top: 0.5rem;
-  min-height: 0;
-}
-
-/* Amount display */
-.keypad-amount {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 1rem 0 0.5rem;
-  width: 100%;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.keypad-amount-primary {
-  font-family: 'Manrope', sans-serif;
-  font-size: 44px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1;
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 0.4rem;
-  /* primaryFontSize keeps the number on one line; never spill off-screen. */
-  max-width: 100%;
-  padding: 0 1rem;
-  box-sizing: border-box;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  transition: font-size 0.12s ease;
-}
-
-.keypad-amount-primary.keypad-amount-empty {
-  opacity: 0.35;
-}
-
-.keypad-amount-suffix {
-  font-size: 18px;
-  font-weight: 500;
-  letter-spacing: 0;
-  opacity: 0.6;
-}
-
-.keypad-amount-secondary {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-family: 'Manrope', sans-serif;
-  font-size: 15px;
-  font-weight: 500;
-  padding: 0.4rem 0.8rem;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-  user-select: none;
-}
-
-.keypad-amount-secondary:active {
-  background: rgba(128, 128, 128, 0.12);
-}
-
-.keypad-swap-icon {
-  opacity: 0.6;
-}
-
 /* Description link / chip */
 .keypad-desc-link {
   display: inline-flex;
@@ -3343,62 +3182,6 @@ export default {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* 3x4 keypad grid */
-.keypad-grid {
-  width: 100%;
-  max-width: 360px;
-  margin-top: auto;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 0.5rem;
-  padding-bottom: 0.5rem;
-}
-
-.keypad-key {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 60px;
-  border: none;
-  border-radius: 14px;
-  font-family: 'Manrope', sans-serif;
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  cursor: pointer;
-  transition: background-color 0.12s ease, transform 0.08s ease;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.keypad-key:active {
-  transform: scale(0.96);
-}
-
-.keypad-key-light {
-  background: rgba(0, 0, 0, 0.04);
-  color: #1A1A1A;
-}
-
-.keypad-key-light:active {
-  background: rgba(0, 0, 0, 0.09);
-}
-
-.keypad-key-dark {
-  background: rgba(255, 255, 255, 0.06);
-  color: #FFFFFF;
-}
-
-.keypad-key-dark:active {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-@media (max-width: 360px) {
-  .keypad-amount-primary { font-size: 36px; }
-  .keypad-amount-suffix { font-size: 15px; }
-  .keypad-key { height: 52px; font-size: 22px; }
 }
 
 /* Description bottom sheet */
@@ -3455,35 +3238,9 @@ export default {
 }
 
 /* ─────────────────────────────────────────────────────────────
-   LUD-14 voucher summary: one line while a saved voucher holds money
+   LUD-14 voucher summary: one line while a saved voucher holds money.
+   The row is the shared disclosure row (css/app.css); the icon is its own.
    ───────────────────────────────────────────────────────────── */
-.voucher-summary {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: calc(100% - 32px);
-  min-height: 52px;
-  margin: 0 16px 10px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-card);
-  border-radius: 16px;
-  background: var(--bg-card);
-  color: var(--text-primary);
-  text-align: left;
-  font-family: inherit;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.voucher-summary:active {
-  opacity: 0.85;
-}
-
-.voucher-summary:focus-visible {
-  outline: 2px solid var(--brand-accent);
-  outline-offset: 2px;
-}
-
 .voucher-summary-icon {
   display: grid;
   place-items: center;
@@ -3495,29 +3252,4 @@ export default {
   color: var(--brand-accent);
 }
 
-.voucher-summary-copy {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.voucher-summary-title {
-  font: 700 0.9375rem/1.3 'Manrope', sans-serif;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.voucher-summary-sub {
-  font: 0.8125rem/1.3 'Manrope', sans-serif;
-  color: var(--text-secondary);
-}
-
-.voucher-summary-chevron {
-  flex-shrink: 0;
-  color: var(--text-secondary);
-}
 </style>

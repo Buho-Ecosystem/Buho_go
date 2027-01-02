@@ -1,0 +1,36 @@
+"Scan QR" = "Escanear QR";
+"Send" = "Enviar";
+"Receive" = "Recibir";
+"Contacts" = "Contactos";
+"Open Scan QR" = "Abrir el escáner QR";
+"Open Send" = "Abrir Enviar";
+"Open Receive" = "Abrir Recibir";
+"Open Contacts" = "Abrir Contactos";
+"Screen" = "Pantalla";
+"Open BuhoGO" = "Abre BuhoGO";
+
+/* In-app guide */
+"Quick access is off while kiosk mode is on." = "El acceso rápido está desactivado en el modo quiosco.";
+"Set up a wallet to use Quick access." = "Configura una cartera para usar el acceso rápido.";
+"Quick access" = "Acceso rápido";
+"Done" = "Listo";
+"Touch and hold the BuhoGO icon for Scan QR, Receive and Send." = "Mantén pulsado el icono de BuhoGO para elegir Escanear QR, Recibir o Enviar.";
+"App lock hides the last person you paid." = "El bloqueo de la app oculta a la última persona a la que pagaste.";
+"The last contact you paid can appear here. Turn on App lock to hide their name." = "Aquí puede aparecer el último contacto al que pagaste. Activa el bloqueo de la app para ocultar su nombre.";
+"App icon" = "Icono de la app";
+"Try saying one of these phrases in your Siri language." = "Prueba una de estas frases en el idioma de Siri.";
+"Scan a QR code with BuhoGO" = "Escanea un código QR con BuhoGO";
+"Open Send in BuhoGO" = "Abre Enviar en BuhoGO";
+"Open Receive in BuhoGO" = "Abre Recibir en BuhoGO";
+"Open contacts in BuhoGO" = "Abre mis contactos en BuhoGO";
+"Siri" = "Siri";
+"In Shortcuts, create a shortcut using Scan QR, Send, Receive or Contacts from BuhoGO. Open its details and choose Add to Home Screen." = "En Atajos, crea un atajo con Escanear QR, Enviar, Recibir o Contactos de BuhoGO. Abre sus detalles y elige Añadir a pantalla de inicio.";
+"Home Screen" = "Pantalla de inicio";
+"Open Control Center. Touch and hold an empty space, tap Add a Control and search for BuhoGO. Choose Scan QR, Send or Receive." = "Abre el centro de control. Mantén pulsado un espacio vacío, toca Añadir un control y busca BuhoGO. Elige Escanear QR, Enviar o Recibir.";
+"Control Center" = "Centro de control";
+"Touch and hold the Lock Screen. Tap Customize, then Lock Screen. Remove a bottom control, tap the plus and search for BuhoGO." = "Mantén pulsada la pantalla bloqueada. Toca Personalizar y luego Pantalla bloqueada. Quita un control inferior, toca el signo más y busca BuhoGO.";
+"Lock Screen" = "Pantalla bloqueada";
+"If your iPhone has an Action button, open Settings and choose Action Button. Select Shortcut, then choose a BuhoGO action." = "Si tu iPhone tiene botón de acción, abre Ajustes y elige Botón de acción. Selecciona Atajo y elige una acción de BuhoGO.";
+"Action button" = "Botón de acción";
+"Where would you like to start?" = "¿Dónde quieres empezar?";
+"Shortcuts open a screen. You still review and confirm payments in BuhoGO." = "Los atajos abren una pantalla. Tú revisas y confirmas cada pago en BuhoGO.";

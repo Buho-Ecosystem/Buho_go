@@ -4,8 +4,10 @@ import {
   isReleaseNewer,
   isReleaseRequired,
   releaseKey,
+  updateStage,
 } from '../services/appUpdate'
 import {
+  findWebUpdate,
   getUpdateRuntime,
   getUpdateManifestUrl,
   isKioskLocked,
@@ -22,23 +24,15 @@ const CHECK_TIMEOUT_MS = 6_000
 function readPreferences() {
   try {
     const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')
-    return {
-      cueShownFor: typeof parsed.cueShownFor === 'string' ? parsed.cueShownFor : '',
-      dismissedFor: typeof parsed.dismissedFor === 'string' ? parsed.dismissedFor : '',
-      lastCheckedAt: Number.isFinite(parsed.lastCheckedAt) ? parsed.lastCheckedAt : 0,
-    }
+    return { lastCheckedAt: Number.isFinite(parsed.lastCheckedAt) ? parsed.lastCheckedAt : 0 }
   } catch {
-    return { cueShownFor: '', dismissedFor: '', lastCheckedAt: 0 }
+    return { lastCheckedAt: 0 }
   }
 }
 
 function writePreferences(state) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      cueShownFor: state.cueShownFor,
-      dismissedFor: state.dismissedFor,
-      lastCheckedAt: state.lastCheckedAt,
-    }))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ lastCheckedAt: state.lastCheckedAt }))
   } catch {
     // Storage can be unavailable in private browsing. Update discovery still
     // works for the current session; only cross-launch acknowledgement is lost.
@@ -47,6 +41,9 @@ function writePreferences(state) {
 
 const preferences = readPreferences()
 
+/** The check under way, shared by everyone who asks while it runs. */
+let pendingCheck = null
+
 export const useUpdateStore = defineStore('appUpdate', {
   state: () => ({
     status: 'idle',
@@ -54,8 +51,6 @@ export const useUpdateStore = defineStore('appUpdate', {
     manifest: null,
     release: null,
     currentReleaseKey: '',
-    cueShownFor: preferences.cueShownFor,
-    dismissedFor: preferences.dismissedFor,
     lastCheckedAt: preferences.lastCheckedAt,
     lastError: '',
     actionError: '',
@@ -72,16 +67,11 @@ export const useUpdateStore = defineStore('appUpdate', {
   getters: {
     hasUpdate: state => state.status === 'available' || state.status === 'required',
     isRequired: state => state.status === 'required',
-    showLogoBadge() {
-      return this.hasUpdate
-    },
-    shouldShowCue() {
-      return this.status === 'available'
-        && !!this.currentReleaseKey
-        && this.cueShownFor !== this.currentReleaseKey
-        && this.dismissedFor !== this.currentReleaseKey
-    },
-    playUpdateDownloaded: state => state.playUpdateStatus === 'downloaded',
+    /**
+     * The part of the update flow to show (`updateStage`); null when there is
+     * nothing to show. The app marks the logo and the menu while it is set.
+     */
+    stage: state => updateStage(state),
     playDownloadProgress: state => {
       if (!state.playTotalBytes) return 0
       return Math.min(1, state.playBytesDownloaded / state.playTotalBytes)
@@ -112,12 +102,22 @@ export const useUpdateStore = defineStore('appUpdate', {
       }
     },
 
-    async checkForUpdates({ force = false } = {}) {
-      if (isKioskLocked()) return { skipped: 'kiosk' }
-      if (this.status === 'checking') return { skipped: 'checking' }
+    /**
+     * Look for a newer release. A check already under way answers this caller
+     * too, so a version tap during the startup check gets that check's result.
+     */
+    checkForUpdates({ force = false } = {}) {
+      if (isKioskLocked()) return Promise.resolve({ skipped: 'kiosk' })
+      pendingCheck ??= this.runCheck(force).finally(() => { pendingCheck = null })
+      return pendingCheck
+    },
+
+    async runCheck(force) {
       // `manifest` is intentionally session-only. Do not let a persisted
-      // timestamp suppress the first check after a process restart.
-      if (!force && this.manifest && this.lastCheckedAt && Date.now() - this.lastCheckedAt < CHECK_TTL_MS) {
+      // timestamp suppress the first check after a process restart, and let a
+      // failed check try again.
+      const fresh = this.manifest && this.status !== 'error' && Date.now() - this.lastCheckedAt < CHECK_TTL_MS
+      if (!force && fresh) {
         if (typeof window !== 'undefined' && window[PWA_UPDATE_FLAG]) this.markPwaUpdateReady()
         return { skipped: 'fresh' }
       }
@@ -142,19 +142,21 @@ export const useUpdateStore = defineStore('appUpdate', {
           fetchUpdateManifest({ url: getUpdateManifestUrl(), signal: controller.signal }),
         ])
         this.manifest = manifest
-        this.lastCheckedAt = Date.now()
-        this.persistPreferences()
 
         if (runtime.platform === 'web') {
-          if (typeof window !== 'undefined' && window[PWA_UPDATE_FLAG]) {
+          // The manifest only describes a web release; the service worker is
+          // what knows whether a newer deployment is actually ready.
+          if (window[PWA_UPDATE_FLAG] || await findWebUpdate()) {
+            window[PWA_UPDATE_FLAG] = true
             this.markPwaUpdateReady()
           } else {
             this.status = 'upToDate'
           }
-          return { status: this.status }
+        } else {
+          this.applyRelease(manifest.channels[runtime.channel])
         }
-
-        this.applyRelease(manifest.channels[runtime.channel])
+        this.lastCheckedAt = Date.now()
+        this.persistPreferences()
         return { status: this.status }
       } catch (error) {
         // A remote check must never delay or block wallet access. Preserve a
@@ -191,7 +193,10 @@ export const useUpdateStore = defineStore('appUpdate', {
     markPwaUpdateReady() {
       this.pwaReloadReady = true
       const manifestRelease = this.manifest?.channels?.web
-      this.release = manifestRelease || {
+      // A redeploy of the same version is still an update, but the sheet only
+      // names a version (and its notes) when it is newer than this one.
+      const named = manifestRelease && this.runtime && isReleaseNewer(this.runtime, manifestRelease)
+      this.release = named ? manifestRelease : {
         channel: 'web',
         enabled: true,
         version: null,
@@ -204,23 +209,15 @@ export const useUpdateStore = defineStore('appUpdate', {
       this.status = 'available'
     },
 
-    markCueShown() {
-      if (!this.currentReleaseKey) return
-      this.cueShownFor = this.currentReleaseKey
-      this.persistPreferences()
-    },
-
     openSheet() {
-      if (!this.hasUpdate) return
+      if (!this.stage) return
       this.actionError = ''
       this.sheetOpen = true
     },
 
     dismissSheet() {
       if (this.isRequired && !this.requiredRecoveryAccess) return
-      if (this.currentReleaseKey) this.dismissedFor = this.currentReleaseKey
       this.sheetOpen = false
-      this.persistPreferences()
     },
 
     async allowRecoveryAccess(router) {
@@ -245,10 +242,9 @@ export const useUpdateStore = defineStore('appUpdate', {
         if (this.runtime?.platform === 'android' && this.release.channel === 'play') {
           try {
             const result = await NativeUpdate.startPlayUpdate({ immediate: this.isRequired })
-            if (result?.started) {
-              if (!this.isRequired) this.sheetOpen = false
-              return true
-            }
+            // The sheet stays open: Play reports the download into it
+            // (stage 'downloading', then 'ready').
+            if (result?.started) return true
           } catch {
             // A Play API failure (non-Play install, staged rollout, old bridge)
             // falls back to the verified HTTPS Play listing below.

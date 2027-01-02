@@ -1,8 +1,9 @@
 <template>
   <q-page class="security-page">
     <!-- Hub chrome: a peer of Settings, You and Spend, so the same header
-         (title, home icon) and the same floating tab bar. -->
-    <SettingsHubHeader :title="$t('Security')" />
+         (home icon) and the same floating tab bar. No title: the keyring
+         at the top of the list and the tab bar already say where you are. -->
+    <SettingsHubHeader title="" />
 
     <div class="security-content">
       <BackupChoices @select="onSelect" />
@@ -69,6 +70,16 @@
 
     <IdentityRestoreDialog v-model="showRestoreDialog" @restored="onIdentityRestored" />
 
+    <!-- The emergency exit kit and the exit itself: their one home, next
+         to the recovery words they depend on. -->
+    <ExitKitSheet
+      v-model="showKitSheet"
+      @how="openKitAction('how')"
+      @cloud="openKitAction('cloud')"
+      @hide="onKitHidden"
+    />
+    <HowExitWorksSheet v-model="showHowExit" />
+
     <SettingsHubNav />
   </q-page>
 </template>
@@ -79,6 +90,8 @@ import BackupChoices from '../components/BackupChoices.vue';
 import BackupKeyring from '../components/BackupKeyring.vue';
 import BackupSubjectIcon from '../components/BackupSubjectIcon.vue';
 import CloudBackupSheet from '../components/CloudBackupSheet.vue';
+import ExitKitSheet from '../components/exit/ExitKitSheet.vue';
+import HowExitWorksSheet from '../components/exit/HowExitWorksSheet.vue';
 import IdentityRestoreDialog from '../components/IdentityRestoreDialog.vue';
 import RecoveryPhraseDialog from '../components/RecoveryPhraseDialog.vue';
 import IdentityGroup from '../components/identity/IdentityGroup.vue';
@@ -88,6 +101,7 @@ import SettingsHubNav from '../components/settings/SettingsHubNav.vue';
 import { useIdentityHealth } from '../composables/useIdentityHealth';
 import { isCloudBackupPlatform } from '../services/cloudStorage.js';
 import { useAddressBookStore } from '../stores/addressBook';
+import { useWalletStore } from '../stores/wallet';
 
 /**
  * Security: every backup and every way back, on one page.
@@ -97,8 +111,11 @@ import { useAddressBookStore } from '../stores/addressBook';
  * lands while words are still unchecked. The rows are the whole split:
  * tapping Bitcoin or Identity starts that recovery flow directly, and Done
  * lands back here with the row checked. The page also owns the optional
- * Drive copy and the restore chooser, so Settings and Profile carry no
- * backup entries of their own.
+ * Drive copy, the restore chooser and the Spark emergency exit kit, so
+ * Settings and Profile carry no backup entries of their own.
+ * `?open=exit-kit` opens the kit (the Home help sheet links here);
+ * `?open=backup&wallet=<id>` opens that wallet's recovery phrase (a wallet
+ * that cannot leave this phone before its phrase is backed up links here).
  */
 export default {
   name: 'SecurityPage',
@@ -109,6 +126,8 @@ export default {
     BackupKeyring,
     BackupSubjectIcon,
     CloudBackupSheet,
+    ExitKitSheet,
+    HowExitWorksSheet,
     IdentityRestoreDialog,
     RecoveryPhraseDialog,
     IdentityGroup,
@@ -119,7 +138,7 @@ export default {
 
   setup() {
     const { identity, profile, ensureWalletLoaded } = useIdentityHealth();
-    return { identity, profile, ensureWalletLoaded, addressBook: useAddressBookStore() };
+    return { identity, profile, ensureWalletLoaded, addressBook: useAddressBookStore(), walletStore: useWalletStore() };
   },
 
   data() {
@@ -133,6 +152,9 @@ export default {
       showRestoreChoice: false,
       pendingRestore: null,
       showRestoreDialog: false,
+      showKitSheet: false,
+      showHowExit: false,
+      pendingKitAction: null,
     };
   },
 
@@ -141,6 +163,19 @@ export default {
     // and a cold deep link arrives before either store has loaded.
     await this.identity.hydrate();
     await this.ensureWalletLoaded();
+    // A route change dismisses open dialogs: clear the link first, then open.
+    if (this.$route.query.open === 'exit-kit') {
+      // Opened once: Back from here must not open it again.
+      await this.$router.replace({ query: { ...this.$route.query, open: undefined } });
+      this.showKitSheet = true;
+    } else if (this.$route.query.open === 'backup') {
+      // From a wallet that cannot leave this phone before its phrase is
+      // backed up (Settings, wallet details): straight to that phrase.
+      const walletId = this.$route.query.wallet;
+      await this.$router.replace({ query: { ...this.$route.query, open: undefined, wallet: undefined } });
+      const backedUp = this.walletStore.phraseBackedUp(walletId);
+      if (backedUp !== null) this.onSelect({ kind: 'wallet', walletId, mode: backedUp ? 'view' : 'backup' });
+    }
   },
 
   methods: {
@@ -149,10 +184,25 @@ export default {
         this.openCloud('backup');
       } else if (choice.kind === 'restore') {
         this.showRestoreChoice = true;
+      } else if (choice.kind === 'exit-kit') {
+        this.showKitSheet = true;
       } else {
         this.selection = choice;
         this.showWords = true;
       }
+    },
+
+    openKitAction(action) {
+      this.pendingKitAction = action;
+      this.showKitSheet = false;
+    },
+
+    onKitHidden() {
+      // Hand off only after the sheet closes: one sheet at a time, focus intact.
+      const action = this.pendingKitAction;
+      this.pendingKitAction = null;
+      if (action === 'how') this.showHowExit = true;
+      else if (action === 'cloud') this.openCloud('backup');
     },
 
     openCloud(intent) {
@@ -260,7 +310,7 @@ export default {
   width: 100%;
   max-width: 520px;
   margin: 0 auto;
-  padding: 0.75rem 1rem calc(104px + var(--safe-bottom, 0px));
+  padding: 0 1rem calc(104px + var(--safe-bottom, 0px));
 }
 
 .restore-sheet {

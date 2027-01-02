@@ -86,7 +86,10 @@ export function nextBalanceState(prev, { value, source = 'sync', fresh = VERIFIE
   const known = base.value !== null && base.value !== undefined;
   const failing = !!(error || base.error);
   if (known && (failing || base.source === 'persisted')) return { ...base, error: error || base.error };
-  if (!known && failing) return { ...base, error: error || base.error };
+  // Nothing known and the refresh failed (Spark away, #381): a positive
+  // local figure beats a placeholder that never resolves. It keeps the
+  // error, so it reads as out of date; a zero still stays unknown.
+  if (!known && failing && n === 0) return { ...base, error: error || base.error };
   return {
     value: n,
     source: source === 'persisted' ? 'persisted' : 'cache',
@@ -94,7 +97,7 @@ export function nextBalanceState(prev, { value, source = 'sync', fresh = VERIFIE
     verifiedAt: n === base.value ? base.verifiedAt : null,
     updatedAt: at,
     refreshing: base.refreshing,
-    error: base.error,
+    error: error || base.error,
   };
 }
 
@@ -122,21 +125,32 @@ export function describeBalance(state, { now = Date.now(), freshForMs = FRESH_FO
  * Total across every configured wallet. Unknown wallets contribute nothing
  * but make the total incomplete; stale inputs make it stale. A verified
  * zero is a complete zero; an unknown is never presented as one.
+ * `outdated` (some figure is known to be out of date: its last refresh
+ * failed) and `refreshing` follow the same rule as one wallet's figure.
+ * `known` is false until at least one wallet's figure is in: before that
+ * there is no total to show, only a placeholder, never "at least 0".
  */
 export function summarizeTotal(walletIds, states, { now = Date.now(), freshForMs = FRESH_FOR_MS } = {}) {
   let total = 0;
+  let outdated = false;
+  let refreshing = false;
   const unknownIds = [];
   const staleIds = [];
   for (const id of walletIds) {
     const d = describeBalance(states?.[id], { now, freshForMs });
+    refreshing ||= d.refreshing;
     if (!d.known) { unknownIds.push(id); continue; }
     total += d.value;
     if (d.status !== BALANCE_STATUS.FRESH) staleIds.push(id);
+    outdated ||= d.stale && !!d.error && !d.refreshing;
   }
   return {
     total,
+    known: walletIds.length === 0 || unknownIds.length < walletIds.length,
     complete: unknownIds.length === 0,
     stale: staleIds.length > 0,
+    outdated,
+    refreshing,
     unknownIds,
     staleIds,
   };

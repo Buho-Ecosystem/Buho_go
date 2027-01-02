@@ -1,6 +1,6 @@
 <template>
   <q-page class="id-sub-page identity-surface exit-page" :class="$q.dark.isActive ? 'bg-dark' : 'bg-light'">
-    <IdentityNav :back-to="$t('Settings')" to="/settings?section=advanced" />
+    <IdentityNav :back-to="$t('Security')" to="/security" />
 
     <div class="id-sub-body exit-body">
       <h1 class="id-large-title">{{ $t('Emergency exit') }}</h1>
@@ -24,8 +24,8 @@
           <IdentityRow :label="$t('Fee money you send')" :caption="$t('On-chain Bitcoin from another wallet, sent to a separate address.')" wrap :interactive="false" :chevron="false">
             <template #trailing><span class="exit-figure">{{ sats(triage.fundingSat) }}</span></template>
           </IdentityRow>
-          <IdentityRow :label="$t('Taken from the amount')" :caption="$t('The final transaction pays its own fee.')" wrap :interactive="false" :chevron="false">
-            <template #trailing><span class="exit-figure">{{ $t('about {amount} sats', { amount: num(triage.sweepFeeSat) }) }}</span></template>
+          <IdentityRow :label="$t('Taken from the amount')" :caption="$t('The last transactions pay their own fees.')" wrap :interactive="false" :chevron="false">
+            <template #trailing><span class="exit-figure">{{ $t('about {amount}', { amount: sats(triage.fromAmountSat) }) }}</span></template>
           </IdentityRow>
           <IdentityRow :label="$t('Not worth moving')" :caption="$t('They stay in this Spark wallet and can be spent normally if Spark comes back.')" wrap :interactive="false" :chevron="false">
             <template #trailing><span class="exit-figure">{{ sats(triage.notWorthSat) }}</span></template>
@@ -33,17 +33,19 @@
           <IdentityRow :label="$t('Arrives as plain Bitcoin')" :caption="shortAddress(destinationAddress)" mono :chevron="false" @click="openDestination">
             <template #trailing>
               <span class="exit-change">{{ $t('Change') }}</span>
-              <span class="exit-figure exit-figure--strong">{{ $t('about {amount} sats', { amount: num(triage.arrivesSat) }) }}</span>
+              <span class="exit-figure exit-figure--strong">{{ $t('about {amount}', { amount: sats(triage.arrivesSat) }) }}</span>
             </template>
           </IdentityRow>
         </IdentityGroup>
 
         <div class="exit-callout">
-          <Icon icon="tabler:info-circle" width="18" height="18" aria-hidden="true" />
+          <Icon icon="tabler:info-circle" width="18" height="18" />
           <span>{{ $t('While Spark is running, a normal withdrawal is faster and cheaper.') }}</span>
         </div>
 
-        <p v-if="triage.fundingSat > 0" class="exit-note exit-note--center">{{ $t('You will need about {amount} sats of on-chain Bitcoin from another wallet to pay the fees.', { amount: num(triage.fundingSat) }) }}</p>
+        <p v-if="legacyFundingNote" class="exit-note">{{ legacyFundingNote }}</p>
+
+        <p v-if="triage.fundingSat > 0" class="exit-note exit-note--center">{{ $t('You will need about {amount} in on-chain Bitcoin from another wallet to pay the fees.', { amount: sats(triage.fundingSat) }) }}</p>
         <p v-if="startError" class="exit-error" role="alert">{{ startError }}</p>
         <button type="button" class="btn-primary" :disabled="!canStart" @click="start">{{ $t('Start emergency exit') }}</button>
         <p class="exit-hint">{{ $t('Starting is free and can be cancelled before anything is sent.') }}</p>
@@ -89,7 +91,7 @@
 
         <template v-if="exit.stage === 'done'">
           <IdentityGroup :title="$t('Where the money is now')" :footer="spendHint">
-            <IdentityRow :label="exit.destination.address" mono-label wrap :interactive="false" :chevron="false" />
+            <IdentityRow :label="$t('View Bitcoin address')" icon="tabler:currency-bitcoin" @click="showExitAddress = true" />
             <IdentityRow :label="$t('Copy address')" icon="tabler:copy" :chevron="false" @click="copyText(exit.destination.address)" />
             <IdentityRow :label="$t('View on mempool.space')" icon="tabler:external-link" :chevron="false" @click="openExplorer" />
           </IdentityGroup>
@@ -122,14 +124,14 @@
             </div>
             <div>
               <dt>{{ $t('Fee money used') }}</dt>
-              <dd>{{ $t('about {amount} sats', { amount: num(exit.quote.singleUtxoFundingSat) }) }}</dd>
+              <dd>{{ $t('about {amount}', { amount: sats(confirmFeeMoneySat) }) }}</dd>
             </div>
             <div>
               <dt>{{ $t('Taken from the amount') }}</dt>
-              <dd>{{ $t('about {amount} sats', { amount: num(confirmSweepFeeSat) }) }}</dd>
+              <dd>{{ $t('about {amount}', { amount: sats(confirmFromAmountSat) }) }}</dd>
             </div>
           </dl>
-          <p v-if="fundingExcessSat > 0" class="exit-confirm-extra">{{ $t('{amount} sats of extra fee money may also be spent on fees.', { amount: num(fundingExcessSat) }) }}</p>
+          <p v-if="fundingExcessSat > 0" class="exit-confirm-extra">{{ $t('{amount} of extra fee money arrives with your money.', { amount: sats(fundingExcessSat) }) }}</p>
           <div class="exit-confirm-warning">
             <strong id="exit-confirm-warning">{{ $t('Once sent, this cannot be stopped.') }}</strong>
             <p>{{ $t('It takes about two weeks') }}</p>
@@ -143,6 +145,7 @@
       </q-card>
     </q-dialog>
 
+    <PaymentAddressSheet v-if="exit?.destination?.address" v-model="showExitAddress" :address="exit.destination.address" address-type="bitcoin" />
     <q-dialog v-model="destinationOpen" position="bottom" :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'">
       <q-card class="identity-surface exit-destination" :class="$q.dark.isActive ? 'card_dark_style' : 'card_light_style'">
         <div class="sheet-grab" aria-hidden="true"><span></span></div>
@@ -180,18 +183,20 @@ import { Icon } from '@iconify/vue';
 import VueQrcode from '@chenfengyuan/vue-qrcode';
 import IdentityNav from '../components/identity/IdentityNav.vue';
 import IdentityGroup from '../components/identity/IdentityGroup.vue';
+import PaymentAddressSheet from '../components/PaymentAddressSheet.vue';
 import IdentityRow from '../components/identity/IdentityRow.vue';
 import HowExitWorksSheet from '../components/exit/HowExitWorksSheet.vue';
 import { useWalletStore } from '../stores/wallet';
+import { formatAmount } from '../utils/amountFormatting.js';
 import { useExitKitStore } from '../stores/exitKit';
 import { useEmergencyExitStore } from '../stores/emergencyExit';
 import { exitDriver } from '../services/emergencyExit.js';
 import { exitKitService } from '../services/exitKit.js';
 import { remindersAvailable } from '../services/exitNotifications.js';
-import { sparkHealth } from '../utils/sparkHealth.js';
-import { canCancel, canChangeDestination, needsAttention, isActive, arrivedSat, sweepFeeSat, selectFundingInputs } from '../utils/exitLedger.js';
-import { classifyDestination } from '../utils/exitKeys.js';
+import { sparkReachability, LEVEL } from '../utils/sparkReachability.js';
+import { canCancel, canChangeDestination, needsAttention, isActive, arrivedSat, fromAmountSat, feeMoneyUsedSat, selectFundingInputs } from '../utils/exitLedger.js';
 import { kitState } from '../utils/exitKit.js';
+import { sparkAccountNumberOf } from '../utils/sparkAccounts.js';
 import { readClipboardCrossPlatform } from '../utils/shopClipboard.js';
 import { fiatRatesService } from '../utils/fiatRates';
 import { formatSats, formatDay, formatTime, relativeDay, durationText, shortAddress } from '../composables/useExitFormat.js';
@@ -209,7 +214,7 @@ const BLOCK_MS = 10 * 60 * 1000;
  */
 export default {
   name: 'EmergencyExitPage',
-  components: { Icon, VueQrcode, IdentityNav, IdentityGroup, IdentityRow, HowExitWorksSheet },
+  components: { Icon, VueQrcode, IdentityNav, IdentityGroup, IdentityRow, PaymentAddressSheet, HowExitWorksSheet },
   setup() {
     return { wallet: useWalletStore(), kits: useExitKitStore(), exits: useEmergencyExitStore() };
   },
@@ -220,11 +225,13 @@ export default {
       startError: '',
       confirmOpen: false,
       destinationOpen: false,
+      showExitAddress: false,
       destinationInput: '',
       destinationError: '',
       savingDestination: false,
       showHow: false,
       remindersOn: false,
+      legacyFundingSat: 0,
       timer: null,
     };
   },
@@ -239,11 +246,10 @@ export default {
     tracked() { return needsAttention(this.exit); },
     triage() {
       const kit = this.kit || {};
-      const fundingSat = kit.fundingSat || 0;
       return {
         recoverableSat: kit.recoverableSat || 0,
-        fundingSat,
-        sweepFeeSat: Math.max(0, (kit.feeSat || 0) - fundingSat),
+        fundingSat: kit.fundingSat || 0,
+        fromAmountSat: Math.max(0, (kit.recoverableSat || 0) - (kit.arrivesSat || 0)),
         notWorthSat: kit.notWorthSat || 0,
         arrivesSat: kit.arrivesSat || 0,
       };
@@ -256,7 +262,7 @@ export default {
     qrOptions() { return { width: 168, margin: 1, color: { dark: '#1A1A1C', light: '#FFFFFF' } }; },
     fundingUri() {
       const exit = this.exit;
-      return exit ? `bitcoin:${exit.funding.address}?amount=${(exit.funding.requiredSat / 1e8).toFixed(8)}` : '';
+      return exit ? `bitcoin:${exit.funding.address}?amount=${(exit.funding.shortfallSat / 1e8).toFixed(8)}` : '';
     },
     progressPct() {
       const p = this.exit?.progress;
@@ -274,19 +280,32 @@ export default {
       if (this.remindersOn && exit.reminderAt) return this.$t('You get a notification on the day. Nothing to do until then.');
       return this.$t('Open BuhoGO on or after {date}. Nothing to do until then.', { date: this.day(exit.unlock.estimatedAt) });
     },
+    /**
+     * Fee money sent to this wallet's exit before every wallet had its own
+     * fee money address. Nothing is lost: it sits under the recovery words,
+     * on the address that is now the first wallet's.
+     */
+    legacyFundingNote() {
+      if (!(this.legacyFundingSat > 0) || !this.kit?.legacyFundingAddress) return '';
+      const amount = this.sats(this.legacyFundingSat);
+      const address = shortAddress(this.kit.legacyFundingAddress);
+      const owner = this.wallet.sparkWallets.find(w => w.id !== this.walletId && sparkAccountNumberOf(w) === 1);
+      return owner
+        ? this.$t('{amount} of fee money from an earlier exit is at {address}. That address now pays for the emergency exit of {wallet}, and any Bitcoin wallet restoring your recovery words finds the money.', { amount, address, wallet: owner.name })
+        : this.$t('{amount} of fee money from an earlier exit is at {address}. Any Bitcoin wallet restoring your recovery words finds the money.', { amount, address });
+    },
     quoteFooter() {
       const when = this.kit?.checkedAt ? this.relativeDay(this.kit.checkedAt) : '';
       return this.$t('From the last check {date}. Starting takes a fresh quote at today\'s fees. Nothing is sent until you confirm the last step.', { date: when });
     },
     sparkLine() {
-      const health = sparkHealth();
-      if (health.isSustainedOutage(this.walletId)) {
-        return this.$t('Spark has not answered for {duration}.', { duration: durationText(health.unreachableFor(this.walletId), this.tr) });
+      // The same verified record the Home status line reads (#381).
+      const state = sparkReachability().snapshot();
+      if (state.level >= LEVEL.UNREACHABLE && state.since) {
+        return this.$t('Spark has not answered since {when}.', { when: this.answeredWhen(state.since) });
       }
-      const at = health.lastSuccessAt(this.walletId);
-      if (!at) return '';
-      const when = this.relativeDay(at) === this.$t('today') ? `${this.$t('today')} ${formatTime(at, this.$i18n.locale)}` : this.relativeDay(at);
-      return this.$t('Last answer from Spark {when}.', { when });
+      const at = state.lastAnsweredAt;
+      return at ? this.$t('Last answer from Spark {when}.', { when: this.answeredWhen(at) }) : '';
     },
     lastChecked() {
       const exit = this.exit;
@@ -296,29 +315,29 @@ export default {
     lastFinished() {
       const exit = this.exit;
       if (!exit || exit.stage !== 'done' || !exit.acknowledgedAt) return '';
-      return this.$t('Last exit finished {date}: {amount} sats to {address}', { date: this.day(exit.doneAt), amount: this.num(arrivedSat(exit)), address: shortAddress(exit.destination.address) });
+      return this.$t('Last exit finished {date}: {amount} to {address}', { date: this.day(exit.doneAt), amount: this.sats(arrivedSat(exit)), address: shortAddress(exit.destination.address) });
     },
     fundingHeadline() {
       const funding = this.exit?.funding;
       if (!funding) return '';
-      if (funding.confirmedSat > 0 && funding.shortfallSat > 0) return this.$t('Send {amount} sats more to this address.', { amount: this.num(funding.shortfallSat) });
-      return this.$t('Send exactly {amount} sats to this address. It pays the network fees. Anything extra may also go to fees.', { amount: this.num(funding.requiredSat) });
+      if (funding.confirmedSat > 0 && funding.shortfallSat > 0) return this.$t('Send {amount} more to this address.', { amount: this.sats(funding.shortfallSat) });
+      return this.$t('Send exactly {amount} to this address. It pays the network fees. Anything left over arrives with your money.', { amount: this.sats(funding.requiredSat) });
     },
     fundingStatus() {
       const funding = this.exit?.funding;
       if (!funding) return '';
       const seen = funding.utxos.filter(u => !u.confirmed).reduce((sum, u) => sum + u.value, 0);
       let line;
-      if (funding.confirmedSat > 0 && funding.shortfallSat > 0) line = this.$t('{confirmed} sats confirmed · {shortfall} sats more needed', { confirmed: this.num(funding.confirmedSat), shortfall: this.num(funding.shortfallSat) });
-      else if (seen > 0) line = this.$t('{amount} sats seen, waiting for one confirmation.', { amount: this.num(seen) });
+      if (funding.confirmedSat > 0 && funding.shortfallSat > 0) line = this.$t('{confirmed} confirmed · {shortfall} more needed', { confirmed: this.sats(funding.confirmedSat), shortfall: this.sats(funding.shortfallSat) });
+      else if (seen > 0) line = this.$t('{amount} seen, waiting for one confirmation.', { amount: this.sats(seen) });
       else line = this.$t('Waiting for the fee money to arrive.');
       return `${line} ${this.$t('Continues each time you open BuhoGO.')}`;
     },
     fundingExcessSat() {
-      const exit = this.exit;
-      return exit ? selectFundingInputs(exit.funding.utxos, exit.funding.requiredSat).excessSat : 0;
+      return this.exit ? selectFundingInputs(this.exit).excessSat : 0;
     },
-    confirmSweepFeeSat() { return this.exit ? sweepFeeSat(this.exit) : 0; },
+    confirmFromAmountSat() { return fromAmountSat(this.exit); },
+    confirmFeeMoneySat() { return feeMoneyUsedSat(this.exit); },
     spendHint() {
       return this.exit?.destination.source === 'custom'
         ? this.$t('It is in the wallet you chose.')
@@ -342,7 +361,7 @@ export default {
         }
         if (state === 'none') return { icon: 'tabler:fire-extinguisher', tone: 'neutral', title: t('Exit kit not checked yet'), text: t('Checking now.') };
         if (this.triage.recoverableSat <= 0) {
-          if (this.triage.notWorthSat > 0) return { icon: 'tabler:coins', tone: 'neutral', title: t('Nothing worth moving at today\'s fees'), text: `${t('{amount} sats are here, but each piece costs more to move than it is worth.', { amount: this.num(this.triage.notWorthSat) })} ${t('They stay in this Spark wallet and can be spent normally if Spark comes back.')}` };
+          if (this.triage.notWorthSat > 0) return { icon: 'tabler:coins', tone: 'neutral', title: t('Nothing worth moving at today\'s fees'), text: `${t('{amount} is here, but each piece costs more to move than it is worth.', { amount: this.sats(this.triage.notWorthSat) })} ${t('They stay in this Spark wallet and can be spent normally if Spark comes back.')}` };
           return { icon: 'tabler:wallet', tone: 'neutral', title: t('This wallet is empty'), text: t('There is nothing to move.') };
         }
         const at = this.kit.checkedAt || this.kit.exportedAt;
@@ -357,7 +376,7 @@ export default {
           : { icon: 'tabler:fire-extinguisher', tone: 'accent', title: t('Signed, sending the first transaction'), text: t('Continues each time you open BuhoGO.') };
         case 'unlock': return { icon: 'tabler:calendar-time', tone: 'accent', title: t('Unlocks around {date}', { date: this.day(exit.unlock?.estimatedAt) }), text: this.unlockNote };
         case 'sweep': return { icon: 'tabler:fire-extinguisher', tone: 'accent', title: t('Unlocked, sending the last transaction'), text: t('Waiting for its confirmation.') };
-        default: return { icon: 'tabler:check', tone: 'accent', title: t('Your money is plain Bitcoin now'), text: t('{amount} sats arrived on {date}.', { amount: this.num(arrivedSat(exit)), date: this.day(exit.doneAt) }) };
+        default: return { icon: 'tabler:check', tone: 'accent', title: t('Your money is plain Bitcoin now'), text: t('{amount} arrived on {date}.', { amount: this.sats(arrivedSat(exit)), date: this.day(exit.doneAt) }) };
       }
     },
     stages() {
@@ -372,13 +391,19 @@ export default {
         : exit.stage === 'sweep' ? (sweepSent ? t('Final transaction sent, waiting for confirmation') : t('Unlocked'))
           : exit.stage === 'done' && exit.unlock ? this.day(exit.unlock.estimatedAt) : '';
       const items = [
-        { key: 'check', name: t('Check'), summary: t('{amount} sats can leave · {dust} sats stay', { amount: this.num(exit.triage.recoverableSat), dust: this.num(exit.triage.notWorthSat) }) },
-        { key: 'fund', name: t('Add fee money'), summary: exit.funding.confirmedAt ? t('{amount} sats confirmed', { amount: this.num(exit.funding.confirmedSat) }) : '' },
+        { key: 'check', name: t('Check'), summary: t('{amount} can leave · {dust} stays', { amount: this.sats(exit.triage.recoverableSat), dust: this.sats(exit.triage.notWorthSat) }) },
+        { key: 'fund', name: t('Add fee money'), summary: exit.funding.requiredSat && exit.funding.confirmedAt ? t('{amount} confirmed', { amount: this.sats(exit.funding.confirmedSat) }) : '' },
         { key: 'send', name: t('Send to Bitcoin'), summary: index >= 2 ? t('{confirmed} of {total} transactions confirmed', { confirmed: progress.confirmed, total: progress.total }) : '' },
         { key: 'unlock', name: t('Unlocking'), summary: unlockSummary },
-        { key: 'done', name: t('Done'), summary: exit.stage === 'done' ? t('Fee money used {funding} sats · From the amount {sweep} sats · Left in Spark {dust} sats', { funding: this.num(exit.quote.singleUtxoFundingSat), sweep: this.num(sweepFeeSat(exit)), dust: this.num(exit.triage.notWorthSat) }) : '' },
+        { key: 'done', name: t('Done'), summary: exit.stage === 'done' ? t('Fee money used {funding} · From the amount {sweep} · Left in Spark {dust}', { funding: this.sats(feeMoneyUsedSat(exit)), sweep: this.sats(fromAmountSat(exit)), dust: this.sats(exit.triage.notWorthSat) }) : '' },
       ];
       return items.map((item, i) => ({ ...item, state: exit.stage === 'done' ? 'done' : i < index ? 'done' : i === index ? 'current' : 'upcoming' }));
+    },
+  },
+  watch: {
+    'kit.legacyFundingAddress': {
+      immediate: true,
+      handler(address) { this.loadLegacyFunding(address); },
     },
   },
   async mounted() {
@@ -394,8 +419,13 @@ export default {
   methods: {
     shortAddress,
     tr(key, params) { return this.$t(key, params); },
-    num(value) { return formatSats(value, this.$i18n.locale); },
-    sats(value) { return `${this.num(value)} sats`; },
+    answeredWhen(at) {
+      const day = this.relativeDay(at);
+      return day === this.$t('today') ? `${day} ${formatTime(at, this.$i18n.locale)}` : day;
+    },
+    num(value) { return formatSats(value); },
+    /** An amount with its unit, as Settings writes it: "₿ 1,234" or "1,234 sats". */
+    sats(value) { return formatAmount(Math.round(Number(value) || 0), this.wallet.useBip177Format !== false); },
     day(timestamp) { return timestamp ? formatDay(timestamp, this.$i18n.locale) : ''; },
     relativeDay(timestamp) { return relativeDay(timestamp, this.tr, this.$i18n.locale); },
     refreshKit() {
@@ -405,16 +435,28 @@ export default {
     async tick() {
       if (isActive(this.exit)) await exitDriver().tick(this.walletId).catch(() => {});
     },
+    async loadLegacyFunding(address) {
+      this.legacyFundingSat = 0;
+      if (!address) return;
+      try {
+        this.legacyFundingSat = await exitDriver().legacyFundingSat(this.walletId, address);
+      } catch (error) {
+        // Informational only: offline simply means no note this time.
+        console.warn('legacy fee money lookup skipped:', error?.message || error);
+      }
+    },
     describeError(error) {
       const code = error?.code || '';
       const reason = String(error?.message || error || '').slice(0, 80);
       switch (code) {
         case 'NOT_CONNECTED': return this.$t('Switch to {wallet} on the home screen to connect it, then come back here.', { wallet: this.walletName });
         case 'NOTHING_TO_EXIT': return this.$t('Nothing worth moving at today\'s fees');
-        case 'MORE_FEE_MONEY': return this.$t('Fees rose. {amount} sats more fee money is needed.', { amount: this.num(this.exit?.funding?.shortfallSat || 0) });
+        case 'MORE_FEE_MONEY': return this.$t('Fees rose. {amount} more fee money is needed.', { amount: this.sats(this.exit?.funding?.shortfallSat || 0) });
         case 'DESTINATION_NOT_ONCHAIN': return this.$t('Not a Bitcoin address');
         case 'DESTINATION_WRONG_NETWORK': return this.$t('This address belongs to another network.');
-        case 'DESTINATION_SPARK_DEPOSIT': return this.$t('This is the wallet\'s own deposit address. It would send the money back into Spark.');
+        case 'DESTINATION_SPARK_DEPOSIT': return this.$t('This is a Spark deposit address. It would send the money back into Spark.');
+        case 'DESTINATION_EXIT_FUNDING': return this.$t('This address holds fee money for an emergency exit. Choose another address.');
+        case 'FUNDING_IN_USE': return this.$t('An earlier emergency exit is still using this fee money address. Start this one once that exit has finished.');
         case 'KEY_MISMATCH': return this.$t('This phone\'s keys do not match the fee money address. Restore the wallet from its words and try again.');
         case 'UNREACHABLE': return this.$t('Could not reach the Bitcoin network.');
         case 'REJECTED': return this.$t('The Bitcoin network refused a transaction: {reason}', { reason });
@@ -425,10 +467,7 @@ export default {
       this.starting = true;
       this.startError = '';
       try {
-        await exitDriver().start(this.walletId, {
-          destination: this.kit?.customDestination || null,
-          excluded: [this.kit?.depositAddress].filter(Boolean),
-        });
+        await exitDriver().start(this.walletId, { destination: this.kit?.customDestination || null });
         await this.tick();
       } catch (error) {
         this.startError = this.describeError(error);
@@ -439,7 +478,10 @@ export default {
     async send() {
       this.sending = true;
       try {
-        await exitDriver().confirmSend(this.walletId);
+        const { walletId, exit } = this;
+        if (!await this.wallet.authorizeSpending() || !this.confirmOpen
+          || walletId !== this.walletId || exit !== this.exit) return;
+        await exitDriver().confirmSend(walletId);
         this.confirmOpen = false;
       } catch (error) {
         this.confirmOpen = false;
@@ -451,7 +493,7 @@ export default {
     cancel() {
       const funding = this.exit?.funding;
       const message = funding?.confirmedSat > 0
-        ? this.$t('{amount} sats of fee money stay at {address} and belong to your recovery words. Start again any time to reuse them.', { amount: this.num(funding.confirmedSat), address: shortAddress(funding.address) })
+        ? this.$t('{amount} of fee money stays at {address} and belongs to your recovery words. Start again any time to reuse it.', { amount: this.sats(funding.confirmedSat), address: shortAddress(funding.address) })
         : this.$t('Nothing has been sent or spent.');
       this.$q.dialog({
         title: this.$t('Cancel emergency exit?'),
@@ -503,9 +545,9 @@ export default {
       this.destinationError = '';
       try {
         if (this.exit) {
-          await exitDriver().setDestination(this.walletId, this.destinationInput, { excluded: [this.kit?.depositAddress].filter(Boolean) });
+          await exitDriver().setDestination(this.walletId, this.destinationInput);
         } else {
-          const verdict = classifyDestination(this.destinationInput, { network: this.kit?.network || 'mainnet', excluded: [this.kit?.depositAddress].filter(Boolean) });
+          const verdict = await exitDriver().checkDestination(this.walletId, this.destinationInput);
           if (!verdict.ok) throw Object.assign(new Error(verdict.reason), { code: `DESTINATION_${verdict.reason.toUpperCase()}` });
           // Remembered with the kit, so the choice survives leaving the page.
           this.kits.upsert(this.walletId, { customDestination: verdict.address === this.derivedDestination ? null : verdict.address });
@@ -577,6 +619,7 @@ export default {
 .exit-confirm-warning p { margin: 0; font-size: 0.875rem; line-height: 1.45; color: var(--text-secondary); }
 .exit-confirm-actions { flex-shrink: 0; display: flex; flex-direction: column; gap: 4px; padding: 12px 20px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border-card); }
 .exit-confirm-actions > button { margin-top: 0; min-height: 52px; padding: 12px 16px; font-size: 0.96875rem; line-height: 1.4; }
+.exit-destination { padding-bottom: var(--safe-bottom, 0px); }
 .exit-destination-body { display: flex; flex-direction: column; gap: 14px; }
 .exit-destination-actions {
   display: grid;

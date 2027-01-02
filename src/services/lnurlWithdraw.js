@@ -1,5 +1,6 @@
 import { lnurlToUrl } from '../utils/addressUtils.js';
 import { lnurlGetJson } from '../utils/lnurlHttp.js';
+import { counterpartyError } from '../utils/errorOrigin.js';
 import { parseFastWithdrawRequest, withdrawInfo } from '../utils/lnurlWithdraw.js';
 
 /** Shared metadata path for wallet redemption and kiosk card acceptance. */
@@ -9,9 +10,16 @@ export async function fetchLnurlRequest(input, { signal, get = lnurlGetJson } = 
   const inline = parseFastWithdrawRequest(url);
   if (inline) return { url, data: inline };
   const response = await get(url, { timeoutMs: 10000, ...(signal ? { signal } : {}) });
+  // A LUD-06 refusal is read before the HTTP status: some services send
+  // their reason with an error status, and it is the only text that says
+  // what went wrong.
+  if (response.data?.status === 'ERROR') {
+    const error = counterpartyError(response.data.reason, 'This link is no longer valid');
+    error.message = safeWithdrawError(error.message);
+    throw error;
+  }
   if (!response.ok) throw new Error(`Server returned ${response.status}`);
   if (!response.data) throw new Error('The server did not respond or the link is no longer valid');
-  if (response.data.status === 'ERROR') throw new Error(safeWithdrawError(response.data.reason || 'This link is no longer valid'));
   return { url, data: response.data };
 }
 
@@ -60,11 +68,14 @@ export async function submitWithdrawCallback(request, bolt11, pin = null, { sign
       ? 'TimeoutError' : error?.name || 'Error';
     throw safe;
   }
-  if (!response.ok) throw new Error(`Withdraw callback failed: ${response.status}`);
-  const data = response.data || {};
+  // The refusal first, as in fetchLnurlRequest: a card that answers a wrong
+  // PIN with a 400 still says "Invalid PIN", and the PIN sheet asks again.
+  const data = response.data && typeof response.data === 'object' ? response.data : {};
+  if (data.status !== 'ERROR' && !response.ok) throw new Error(`Withdraw callback failed: ${response.status}`);
   if (data.status === 'ERROR') {
-    const reason = safeWithdrawError(data.reason || 'Withdraw service rejected the request');
-    const error = new Error(reason);
+    const error = counterpartyError(data.reason, 'Withdraw service rejected the request');
+    error.message = safeWithdrawError(error.message);
+    const reason = error.message;
     if (reason.trim() === 'Invalid PIN') error.code = 'INVALID_PIN';
     else if (/card blocked/i.test(reason) && /pin/i.test(reason)) error.code = 'CARD_BLOCKED';
     throw error;

@@ -1,7 +1,7 @@
 <template>
   <q-page class="transaction-details-page">
     <!-- Header -->
-    <div class="page-header">
+    <div class="page-header" :class="{ 'page-header--branta': !!merchantVerification }">
       <q-btn
         flat
         round
@@ -13,9 +13,17 @@
         <Icon icon="tabler:chevron-left" width="18" height="18" />
       </q-btn>
       <div class="header-title">
-        {{ $t('Transaction Details') }}
+        {{ $t(merchantVerification ? 'Payment' : 'Transaction details') }}
       </div>
       <div class="header-actions">
+        <!-- The seal of a business that was checked before paying: opens the saved check. -->
+        <button
+          v-if="merchantVerification"
+          type="button"
+          class="receipt-verification-button"
+          :aria-label="$t('Business check')"
+          @click="showBrantaVerification = true"
+        ><Icon icon="tabler:rosette-discount-check-filled" width="22" height="22" /></button>
         <q-btn
           flat
           round
@@ -31,14 +39,20 @@
           <Icon icon="tabler:dots-vertical" width="22" height="22" />
           <q-menu anchor="bottom right" self="top right">
             <q-list class="receipt-menu">
+              <template v-if="payAgainTarget">
+                <q-item clickable v-close-popup @click="showRecipientPayments = true">
+                  <q-item-section>{{ $t('Payments to this recipient') }}</q-item-section>
+                </q-item>
+                <q-separator />
+              </template>
               <q-item clickable v-close-popup @click="editNote">
                 <q-item-section>{{ $t('Edit note') }}</q-item-section>
               </q-item>
               <q-item clickable v-close-popup @click="openContactPicker">
-                <q-item-section>{{ assignedContact ? $t('Change contact') : $t('Assign Contact') }}</q-item-section>
+                <q-item-section>{{ assignedContact ? $t('Change contact') : $t('Assign contact') }}</q-item-section>
               </q-item>
               <q-item v-if="assignedContact" clickable v-close-popup @click="removeContact">
-                <q-item-section>{{ $t('Remove Contact') }}</q-item-section>
+                <q-item-section>{{ $t('Remove contact') }}</q-item-section>
               </q-item>
               <q-item clickable v-close-popup @click="toggleDeveloperMode">
                 <q-item-section>{{ showDeveloperMode ? $t('Hide technical details') : $t('Technical details') }}</q-item-section>
@@ -49,6 +63,24 @@
       </div>
     </div>
 
+    <!-- The saved business check: a sheet over the receipt, like the other
+         detail sheets here. The dialog owns Back, Escape and focus return. -->
+    <q-dialog v-model="showBrantaVerification" position="bottom">
+      <section class="check-sheet" aria-labelledby="business-check-title">
+        <div class="form-sheet-grabber" aria-hidden="true" />
+        <header class="check-sheet__head">
+          <h2 id="business-check-title" :lang="$i18n?.locale">{{ $t('Business check') }}</h2>
+          <button type="button" class="check-sheet__done" @click="showBrantaVerification = false">{{ $t('Done') }}</button>
+        </header>
+        <BrantaVerificationDetails
+          v-if="merchantVerification"
+          class="branta-verification-view"
+          :verification="merchantVerification"
+          context="historical"
+        />
+      </section>
+    </q-dialog>
+    <div class="receipt-content">
     <!-- Skeleton Loading State -->
     <div v-if="loading">
       <!-- Hero Card skeleton -->
@@ -96,6 +128,7 @@
                 class="hero-avatar"
                 :entry="heroAvatar.entry"
                 :picture="heroAvatar.picture"
+                :logo="heroAvatar.logo"
                 :name="heroAvatar.name"
                 :initial-length="2"
               />
@@ -126,13 +159,17 @@
               </span>
             </span>
 
+            <!-- A verified business leads the receipt by name. -->
+            <div v-if="merchantVerification?.name" class="hero-business">{{ merchantVerification.name }}</div>
+
             <div class="hero-amount" :class="getAmountClass()">
               {{ getFormattedAmount() }}
             </div>
 
-            <!-- The fiat line prefers the value at settlement time (the rate
-                 this payment actually happened at); today's rate is only
-                 the fallback estimate. -->
+            <!-- The fiat line is the value at settlement time (the rate
+                 this payment actually happened at). Without one it is the
+                 value at today's rate, marked as that ("≈ … today"), or
+                 nothing when no current rate exists. -->
             <div class="hero-fiat">
               <q-skeleton v-if="loadingFiatRates && !transaction.fiatAtSettlement" type="text" width="60px" height="14px" style="margin: 0 auto;" />
               <template v-else-if="transaction.fiatAtSettlement && isSettled">
@@ -164,35 +201,53 @@
         </div>
       </div>
 
+      <div v-if="canRequestRepayment" class="repayment-entry">
+        <button type="button" @click="openRepayment"><Icon :icon="linkedRepayment ? 'tabler:chart-bar' : 'buho:request'" width="18" height="18" />{{ $t(linkedRepayment ? 'View repayment' : 'Request repayment') }}</button>
+      </div>
       <!-- Transaction Info -->
       <div class="details-section">
         <div class="tx-table">
-          <div v-if="getCounterpartyAddress()" class="tx-row">
-            <div class="tx-row-label">{{ transaction.type === 'outgoing' ? $t('To') : $t('Paid to') }}</div>
-            <div class="tx-row-value">{{ counterpartyAddressDisplay }}</div>
+          <!-- A recipient that can be paid again: the row opens the payments to it. -->
+          <component
+            :is="payAgainTarget ? 'button' : 'div'"
+            v-if="counterpartyAddressDisplay"
+            :type="payAgainTarget ? 'button' : null"
+            class="tx-row"
+            :class="{ 'tx-row--link': payAgainTarget, 'tx-row--with-check': counterpartyCheck }"
+            :aria-haspopup="payAgainTarget ? 'dialog' : null"
+            @click="payAgainTarget && (showRecipientPayments = true)"
+          >
+            <span class="tx-row-label">{{ transaction.type === 'outgoing' ? $t('To') : $t('Paid to') }}</span>
+            <span class="tx-row-value">{{ counterpartyAddressDisplay }}</span>
+            <Icon v-if="payAgainTarget" icon="tabler:chevron-right" width="16" height="16" class="tx-row-chevron" />
+          </component>
+
+          <div v-if="counterpartyCheck" class="tx-address-check">
+            <PaymentAddressCheck :address="counterpartyCheck" />
           </div>
 
-          <!-- Branta merchant verification, carried over from the confirm
-               sheet's badge — same trust signal, now on the receipt. -->
-          <div
-            v-if="merchantVerification"
-            class="tx-row"
-            :class="{ 'tx-row-clickable': merchantVerification.verifyUrl }"
-            @click="openMerchantVerifyUrl"
-          >
-            <div class="tx-row-label">{{ $t('Verified by Branta') }}</div>
-            <div class="tx-row-value tx-row-value-verified">
-              <Icon icon="tabler:rosette-discount-check-filled" width="14" height="14" class="verified-row-icon" />
-              <span>{{ merchantVerification.name || $t('Verified merchant') }}</span>
-            </div>
+          <!-- Where a refund for this payment goes: the address that went
+               with it when the store asked for one (LUD-18). -->
+          <div v-if="refundAddress" class="tx-row">
+            <span class="tx-row-label">{{ $t('Refunds to') }}</span>
+            <span class="tx-row-value">{{ refundAddress }}</span>
           </div>
 
           <!-- How this payment was made, when an auxiliary path stamped a
                source (internal transfer, batch send, kiosk sale). -->
-          <div v-if="txTypeRowText" class="tx-row">
+          <!-- An Auto-Transfer leads to the rule that sent it. -->
+          <component
+            :is="autoTransferRuleWalletId ? 'button' : 'div'"
+            v-if="txTypeRowText"
+            :type="autoTransferRuleWalletId ? 'button' : undefined"
+            class="tx-row"
+            :class="{ 'tx-row--link': autoTransferRuleWalletId }"
+            @click="autoTransferRuleWalletId && $router.push(`/auto-transfer/${autoTransferRuleWalletId}`)"
+          >
             <div class="tx-row-label">{{ $t('Type') }}</div>
             <div class="tx-row-value">{{ txTypeRowText }}</div>
-          </div>
+            <Icon v-if="autoTransferRuleWalletId" icon="tabler:chevron-right" width="16" height="16" class="tx-row-chevron" />
+          </component>
 
           <!-- Created + Settled as separate timestamps when the provider
                reports both; a single combined row otherwise. -->
@@ -207,7 +262,7 @@
             </div>
           </template>
           <div v-else class="tx-row">
-            <div class="tx-row-label">{{ $t('Date & Time') }}</div>
+            <div class="tx-row-label">{{ $t('Date & time') }}</div>
             <div class="tx-row-value">{{ formatDateTime(transaction.settled_at) }}</div>
           </div>
 
@@ -246,7 +301,7 @@
           -->
           <template v-if="showFeeBreakdown">
             <div class="tx-row">
-              <div class="tx-row-label">{{ $t('Network Fee') }}</div>
+              <div class="tx-row-label">{{ $t('Network fee') }}</div>
               <div class="tx-row-value">{{ formatAmount(transaction.fee, walletStore.useBip177Format) }}</div>
             </div>
             <div class="tx-row">
@@ -272,18 +327,17 @@
             <div class="tx-row-value">{{ getSettlementRateDisplay() }}</div>
           </div>
 
-          <!-- LUD-11: the service that issued this LNURL said it is reusable
-               (disposable: false), so the link was kept. One action row at
-               the end of the details: paying the same merchant again must
-               not mean finding the QR again. -->
-          <button v-if="reusablePayLink" type="button" class="pay-again-row" @click="payAgain">
+          <!-- Pay again (utils/payAgain): one action row at the end of the
+               details, the visible way to what History's swipe does. Paying
+               the same recipient again must not mean finding the code again. -->
+          <button v-if="payAgainTarget" type="button" class="pay-again-row" @click="payAgain">
             <span class="pay-again-icon" aria-hidden="true">
               <Icon icon="tabler:repeat" width="18" height="18" />
             </span>
             <span class="pay-again-copy">
               <strong class="pay-again-title">{{ $t('Pay again') }}</strong>
             </span>
-            <Icon icon="tabler:chevron-right" width="18" height="18" class="pay-again-chevron" aria-hidden="true" />
+            <Icon icon="tabler:chevron-right" width="18" height="18" class="pay-again-chevron" />
           </button>
         </div>
       </div>
@@ -305,7 +359,7 @@
               {{ saleBreakdown.roundUp && saleBreakdown.tipPercent == null ? $t('Round up') : $t('Tip') }}
             </div>
             <div class="tx-row-value">
-              {{ formatAmount(saleBreakdown.tipSats, walletStore.useBip177Format) }}<template v-if="saleBreakdown.tipPercent != null"> ({{ saleBreakdown.tipPercent }}%)</template>
+              {{ formatAmount(saleBreakdown.tipSats, walletStore.useBip177Format) }}<template v-if="saleBreakdown.tipPercent != null"> ({{ formatPercent(saleBreakdown.tipPercent) }})</template>
             </div>
           </div>
 
@@ -431,7 +485,7 @@
             <div class="profile-name">{{ zapperName }}</div>
             <div class="profile-meta">
               <Icon icon="tabler:bolt" class="zap-icon q-mr-xs" />
-              {{ $t('Zap Transaction') }}
+              {{ $t('Zap transaction') }}
             </div>
             <div class="profile-about" v-if="zapInfo?.note">
               “{{ zapInfo.note }}”
@@ -481,7 +535,7 @@
               class="tx-row tx-row-clickable"
               @click="copyToClipboard(transaction.paymentHash || transaction.payment_hash)"
             >
-              <div class="tx-row-label">{{ $t('Payment Hash') }}</div>
+              <div class="tx-row-label">{{ $t('Payment hash') }}</div>
               <div class="tx-row-value tx-row-value-copy">
                 <span>{{ truncateMiddle(transaction.paymentHash || transaction.payment_hash) }}</span>
                 <Icon icon="tabler:copy" width="14" height="14" class="copy-icon" />
@@ -540,13 +594,13 @@
     <div v-else class="error-state">
       <Icon icon="tabler:alert-triangle" style="font-size: 4rem; color: red;" />
       <div class="error-title">
-        {{ $t('Transaction Not Found') }}
+        {{ $t('Transaction not found') }}
       </div>
       <div class="error-subtitle">
         {{ $t('The requested transaction could not be found or loaded.') }}
       </div>
       <q-btn
-        :label="$t('Go Back')"
+        :label="$t('Go back')"
         @click="$router.back()"
         class="go-back-btn"
       />
@@ -573,7 +627,7 @@
       <q-card class="contact-picker-dialog" :class="$q.dark.isActive ? 'card_dark_style' : 'card_light_style'">
         <q-card-section class="dialog-header">
           <div id="contact-picker-title" class="dialog-title">
-            {{ $t('Select Contact') }}
+            {{ $t('Select contact') }}
           </div>
           <q-btn
             flat
@@ -591,8 +645,8 @@
         <q-card-section class="contact-picker-search">
           <q-input
             v-model="contactSearch"
-            :placeholder="$t('Search contacts...')"
-            :aria-label="$t('Search contacts...')"
+            :placeholder="$t('Search contacts…')"
+            :aria-label="$t('Search contacts…')"
             dense
             borderless
             class="search-input"
@@ -623,7 +677,7 @@
               </q-item-section>
               <q-item-section>
                 <q-item-label class="item-label">
-                  {{ contact.name }}
+                  {{ contactDisplayName(contact, $t) }}
                 </q-item-label>
                 <q-item-label caption class="contact-address-caption item-caption">
                   {{ contactAddressLine(contact) }}
@@ -659,14 +713,25 @@
         </q-card-actions>
       </q-card>
     </q-dialog>
+    <RequestMoneyFlow v-model="repaymentOpen" :initial-sats="repaymentSeed?.amountSats || 0" :initial-note="repaymentSeed?.note || ''" :source="repaymentSeed?.source || null" />
+    <RecipientPaymentsSheet
+      v-if="payAgainTarget"
+      v-model="showRecipientPayments"
+      :name="recipientPaymentsName"
+      :address-line="recipientAddressLine === recipientPaymentsName ? '' : recipientAddressLine"
+      :addresses="recipientPaymentAddresses"
+      :contact-id="assignedContact?.id || ''"
+      :current="transaction"
+      :current-wallet-id="metadataWalletId || ''"
+      :target="payAgainTarget"
+    />
+    </div>
   </q-page>
 </template>
 
 <script>
-import { NostrWebLNProvider } from "@getalby/sdk";
 import { fiatRatesService } from '../utils/fiatRates.js';
-import { fiatSymbol } from '../utils/fiatCurrencies.js';
-import { formatAmount, formatAmountWithPrefix } from '../utils/amountFormatting.js';
+import { approximately, formatAmount, formatAmountWithPrefix, formatFiatAmount, plainSpaces, formatNumber, formatPercent } from '../utils/amountFormatting.js';
 import { useWalletStore } from '../stores/wallet';
 import { useAddressBookStore } from '../stores/addressBook';
 import { useTransactionMetadataStore } from '../stores/transactionMetadata';
@@ -675,39 +740,76 @@ import { matchLnAddressService } from '../services/lnAddressServices';
 import { shareContent } from '../utils/share';
 import { copySensitive } from '../utils/sensitiveClipboard.js';
 import { openInAppBrowser } from '../utils/inAppBrowser.js';
+import { brantaAvatar } from '../utils/branta.js';
 import { formatSuccessActionUrl } from '../utils/successAction.js';
+import { contactDisplayName, duplicateContactIds } from '../utils/contactDisplay.js';
+import { compactDestination, isRawPaymentIdentifier, paymentDestinationLabel } from '../utils/paymentDestination.js';
+import PaymentAddressCheck from '../components/PaymentAddressCheck.vue';
 import { isLnurl } from '../utils/addressUtils.js';
+import { payAgainTarget as resolvePayAgain } from '../utils/payAgain.js';
+import { isPaidOnchain } from '../utils/walletCapabilities.js';
+import { usePayContact } from '../composables/usePayContact.js';
 import { serviceAddressLine } from '../utils/lnurlMetadata.js';
 import { pollVerify } from '../utils/lnurlVerify.js';
 import { lnurlFetch } from '../utils/lnurlHttp.js';
 import { Icon } from '@iconify/vue';
 import ContactAvatar from '../components/AddressBook/ContactAvatar.vue';
 import { zapInfoFromTx } from '../utils/zaps';
-import { getTxDescription, getTxMessage, isPlaceholderDescription } from '../utils/txMessage.js';
+import { getTxDescription, getTxMessage } from '../utils/txMessage.js';
 import { zapperProfile, zapperProfileEvent } from '../services/zapperProfiles';
 import { NOSTRICH_HEAD_ICON } from '../utils/nostrIcon.js';
+import { nwcPaymentHash } from '../utils/nwcWallet.js';
+import { listNwcTransactions } from '../services/nwcReceive.js';
 import { EARN_BRAND, earnRewardKind } from '../services/earnBrand';
+import RequestMoneyFlow from '../components/chat/RequestMoneyFlow.vue';
+import RecipientPaymentsSheet from '../components/RecipientPaymentsSheet.vue';
+import { paymentTimeMs } from '../services/recipientPayments.js';
+import BrantaVerificationDetails from '../components/BrantaVerificationDetails.vue';
+import { useChatRuntime } from '../composables/useChatRuntime.js';
+import { useMessagesStore } from '../stores/messages.js';
+import { useAutoWithdrawStore } from '../stores/autoWithdraw';
+import { contactSaveError } from '../utils/contactErrors.js';
 
 // "Type" row text per metadata source (i18n message keys, resolved through
 // $t at render time). Lookup map on purpose: later passes stamp more sources
 // (e.g. 'nostr', 'phone') and only need a new entry here, no logic change.
 const TX_SOURCE_TYPE_KEYS = {
   'internal-transfer': 'Internal transfer',
+  'auto-transfer': 'Auto-Transfer',
   'social-bucket': 'Profile payout',
   batch: 'Batch payment',
   kiosk: 'Kiosk sale',
+  returned: 'Back in your balance',
   nostr: 'Nostr payment',
   phone: 'Phone payment',
 };
 
+// How far an NWC receipt looks for its payment: five pages of 100.
+const NWC_PAGE_SIZE = 100;
+const NWC_LOOKUP_PAGES = 5;
+
 export default {
   name: 'TransactionDetailsPage',
-  components: { ContactAvatar, Icon },
+  components: { ContactAvatar, Icon, PaymentAddressCheck, RecipientPaymentsSheet, RequestMoneyFlow, BrantaVerificationDetails },
+  setup() {
+    const runtime = useChatRuntime();
+    return {
+      requestChatAvailable: runtime.available,
+      requestChatMe: runtime.me,
+      requestMessages: useMessagesStore(),
+    };
+  },
   data() {
     return {
       loading: true,
       showDeveloperMode: false,
+      showBrantaVerification: false,
+      loadedReceiptContext: '',
+      loadedReceiptWalletId: null,
       showNoteEditor: false,
+      showRecipientPayments: false,
+      repaymentOpen: false,
+      repaymentSeed: null,
       noteDraft: '',
       savingNote: false,
       transaction: null,
@@ -746,6 +848,7 @@ export default {
     await this.addressBookStore.initialize();
     await this.metadataStore.initialize();
 
+    if (this._receiptDisposed) return;
     this.initializeTransactionDetails();
     this.loadFiatRates();
     // Keep an open "Awaiting payment" receipt honest: flip it to expired
@@ -756,11 +859,23 @@ export default {
   },
 
   beforeUnmount() {
+    this._receiptDisposed = true;
     if (this._zapProfileTimer) clearInterval(this._zapProfileTimer);
     if (this._invoiceExpiryTimer) clearInterval(this._invoiceExpiryTimer);
   },
 
   watch: {
+    // Another receipt, wallet or route: the check on screen was the old one's.
+    brantaReceiptContext: {
+      flush: 'sync',
+      handler() {
+        this.showBrantaVerification = false;
+        this.showRecipientPayments = false;
+      },
+    },
+    merchantVerification(value, previous) {
+      if (value !== previous) this.showBrantaVerification = false;
+    },
     'fiatRates': {
       handler() {
         this.$forceUpdate();
@@ -770,6 +885,9 @@ export default {
   },
 
   computed: {
+    brantaReceiptContext() {
+      return [this.$route.fullPath, this.transaction?.id, this.metadataWalletId, this.walletStore?.activeWalletId].join('|');
+    },
     // Zapper display name — profile name when the relays answered, a
     // shortened npub until then. Honest, never invented.
     zapperName() {
@@ -822,6 +940,9 @@ export default {
      */
     heroAvatar() {
       if (!this.transaction) return null;
+      // A Branta-verified business is who was paid, as in the list.
+      const business = this.merchantVerification;
+      if (business?.name) return { logo: brantaAvatar(business), name: business.name, entry: {} };
       if (this.assignedContact) return { entry: this.assignedContact };
       if (!this.metadataStore) return null;
       const address = this.getCounterpartyAddress();
@@ -877,6 +998,7 @@ export default {
         if (source === 'kiosk') return { icon: 'tabler:building-store', cls: 'tx-badge-pos' };
         if (source === 'batch') return { icon: 'tabler:stack-2', cls: 'tx-badge-aux' };
         if (source === 'internal-transfer') return { icon: 'tabler:arrows-exchange', cls: 'tx-badge-aux' };
+        if (source === 'auto-transfer') return { icon: 'tabler:arrow-autofit-right', cls: 'tx-badge-aux' };
         if (source === 'social-bucket') return { icon: 'tabler:user-dollar', cls: 'tx-badge-aux' };
       } catch { /* metadata store not ready — direction still applies */ }
       return this.transaction.type === 'incoming'
@@ -904,28 +1026,68 @@ export default {
     },
 
     /**
-     * LUD-11 reusable LNURL stamped on this send, or null.
-     *
-     * Outgoing only, same reasoning as currentSuccessAction above: metadata is
-     * keyed by payment hash, so the receiving half of a payment that lives
-     * twice in this app must not offer to pay the sender's link.
+     * What Pay again would pay (utils/payAgain), or null. Outgoing payments
+     * only: metadata is keyed by payment hash, so the receiving half of a
+     * payment that lives twice in this app must not offer to pay itself.
      */
-    reusablePayLink() {
+    payAgainTarget() {
       if (!this.transaction || !this.metadataStore) return null;
-      if (this.transaction.type !== 'outgoing') return null;
-      if ((this.transaction.status || 'completed') !== 'completed') return null;
-      return this.metadataStore.getPayLinkForTransaction(this.transaction.id, this.metadataWalletId);
+      return resolvePayAgain({
+        tx: this.transaction,
+        metadata: this.metadataStore.getMetadataForTransaction(this.transaction.id, this.metadataWalletId),
+        withPayLink: true,
+      });
     },
 
-    /**
-     * The "To" value. A service pay link (LUD-11, stored as canonical bech32)
-     * is unreadable, so the row says where it points and what it is, the way
-     * the address book does.
-     */
+    /** Every address this payment's recipient is known by, for the payments to it. */
+    recipientPaymentAddresses() {
+      const meta = this.transaction && this.metadataStore
+        ? this.metadataStore.getMetadataForTransaction(this.transaction.id, this.metadataWalletId)
+        : null;
+      return [this.payAgainTarget?.address, meta?.recipientAddress, meta?.payLink].filter(Boolean);
+    },
+
+    // An on-chain payment keeps no address of its own here: it may have been
+    // one order's. The wallet's record still says where the money went.
+    paidAddress() {
+      return this.getCounterpartyAddress()
+        || (this.transaction?.type === 'outgoing' && this.transaction.destinationAddress) || null;
+    },
+
+    // The receipt describes the historical payment. The summary checks
+    // the actual repeat target, which can be a separate reusable pay link.
+    counterpartyCheck() {
+      const address = this.paidAddress;
+      return isRawPaymentIdentifier(address) ? address : '';
+    },
+
     counterpartyAddressDisplay() {
-      const address = this.getCounterpartyAddress();
+      const address = this.paidAddress;
       if (!address) return '';
-      return isLnurl(address) ? serviceAddressLine(address, this.$t) : address;
+      if (isLnurl(address)) return serviceAddressLine(address, this.$t);
+      // Nothing to read in the address itself: who it belongs to, when known.
+      return this.counterpartyCheck ? this.recipientKnownAs || this.$t('Bitcoin payment') : address;
+    },
+
+    /** The verified business or the contact this payment went to, '' when neither is known. */
+    recipientKnownAs() {
+      const name = this.merchantVerification?.name || this.assignedContact?.name;
+      return name && !isRawPaymentIdentifier(name) ? name : '';
+    },
+
+    recipientPaymentsName() {
+      return this.recipientKnownAs || this.recipientAddressLine || this.$t('Payments to this address');
+    },
+
+    recipientAddressLine() {
+      const address = this.payAgainTarget?.address;
+      if (!address) return '';
+      if (isLnurl(address)) return serviceAddressLine(address, this.$t);
+      return isRawPaymentIdentifier(address) ? '' : address;
+    },
+
+    duplicateIds() {
+      return duplicateContactIds(this.addressBookStore?.entries || [], this.$t);
     },
 
     /**
@@ -938,8 +1100,8 @@ export default {
 
     /**
      * Branta merchant verification stamped on this outgoing send (see
-     * runBrantaVerification in Wallet.vue) — the receipt-side counterpart
-     * to the BrantaVerifiedBadge already shown on the confirm sheet
+     * services/brantaVerification.js): the receipt-side counterpart to the
+     * "Verified business" line on the confirm sheet
      * before sending. Outgoing only, same reasoning as
      * currentSuccessAction above (verification is only ever stamped by
      * the send path).
@@ -947,20 +1109,27 @@ export default {
     merchantVerification() {
       if (!this.transaction || !this.metadataStore) return null;
       if (this.transaction.type !== 'outgoing') return null;
+      if (this.loadedReceiptContext !== this.$route.fullPath || this.loadedReceiptWalletId !== this.metadataWalletId) return null;
       return this.metadataStore.getMerchantVerificationForTransaction(this.transaction.id, this.metadataWalletId);
+    },
+
+    /** The address this payment shared for a refund (LUD-18), or null. */
+    refundAddress() {
+      if (!this.transaction || this.transaction.type !== 'outgoing') return null;
+      return this.metadataStore?.getRefundAddressForTransaction?.(this.transaction.id, this.metadataWalletId) || null;
     },
 
     filteredContacts() {
       if (!this.addressBookStore) return [];
       const entries = [...this.addressBookStore.entries].sort((a, b) => {
-        return (b.lastUsedAt || 0) - (a.lastUsedAt || 0);
+        return (b.lastPaidAt || 0) - (a.lastPaidAt || 0);
       });
       const query = this.contactSearch.toLowerCase();
       if (!query) return entries;
 
       return entries.filter(c =>
         c.name.toLowerCase().includes(query) ||
-        c.address.toLowerCase().includes(query)
+        (c.address || c.lightningAddress || '').toLowerCase().includes(query)
       );
     },
 
@@ -980,6 +1149,18 @@ export default {
      *
      * @returns {number} non-negative sats
      */
+    repaymentSource() {
+      const tx = this.transaction;
+      const walletId = tx?.walletId || this.$route.query.wallet || this.walletStore?.activeWalletId;
+      return tx?.id && walletId ? { walletId: String(walletId), transactionId: String(tx.id) } : null;
+    },
+    canRequestRepayment() {
+      return this.requestChatAvailable && this.isSettled && this.transaction?.type === 'outgoing'
+        && Number.isSafeInteger(this.displayAmountSats) && this.displayAmountSats > 0 && Boolean(this.repaymentSource);
+    },
+    linkedRepayment() {
+      return this.requestMessages.scope === this.requestChatMe ? this.requestMessages.requestGoalForSource(this.repaymentSource) : null;
+    },
     displayAmountSats() {
       // The normalizer computed the recipient amount with the correct
       // per-provider fee semantics (Spark's amount includes the fee,
@@ -1014,6 +1195,13 @@ export default {
      * metadata source on this tx; '' hides the row (unknown enums included,
      * so a newer stamp never renders a raw identifier).
      */
+    /** The wallet whose Auto-Transfer rule sent this, while that rule exists. */
+    autoTransferRuleWalletId() {
+      if (!this.transaction?.id || !this.metadataStore) return null;
+      if (this.metadataStore.getSourceForTransaction(this.transaction.id, this.metadataWalletId) !== 'auto-transfer') return null;
+      return useAutoWithdrawStore().getConfig(this.metadataWalletId) ? this.metadataWalletId : null;
+    },
+
     txTypeRowText() {
       // A reward has no metadata source stamped on it (it is an incoming
       // payment the app never sent), so name it from its own branding.
@@ -1024,7 +1212,7 @@ export default {
       return key ? this.$t(key) : '';
     },
 
-    /** BuhoGO mark shown on Learn & Earn reward transactions. */
+    /** Learn & Earn mark shown on reward transactions. */
     earnBrandLogo() {
       return EARN_BRAND.logo;
     },
@@ -1059,15 +1247,23 @@ export default {
       return !this.zapInfo && !this.isEarnReward;
     },
 
+    /** What the payment link said this payment is for, kept at send time. '' when unset. */
+    savedDescription() {
+      if (!this.transaction?.id || !this.metadataStore) return '';
+      return this.metadataStore.getDescriptionForTransaction(this.transaction.id, this.metadataWalletId);
+    },
+
     /**
      * The message attached to this payment: the payer's comment when the
-     * rails carried one, otherwise the invoice description. '' when the
+     * rails carried one, otherwise the invoice description, otherwise
+     * what the payment link said. '' when the
      * payment carries nothing a person wrote — the placeholder memos
      * BuhoGO stamps on undescribed invoices resolve to '' here, so the
      * page stays silent rather than echoing our own filler.
      */
     txMessage() {
-      return this.showsOwnText ? getTxMessage(this.transaction) : '';
+      const message = this.showsOwnText ? getTxMessage(this.transaction, this.savedDescription) : '';
+      return isRawPaymentIdentifier(message) ? '' : message;
     },
 
     /**
@@ -1076,8 +1272,8 @@ export default {
      */
     txDescriptionDetail() {
       if (!this.showsOwnText) return '';
-      const description = getTxDescription(this.transaction);
-      return description && description !== this.txMessage ? description : '';
+      const description = getTxDescription(this.transaction, this.savedDescription);
+      return description && !isRawPaymentIdentifier(description) && description !== this.txMessage ? description : '';
     },
 
     /**
@@ -1087,8 +1283,7 @@ export default {
      */
     txMemoDetail() {
       if (!this.showsOwnText) return '';
-      const memo = String(this.transaction?.memo || '').trim();
-      if (isPlaceholderDescription(memo)) return '';
+      const memo = getTxDescription({ memo: this.transaction?.memo });
       if (memo === this.txMessage || memo === this.txDescriptionDetail) return '';
       return memo;
     },
@@ -1108,6 +1303,21 @@ export default {
   },
 
   methods: {
+    formatPercent,
+    openRepayment() {
+      if (!this.canRequestRepayment) return;
+      if (this.linkedRepayment) {
+        this.$router.push({ name: 'request-goal', params: { goalId: this.linkedRepayment.id } });
+        return;
+      }
+      const description = getTxDescription(this.transaction, this.savedDescription);
+      this.repaymentSeed = {
+        amountSats: this.displayAmountSats,
+        source: { ...this.repaymentSource },
+        note: String(this.transaction?.label || description).slice(0, 120),
+      };
+      this.repaymentOpen = true;
+    },
     editNote() {
       this.noteDraft = this.currentNote;
       this.showNoteEditor = true;
@@ -1135,7 +1345,9 @@ export default {
       const wallet = this.$route.query.wallet || this.metadataWalletId;
       const query = { action: 'create-contact', transaction: this.transaction.id, wallet };
       // On a receive, lnaddress is our own receiving address, not the sender.
-      const address = this.transaction.type === 'outgoing' ? this.getCounterpartyAddress() : null;
+      // An on-chain one can be saved when Pay again may pay it: then it is lasting.
+      const lasting = this.payAgainTarget && isPaidOnchain(this.payAgainTarget.addressType) ? this.payAgainTarget.address : null;
+      const address = this.transaction.type === 'outgoing' ? this.getCounterpartyAddress() || lasting : null;
       if (address) query.address = address;
       this.showContactPicker = false;
       this.$router.push({ path: '/address-book', query });
@@ -1147,8 +1359,13 @@ export default {
         this.showContactPicker = false;
         this.contactSearch = '';
 
-        // Update lastUsedAt in address book
-        await this.addressBookStore.updateEntry(contact.id, { lastUsedAt: Date.now() });
+        // A settled send assigned to them is a payment to them, made when
+        // it was made: an older one never moves a newer "Last paid" back.
+        // Something received from them is not paying them.
+        if (this.transaction.type === 'outgoing' && this.isSettled) {
+          const paidAt = paymentTimeMs(this.transaction);
+          if (paidAt) await this.addressBookStore.recordPayment(contact.id, paidAt).catch(() => {});
+        }
 
         this.$q.notify({
           type: 'positive',
@@ -1187,11 +1404,6 @@ export default {
       }
     },
 
-    truncateAddress(address) {
-      if (!address || address.length <= 20) return address;
-      return `${address.substring(0, 10)}...${address.substring(address.length - 6)}`;
-    },
-
     /**
      * Middle-truncates long technical values (hashes, invoices) for the
      * developer-mode rows: keeps a `head`-char prefix and `tail`-char
@@ -1209,8 +1421,15 @@ export default {
     },
 
     async initializeTransactionDetails() {
+      const context = this.$route.fullPath;
+      const walletId = this.metadataWalletId;
+      this.loadedReceiptContext = '';
+      this.loadedReceiptWalletId = null;
       try {
         await this.loadTransactionDetails();
+        if (this._receiptDisposed || this.$route.fullPath !== context || this.metadataWalletId !== walletId) return;
+        this.loadedReceiptContext = context;
+        this.loadedReceiptWalletId = walletId;
         this.loadDeveloperModePreference();
         this.showLoadingScreen = false;
         // Runs only after the transaction is loaded (cache hit OR async fetch),
@@ -1240,12 +1459,18 @@ export default {
           // Old caches were not wallet-scoped. Never let the receiving leg
           // of an internal transfer satisfy a link to the sending wallet.
           const walletId = this.$route.query.wallet;
-          this.transaction = transactions.find(tx => tx.id === txId && (!walletId || tx.walletId === walletId));
+          this.transaction = transactions.find(tx => tx.id === txId && (!walletId || tx.walletId === walletId)
+            && (this.$route.query.direction !== 'outgoing' || tx.type === 'outgoing'));
         }
 
         // If not found locally, fetch from wallet
         if (!this.transaction) {
           await this.fetchTransactionFromWallet(txId);
+        }
+
+        // A self-payment may share a hash across both legs.
+        if (this.$route.query.direction === 'outgoing' && this.transaction?.type !== 'outgoing') {
+          this.transaction = null;
         }
 
         // Zap recognition + zapper profile. The list may have stamped
@@ -1325,8 +1550,8 @@ export default {
 
     async fetchSparkTransaction(txId, walletId = null) {
       // Ensure the Spark wallet is connected (auto-connects if a session PIN
-      // is available). Spark's Business and Personal wallets are separate
-      // accounts with separate providers, so a deep link that names one must
+      // is available). Each Spark wallet is a separate account with its own
+      // provider, so a deep link that names one must
       // target it explicitly: without the id we would read whichever Spark
       // wallet is active, or throw outright when the active wallet is not
       // Spark at all.
@@ -1358,46 +1583,52 @@ export default {
       const provider = await this.walletStore.ensureArkadeConnected(walletId || this.walletStore.activeWalletId);
 
       const transactions = await provider.getTransactions();
-      const found = transactions.find(tx => tx.id === txId);
+      // A link kept from before a deposit got its lasting id names it by
+      // its earlier one (its aliases).
+      const found = transactions.find(tx => tx.id === txId)
+        || transactions.find(tx => tx.aliases?.includes(txId));
 
       if (found) {
         this.transaction = this.normalizeForDetails(found, 'arkade');
       }
     },
 
+    /**
+     * An NWC payment, from the wallet the route names (else the active one),
+     * over its one relay connection (store.nwcConnection, #395). History
+     * names the wallet from the wallet store, whose NWC wallets carry their
+     * connection as `nwcUrl`: the wallet is checked by type, not by a field
+     * of the old saved state. A payment further down than the first page is
+     * looked for a few pages on, since History can list it.
+     */
     async fetchNWCTransaction(txId, wallet = null) {
-      // The route-named wallet's connection when provided, else the active
-      // one — each NWC wallet has its own connection string.
-      const targetWallet = wallet || this.walletState.connectedWallets?.find(
-        w => w.id === this.walletState.activeWalletId
-      );
-
-      if (!targetWallet?.nwcString) {
+      const targetWallet = wallet || this.walletStore.activeWallet;
+      if (!targetWallet?.id || (targetWallet.type || 'nwc') !== 'nwc') {
         throw new Error('No active NWC wallet found');
       }
 
-      const nwc = new NostrWebLNProvider({
-        nostrWalletConnectUrl: targetWallet.nwcString,
-      });
-
-      await nwc.enable();
-
-      const transactionsResponse = await nwc.listTransactions({ limit: 100 });
-
-      if (transactionsResponse && transactionsResponse.transactions) {
-        const found = transactionsResponse.transactions.find(tx =>
-          tx.id === txId || tx.payment_hash === txId
-        );
-
+      const nwc = await this.walletStore.nwcConnection(targetWallet.id);
+      for (let page = 0; page < NWC_LOOKUP_PAGES; page += 1) {
+        // The same read as History, so the receipt shows History's figure.
+        const transactions = await listNwcTransactions(nwc, { limit: NWC_PAGE_SIZE, offset: page * NWC_PAGE_SIZE });
+        // By the hash its invoice names (utils/nwcWallet), as History and
+        // every notification name it; the wallet's own fields still match
+        // an id saved before.
+        const wanted = String(txId).toLowerCase();
+        const found = transactions.find(tx => (this.$route?.query?.direction !== 'outgoing' || tx.type === 'outgoing')
+          && (nwcPaymentHash(tx) === wanted || tx.id === txId || tx.payment_hash === txId));
         if (found) {
+          const paymentHash = nwcPaymentHash(found);
           this.transaction = this.normalizeForDetails({
             ...found,
-            id: found.id || found.payment_hash || txId,
+            id: paymentHash || found.id || found.payment_hash || txId,
+            payment_hash: paymentHash || found.payment_hash,
             fee: found.fee || found.fees_paid || 0,
             payment_request: found.payment_request || found.invoice || null
           }, 'nwc');
-          console.log('NWC Transaction loaded with description:', this.transaction.description);
+          return;
         }
+        if (transactions.length < NWC_PAGE_SIZE) return;
       }
     },
 
@@ -1418,7 +1649,9 @@ export default {
       }
 
       const transactions = await provider.getTransactions({ limit: 100, offset: 0 });
-      const found = transactions.find(tx => tx.id === txId);
+      // LNbits reports send/receive until normalizeForDetails maps the direction.
+      const found = transactions.find(tx => tx.id === txId
+        && (this.$route?.query?.direction !== 'outgoing' || tx.type === 'send' || tx.type === 'outgoing'));
 
       if (found) {
         this.transaction = this.normalizeForDetails(found, 'lnbits');
@@ -1479,8 +1712,10 @@ export default {
         });
         this.$q.notify({ type: 'positive', message: this.$t('Contact added') });
       } catch (error) {
-        // Most common: already saved — surface the store's message as-is.
-        this.$q.notify({ type: 'info', message: error?.message || this.$t("Couldn't save contact") });
+        // Most common: already saved. The words come from the error's code,
+        // never from the store's English message.
+        const { type, message, caption } = contactSaveError(error, this.$t.bind(this));
+        this.$q.notify({ type, message, caption: caption || undefined });
       } finally {
         this.savingZapper = false;
       }
@@ -1497,10 +1732,10 @@ export default {
 
     getTransactionTypeLabel() {
       if (this.isBitcoinTransaction()) {
-        return this.transaction.type === 'incoming' ? this.$t('Bitcoin Deposit') : this.$t('Bitcoin Withdrawal');
+        return this.transaction.type === 'incoming' ? this.$t('Bitcoin deposit') : this.$t('Bitcoin withdrawal');
       }
-      if (this.transaction.senderNpub) return this.$t('Zap Received');
-      return this.transaction.type === 'incoming' ? this.$t('Payment Received') : this.$t('Payment Sent');
+      if (this.transaction.senderNpub) return this.$t('Zap received');
+      return this.transaction.type === 'incoming' ? this.$t('Payment received') : this.$t('Payment sent');
     },
 
     getTransactionIconClass() {
@@ -1566,15 +1801,16 @@ export default {
       return this.transaction.type === 'incoming' ? 'amount-positive' : 'amount-negative';
     },
 
-    /**
-     * The counterparty line: for sends, the recipient address stamped at
-     * send time; for receives, the Lightning address that was paid when
-     * the backend reports one. Null hides the row.
-     */
-    /** A contact's address for a caption: a service link by its domain, anything else truncated. */
+    contactDisplayName,
+
     contactAddressLine(entry) {
-      if (!entry?.address) return '';
-      return entry.addressType === 'lnurl' ? serviceAddressLine(entry.address, this.$t) : this.truncateAddress(entry.address);
+      const address = entry.address || entry.lightningAddress;
+      if (!address) return this.$t('No payment address yet');
+      const label = paymentDestinationLabel(address, this.$t);
+      if (this.duplicateIds.has(entry.id) && isRawPaymentIdentifier(address)) {
+        return label + ' · ' + compactDestination(address);
+      }
+      return label;
     },
 
     getCounterpartyAddress() {
@@ -1591,7 +1827,7 @@ export default {
 
     /** Currency-symbol formatting shared by the fiat rows. */
     formatFiatValue(amount, currency) {
-      return fiatRatesService.formatFiatAmount(Number(amount), currency || 'USD');
+      return formatFiatAmount(Number(amount), currency || 'USD');
     },
 
     /**
@@ -1601,10 +1837,8 @@ export default {
     getSettlementRateDisplay() {
       const snap = this.transaction?.fiatAtSettlement;
       if (!snap || !Number.isFinite(Number(snap.rate))) return null;
-      const locale = this.$i18n?.locale || 'en-US';
-      const formatted = Number(snap.rate).toLocaleString(locale, { maximumFractionDigits: 0 });
-      const symbol = snap.currency ? fiatSymbol(snap.currency) : '';
-      return `${symbol}${formatted}`;
+      // Written as every fiat figure, in whole units.
+      return snap.currency ? formatFiatAmount(Number(snap.rate), snap.currency, { digits: 0 }) : formatNumber(Number(snap.rate));
     },
 
     /**
@@ -1640,28 +1874,19 @@ export default {
       }
     },
 
+    /**
+     * For a payment without a value recorded when it happened: its value at
+     * today's rate, said as that ("≈ … today"), the same words History
+     * uses. Nothing while the rates load or when none is current: no value
+     * beats a wrong one.
+     */
     getFiatAmount() {
-      if (this.loadingFiatRates || !this.transaction) {
-        return '...';
-      }
-
-      try {
-        const currency = this.walletState.preferredFiatCurrency || 'USD';
-        // Fiat tracks the hero amount so the two never disagree.
-        // For an outgoing payment with a fee, both reflect what the
-        // recipient received (not the gross deducted).
-        const fiatValue = fiatRatesService.convertSatsToFiatSync(this.displayAmountSats, currency);
-
-        // Handle unavailable rates
-        if (fiatValue === null) {
-          return '--';
-        }
-
-        return fiatRatesService.formatFiatAmount(fiatValue, currency);
-      } catch (error) {
-        console.error('Error converting to fiat:', error);
-        return '--';
-      }
+      if (this.loadingFiatRates || !this.transaction) return '';
+      // Fiat tracks the hero amount so the two never disagree.
+      // For an outgoing payment with a fee, both reflect what the
+      // recipient received (not the gross deducted).
+      const value = fiatRatesService.formatSatsAsFiat(this.displayAmountSats, this.walletState?.preferredFiatCurrency || 'USD');
+      return value ? approximately(this.$t('{amount} today', { amount: value })) : '';
     },
 
     formatDateTime(timestamp) {
@@ -1743,34 +1968,16 @@ export default {
     },
 
     /**
-     * Pay this recipient again through the stored LUD-11 link.
-     *
-     * Hands the LNURL to the wallet page's dispatcher — the same route a
-     * contact tap takes — so the repeat payment gets the whole send pipeline
-     * (metadata fetch, amount entry, capability gate, confirm sheet) rather
-     * than a shortcut that skips the confirmation. Nothing is sent from here.
+     * Pay this recipient again: handed to the wallet page's dispatcher, the
+     * same route a contact tap takes, so it gets the whole send pipeline and
+     * ends on the slide. Nothing is sent from here.
      */
     payAgain() {
-      const link = this.reusablePayLink;
-      if (!link) return;
-      this.$router.push({
-        path: '/wallet',
-        query: {
-          action: 'pay_contact',
-          address: link,
-          addressType: 'lnurl',
-          // Carry the name the receipt already shows, when there is one, so
-          // the confirm sheet names the same recipient this row does.
-          ...(this.assignedContact?.name ? { contactName: this.assignedContact.name } : {}),
-        },
+      const name = this.heroAvatar?.name || this.assignedContact?.name || '';
+      usePayContact(this).payAgain(this.payAgainTarget, {
+        walletId: this.metadataWalletId,
+        name: isRawPaymentIdentifier(name) ? '' : name,
       });
-    },
-
-    // Open Branta's verification page for this merchant. Mirrors
-    // BrantaVerifiedBadge.open() — a record with no verifyUrl (name/logo
-    // only) makes the row a static seal, not a link.
-    openMerchantVerifyUrl() {
-      if (this.merchantVerification?.verifyUrl) openInAppBrowser(this.merchantVerification.verifyUrl);
     },
 
     // LUD-21: show the fiat-delivery confirmation for this tx. Prefer a cached
@@ -1816,14 +2023,15 @@ export default {
     async shareTransaction() {
       if (!this.transaction) return;
 
-      const direction = this.transaction.type === 'incoming' ? 'Received' : 'Sent';
-      const amount = this.getFormattedAmount();
-      const fiat = this.getFiatAmount();
+      const direction = this.transaction.type === 'incoming' ? this.$t('Received') : this.$t('Sent');
+      // The text leaves the app: plain spaces, not the screen's non-breaking ones.
+      const amount = plainSpaces(this.getFormattedAmount());
+      const fiat = plainSpaces(this.getFiatAmount());
       const date = this.formatDateTime(this.transaction.settled_at);
       const desc = this.txMessage;
 
       let text = `${direction} ${amount}`;
-      if (fiat && fiat !== '--' && fiat !== '...') text += ` (${fiat})`;
+      if (fiat) text += ` (${fiat})`;
       text += `\n${date}`;
       if (desc) text += `\n${desc}`;
       text += '\n\nvia BuhoGO\nhttps://home.mybuho.de/buhogo';
@@ -1838,6 +2046,69 @@ export default {
 </script>
 
 <style scoped>
+.receipt-verification-button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 44px; height: 44px; border: 0; padding: 0; border-radius: 50%; color: var(--brand-accent-text); background: transparent; cursor: pointer; }
+.receipt-verification-button:focus-visible { outline: 2px solid var(--brand-accent-text); outline-offset: 2px; }
+.receipt-verification-button:active { background: var(--bg-input); }
+/* The saved business check, as a sheet (same frame as the payments sheet). */
+.check-sheet {
+  pointer-events: all;
+  width: 100%;
+  max-width: 520px;
+  max-height: min(86dvh, calc(100dvh - var(--safe-top, 0px) - 8px));
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 0 20px calc(12px + var(--safe-bottom, 0px));
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  border-top: 1px solid var(--border-card);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-family: 'Manrope', sans-serif;
+}
+.check-sheet__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0 4px; }
+.check-sheet__head h2 { margin: 0; min-width: 0; font-size: 1.25rem; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; hyphens: auto; }
+.check-sheet__done {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--brand-accent-text);
+  font: 600 1rem 'Manrope', sans-serif;
+  cursor: pointer;
+}
+.check-sheet__done:focus-visible { outline: 2px solid var(--brand-accent-text); outline-offset: -2px; }
+.check-sheet .branta-verification-details { padding-top: 8px; }
+.transaction-details-page { container-type: inline-size; }
+.page-header--branta .back-btn, .page-header--branta .share-btn, .page-header--branta .receipt-more { min-width: 44px; min-height: 44px; flex-shrink: 0; }
+@container (max-width: 18rem) {
+  .page-header--branta { flex-wrap: wrap; }
+  .page-header--branta .header-title { order: 2; flex: 0 0 100%; margin-top: 8px; }
+  .page-header--branta .header-actions { margin-left: auto; }
+}
+.repayment-entry {
+  padding: 0 20px 20px;
+}
+.repayment-entry button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font:
+    600 14px Manrope,
+    sans-serif;
+  cursor: pointer;
+}
+.repayment-entry button:focus-visible {
+  outline: 2px solid var(--chat-focus, #2563eb);
+  outline-offset: 3px;
+}
+
 /* ===== Base Page ===== */
 .transaction-details-page {
   background: var(--bg-secondary);
@@ -2446,6 +2717,35 @@ export default {
   border-bottom: none;
 }
 
+.tx-row--link {
+  width: 100%;
+  align-items: center;
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.tx-row--link .tx-row-value { flex: 1; }
+.tx-table .tx-row--with-check {
+  padding-bottom: 0;
+  min-height: 44px;
+  border-bottom: 0;
+}
+.tx-address-check {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 16px 6px;
+  border-bottom: 1px solid var(--border-card);
+}
+.tx-row-chevron {
+  flex-shrink: 0;
+  margin-left: -8px;
+  color: var(--text-muted);
+}
+
 .tx-row-label {
   flex-shrink: 0;
   max-width: 45%;
@@ -2492,22 +2792,35 @@ export default {
   flex-shrink: 0;
 }
 
-.tx-row-value-verified {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
+/* A row that is a button (the verified business, the recipient of a payment
+   that can be made again) looks like every other row. */
+.tx-row-verified,
+button.tx-row {
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid var(--border-card);
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
 }
 
-/* Monochrome, matching BrantaVerifiedBadge's seal exactly — a trust
-   signal, not a CTA, so no brand color here either. */
-.verified-row-icon {
+.tx-row-verified:focus-visible,
+button.tx-row:focus-visible {
+  outline: 2px solid var(--brand-accent, #059573);
+  outline-offset: -2px;
+}
+
+.hero-business {
+  margin-top: 8px;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: 'Manrope', sans-serif;
+  font-size: 15px;
+  font-weight: 700;
   color: var(--text-primary);
-  flex-shrink: 0;
-}
-
-body.body--dark .verified-row-icon {
-  color: #C7CCD4;
 }
 
 /* Sale breakdown's closing Total row — bolder value, same emphasis
@@ -2620,8 +2933,8 @@ body.body--dark .verified-row-icon {
 }
 
 .contact-address-caption {
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
 }
 
 .empty-contacts-state {

@@ -73,7 +73,11 @@ function filenameFor(meta, extension) {
  * @param {(txId: string, walletId: string) => object|null} [input.snapshotFor]
  *   the rate the app recorded at settlement, when it has one
  * @param {(txId: string, walletId: string) => string} [input.counterpartyFor]
+ * @param {(txId: string, walletId: string) => string} [input.descriptionFor]
+ *   what the payment link said, for a payment whose own record does not say
  * @param {string} input.currency
+ * @param {string[]} [input.rateServers] Mempool API URLs to ask for historical
+ *   rates, in order; the app's own default and fallback when left out
  * @param {{ fromMs: number|null, toMs: number|null }} input.period
  * @param {string} [input.locale]
  * @param {(p: object) => void} [input.onProgress]
@@ -87,7 +91,9 @@ export async function buildReport({
   normalize,
   snapshotFor,
   counterpartyFor,
+  descriptionFor,
   currency,
+  rateServers,
   period = { fromMs: null, toMs: null },
   locale,
   onProgress,
@@ -118,7 +124,7 @@ export async function buildReport({
 
   // Rates second, and only for what survived the filter: looking one up for a
   // transaction outside the period would be work nobody asked for.
-  const lookup = createRateLookup({ currency: cur });
+  const lookup = createRateLookup({ currency: cur, servers: rateServers });
   const rows = [];
   let done = 0;
   for (const tx of kept) {
@@ -130,6 +136,7 @@ export async function buildReport({
       walletName: tx.walletName,
       rate,
       counterparty: counterpartyFor?.(tx.id, tx.walletId) || '',
+      savedDescription: descriptionFor?.(tx.id, tx.walletId) || '',
       locale,
     }));
     done += 1;

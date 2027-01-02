@@ -1,0 +1,36 @@
+"Scan QR" = "QR scannen";
+"Send" = "Senden";
+"Receive" = "Empfangen";
+"Contacts" = "Kontakte";
+"Open Scan QR" = "QR-Scanner öffnen";
+"Open Send" = "Senden öffnen";
+"Open Receive" = "Empfangen öffnen";
+"Open Contacts" = "Kontakte öffnen";
+"Screen" = "Bildschirm";
+"Open BuhoGO" = "Öffne BuhoGO";
+
+/* In-app guide */
+"Quick access is off while kiosk mode is on." = "Der Schnellzugriff ist im Kioskmodus deaktiviert.";
+"Set up a wallet to use Quick access." = "Richte eine Wallet ein, um den Schnellzugriff zu nutzen.";
+"Quick access" = "Schnellzugriff";
+"Done" = "Fertig";
+"Touch and hold the BuhoGO icon for Scan QR, Receive and Send." = "Halte das BuhoGO-Symbol gedrückt und wähle QR scannen, Empfangen oder Senden.";
+"App lock hides the last person you paid." = "Die App-Sperre verbirgt den Namen der zuletzt bezahlten Person.";
+"The last contact you paid can appear here. Turn on App lock to hide their name." = "Hier kann der Kontakt erscheinen, den du zuletzt bezahlt hast. Aktiviere die App-Sperre, um den Namen auszublenden.";
+"App icon" = "App-Symbol";
+"Try saying one of these phrases in your Siri language." = "Probiere einen dieser Sätze in der Sprache von Siri aus.";
+"Scan a QR code with BuhoGO" = "Scanne einen QR-Code mit BuhoGO";
+"Open Send in BuhoGO" = "Öffne Senden in BuhoGO";
+"Open Receive in BuhoGO" = "Öffne Empfangen in BuhoGO";
+"Open contacts in BuhoGO" = "Öffne meine Kontakte in BuhoGO";
+"Siri" = "Siri";
+"In Shortcuts, create a shortcut using Scan QR, Send, Receive or Contacts from BuhoGO. Open its details and choose Add to Home Screen." = "Erstelle in Kurzbefehle einen Kurzbefehl mit QR scannen, Senden, Empfangen oder Kontakte von BuhoGO. Öffne die Details und wähle „Zum Home-Bildschirm“.";
+"Home Screen" = "Home-Bildschirm";
+"Open Control Center. Touch and hold an empty space, tap Add a Control and search for BuhoGO. Choose Scan QR, Send or Receive." = "Öffne das Kontrollzentrum. Halte eine freie Stelle gedrückt, tippe auf „Steuerelement hinzufügen“ und suche nach BuhoGO. Wähle QR scannen, Senden oder Empfangen.";
+"Control Center" = "Kontrollzentrum";
+"Touch and hold the Lock Screen. Tap Customize, then Lock Screen. Remove a bottom control, tap the plus and search for BuhoGO." = "Halte den Sperrbildschirm gedrückt. Tippe auf „Anpassen“ und dann auf „Sperrbildschirm“. Entferne unten ein Steuerelement, tippe auf das Plus und suche nach BuhoGO.";
+"Lock Screen" = "Sperrbildschirm";
+"If your iPhone has an Action button, open Settings and choose Action Button. Select Shortcut, then choose a BuhoGO action." = "Wenn dein iPhone eine Aktionstaste hat, gehe in den Einstellungen auf „Aktionstaste“. Wähle „Kurzbefehl“ und dann eine BuhoGO-Aktion.";
+"Action button" = "Aktionstaste";
+"Where would you like to start?" = "Wo möchtest du starten?";
+"Shortcuts open a screen. You still review and confirm payments in BuhoGO." = "Kurzbefehle öffnen eine Ansicht. Du prüfst und bestätigst jede Zahlung in BuhoGO.";

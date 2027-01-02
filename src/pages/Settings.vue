@@ -1,325 +1,158 @@
 <template>
   <q-page class="settings-page" :class="$q.dark.isActive ? 'bg-dark' : 'bg-light'">
-    <SettingsHubHeader :title="$t('Settings')" />
+    <!-- The large title below names the page; the bar keeps only the way Home.
+         (Hub headers scroll with the page: overflow-x on html/body.) -->
+    <SettingsHubHeader title="" />
 
-    <!-- Settings Content -->
+    <!-- Settings Content: one grouped list, the way the phone's own Settings
+         reads. Each group says what it holds in a short footer; a row shows
+         where its setting stands, and a row with a chevron opens its own page
+         or sheet. -->
     <div class="settings-content">
+      <h1 class="settings-large-title">{{ $t('Settings') }}</h1>
 
-      <!--
-        Top-of-page surface: attention strip → quick toggles. These
-        pieces are the "always-on" affordances that turn Settings from
-        a flat scrollable list into something a mainstream user can
-        scan, act on, and live in. They sit above every section so even
-        a user who never scrolls past the first fold still gets the
-        high-value entry points (warnings, frequent toggles).
-      -->
-      <!-- Paused: backup status lives on the Security page.
-      <SettingsAttentionStrip
-        :warnings="attentionWarnings"
-        @action="onAttentionAction"
-        @dismiss="onAttentionDismiss"
-      />
-      -->
-
-      <SettingsQuickToggles
-        :toggles="quickToggles"
-        @toggle="onQuickToggle"
-      />
-
-      <!-- ─────────────── WALLET ─────────────── -->
-      <SettingsSection :title="$t('Wallet')">
-        <!-- Active wallet info — adapts to wallet type. -->
-
-        <!-- Spark Wallet: only the ACTIVE half of the Business/Personal
-             pair - both rows here duplicated the home switcher and Manage
-             Wallets, and doubled the section for every Spark user. -->
-        <template v-if="isActiveWalletSpark && hasSparkWallet">
-          <SettingsRow
-            :icon="activeWalletId === sparkBusinessWallet?.id ? 'tabler:building-store' : 'tabler:user'"
-            :label="activeWallet?.name || (activeWalletId === sparkBusinessWallet?.id ? 'Business' : 'Personal')"
-            :show-chevron="false"
-            :interactive="false"
-          >
-            <template #caption>
-              <HiddenAmount :class="{ 'balance-stale': walletStore.getDisplayBalance(activeWalletId).isCached }">{{ walletBalanceText(activeWalletId) }}</HiddenAmount>
-            </template>
-            <template #right>
-              <Icon icon="tabler:circle-check-filled" width="18" height="18" style="color: #15DE72;" />
-            </template>
-          </SettingsRow>
-
-          <!--
-            Lightning Address row. The address is registered server-side
-            against the wallet identity, so it survives reinstall and
-            recovery; the sheet shows it and handles changing the name.
-          -->
-          <SettingsRow
-            icon="tabler:at"
-            :label="$t('Lightning Address')"
-            :caption-mono="!!activeWalletLightningAddress"
-            :interactive="true"
-            :show-chevron="true"
-            @click="showSparkLnAddressSheet = true"
-          >
-            <template #caption>
-              <template v-if="activeWalletLightningAddress">{{ activeWalletLightningAddress }}</template>
-              <template v-else>{{ $t('Get one to receive payments by name') }}</template>
-            </template>
-            <template v-if="activeWalletLightningAddress" #right>
-              <q-btn
-                flat round dense size="sm"
-                @click.stop="copyToClipboard(activeWalletLightningAddress, $t('Lightning address copied'))"
-              >
-                <Icon icon="tabler:copy" width="16" height="16" />
-              </q-btn>
-            </template>
-          </SettingsRow>
-
-        </template>
-
-        <!-- Arkade Wallet -->
-        <template v-else-if="isActiveWalletArkade">
-          <SettingsRow
-            icon="tabler:qrcode"
-            :label="$t('Arkade Address')"
-            :caption="truncateAddress(activeArkadeAddress) || $t('Not available')"
-            caption-mono
-            :interactive="false"
-          >
-            <template #right>
-              <q-btn flat round dense size="sm" @click="copyArkadeAddress">
-                <Icon icon="tabler:copy" width="16" height="16" />
-              </q-btn>
-              <q-btn flat round dense size="sm" @click="shareArkadeAddress">
-                <Icon icon="tabler:share" width="16" height="16" />
-              </q-btn>
-            </template>
-          </SettingsRow>
-        </template>
-
-        <template v-else-if="isActiveWalletNWC">
-          <!--
-            Hero row for the active NWC connection: the user-given
-            wallet name takes the label slot (this is the name they
-            actually recognise — "My Phoenix", "Mutiny BTC" etc.)
-            with the upstream provider alias as caption. The plug
-            icon signals "this is a connection" at a glance.
-            The previous "Features" row (Send · Receive · Multi-pay
-            … etc) was demoted because the NWC method list is
-            technical jargon that doesn't help a mainstream user
-            understand which wallet they are paying from — anyone
-            who actually cares about NWC capability strings can find
-            them in the Manage Wallets dialog.
-          -->
-          <SettingsRow
-            icon="tabler:plug-connected"
-            :label="activeWallet?.name || $t('NWC Wallet')"
-            :caption="nwcWalletAlias ? `${$t('via')} ${nwcWalletAlias}` : $t('Nostr Wallet Connect')"
-            :interactive="false"
-          />
-          <SettingsRow
-            v-if="activeWalletLightningAddress"
-            icon="tabler:bolt"
-            :label="$t('Lightning Address')"
-            :caption="activeWalletLightningAddress"
-            caption-mono
-            :interactive="false"
-          >
-            <template #right>
-              <q-btn
-                flat round dense size="sm"
-                @click="copyToClipboard(activeWalletLightningAddress, $t('Lightning address copied'))"
-              >
-                <Icon icon="tabler:copy" width="16" height="16" />
-              </q-btn>
-            </template>
-          </SettingsRow>
-        </template>
-
-        <template v-else-if="isActiveWalletLNBits">
-          <!--
-            Hero row first: user-given wallet name as label, server
-            domain as caption. Mirrors the NWC pattern so the active
-            wallet identity is immediately scannable regardless of
-            connection type. The server row was demoted because the
-            domain string (e.g. "demo.lnbits.com") is technical
-            context that's helpful but not identity.
-          -->
-          <SettingsRow
-            icon="tabler:wallet"
-            :label="activeWallet?.name || 'LNbits Wallet'"
-            :caption="lnbitsServerDomain ? `${$t('on')} ${lnbitsServerDomain}` : 'LNbits'"
-            :interactive="false"
-          />
-          <!--
-            Lightning Address row — always rendered for LNbits.
-
-            Four visual states, driven by `lnAddressRowState`:
-              • 'set'         — address attached; row opens the dialog
-                                in pick-mode for swap / replace.
-              • 'unsetReady'  — no address yet, server supports lnurlp;
-                                row opens dialog in create-or-pick mode.
-              • 'unsetBlocked' — lnurlp extension missing on this
-                                 server; informational, not interactive.
-              • 'probing'     — lnurlp availability not yet known.
-          -->
-          <SettingsRow
-            icon="tabler:at"
-            :label="$t('Lightning Address')"
-            :caption-mono="lnAddressRowState === 'set'"
-            :interactive="lnAddressRowClickable"
-            :show-chevron="lnAddressRowClickable"
-            @click="lnAddressRowClickable ? openLightningAddressDialog() : null"
-          >
-            <template #caption>
-              <template v-if="lnAddressRowState === 'set'">{{ activeWalletLightningAddress }}</template>
-              <template v-else-if="lnAddressRowState === 'unsetReady'">{{ $t('Get one to receive payments by name') }}</template>
-              <template v-else-if="lnAddressRowState === 'unsetBlocked'">{{ $t('Not supported by this LNbits server') }}</template>
-              <template v-else><q-spinner size="12px" class="q-mr-xs" />{{ $t('Checking server…') }}</template>
-            </template>
-            <template v-if="lnAddressRowState === 'set'" #right>
-              <q-btn
-                flat round dense size="sm"
-                @click.stop="copyToClipboard(activeWalletLightningAddress, $t('Lightning address copied'))"
-              >
-                <Icon icon="tabler:copy" width="16" height="16" />
-              </q-btn>
-            </template>
-          </SettingsRow>
-        </template>
-
-        <!--
-          Wallet-level admin: managing the connected wallets list.
-          Auto-Transfer and Address Book moved up into the Feature
-          Cards row so they read as features rather than wallet
-          config; Backups lives in Security.
-        -->
+      <!-- ─────────────── WALLETS ───────────────
+           Every wallet on this phone, with its logo and balance; a row opens
+           that wallet's own page. The total sits on top, as Manage Wallets
+           used to show it. -->
+      <SettingsSection id="settings-wallets" :title="$t('Wallets')">
         <SettingsRow
-          icon="tabler:wallet"
-          :label="$t('Manage Wallets')"
-          :caption="`${wallets.length} ${wallets.length === 1 ? $t('wallet') : $t('wallets')}`"
-          @click="showWalletsDialog = true"
-        />
-
-        <!--
-          Transaction report. Wallet-level because it reads across the
-          wallets rather than belonging to any one of them, which is also
-          why it sits next to Manage Wallets.
-        -->
-        <SettingsRow
-          icon="tabler:file-text"
-          :label="$t('Transaction report')"
-          :caption="$t('PDF, CSV or XML for your accountant')"
-          @click="showTaxReportSheet = true"
-        />
-      </SettingsSection>
-
-      <!--
-        Feature cards — three value features that were previously
-        plain rows: Auto-Transfer, Address Book, Kiosk. Positioned
-        after the Wallet section (rather than at the very top)
-        because the Quick Toggles already occupy the prime above-
-        the-fold slot; stacking two card rows at the top read as
-        too dense, and putting features here gives them their own
-        breathing room while staying high on the page.
-      -->
-      <SettingsFeatureCards
-        :features="featureCards"
-        @select="onFeatureSelect"
-      />
-
-      <!--
-        Reusable lightning-address dialog. Always mounted (gated by its
-        own v-if) so the trigger row stays simple. Same component used
-        by LNBitsSetupPage during onboarding — the prop contract
-        decouples UI from data, so the caller owns the throwaway
-        provider, existing-addresses list, and persist step.
-      -->
-      <LNBitsLightningAddressDialog
-        v-if="lnAddressPrompt.visible"
-        v-model="lnAddressPrompt.visible"
-        :domain="lnAddressPrompt.domain"
-        :existing-addresses="lnAddressPrompt.existingAddresses"
-        :default-username="lnAddressPrompt.defaultUsername"
-        :create-address="lnAddressPrompt.createAddress"
-        @confirm="onLightningAddressConfirm"
-        @skip="onLightningAddressSkip"
-      />
-
-      <!-- Breez-engine Spark Lightning address: claim / copy / remove -->
-      <SparkLightningAddressSheet
-        v-if="activeWalletId"
-        v-model="showSparkLnAddressSheet"
-        :wallet-id="activeWalletId"
-      />
-
-      <!-- ─────────────── PREFERENCES ───────────────
-           Theme / Display Currency / App Lock live in Quick Toggles at
-           the top of the page: binary controls that don't need a full
-           row. Here are the pickers that need a dialog (Currency,
-           Language) plus the two on/off rows too rarely flipped to earn
-           a quick toggle (Amount format, Screen Privacy). -->
-      <SettingsSection :title="$t('Preferences')">
-        <SettingsRow
-          icon="tabler:currency-dollar"
-          :label="$t('Currency')"
-          :inline-value="preferredFiatCurrency"
-          @click="openCurrencyDialog"
-        />
-        <SettingsRow
-          icon="tabler:language"
-          :label="$t('Language')"
-          :inline-value="getCurrentLanguageLabel()"
-          @click="showLanguageDialog = true"
-        />
-        <!--
-          Amount format — moved down from Quick Toggles. Almost no
-          mainstream user has a reason to flip this (it controls
-          ₿ vs sats writing convention), so its old home as a
-          top-of-page quick pill was prime real estate wasted. Now
-          a regular row with a plain-language caption so a curious
-          user can still find and understand it.
-        -->
-        <SettingsRow
-          icon="tabler:hash"
-          :label="$t('Amount Display Format')"
-          :caption="useBip177Format ? $t('Show amounts as ₿ 1,234') : $t('Show amounts as 1,234 sats')"
+          v-if="wallets.length > 1"
+          class="wallets-total-row"
+          :label="$t('Total')"
+          :caption="walletsOnlineSummary"
           :interactive="false"
+          data-audit="settings-wallets-total"
         >
           <template #right>
-            <q-toggle
-              :model-value="useBip177Format"
-              @update:model-value="updateAmountFormat"
-              :color="$q.dark.isActive ? 'brand-green' : 'brand-green-dark'"
-            />
+            <span class="wallet-row-amount wallet-row-amount--total">
+              <!-- Every configured wallet counts; a total missing a wallet's
+                   figure reads "at least" and is dimmed (same as the switcher).
+                   Until the first figure is in, the wallet rows' placeholder. -->
+              <span v-if="!walletStore.totalBalanceInfo.known" v-balance-updating="walletStore.totalBalanceInfo.refreshing" class="balance-placeholder" role="img" :aria-label="$t('Balance not loaded yet')" />
+              <template v-else>
+                <HiddenAmount v-balance-updating="walletStore.totalBalanceInfo.refreshing" :class="{ 'balance-stale': walletStore.totalBalanceInfo.outdated }">{{ walletStore.totalBalanceInfo.complete ? '' : '≥ ' }}{{ formatBalance(totalBalance) }}</HiddenAmount>
+                <HiddenAmount v-if="walletStore.fiatValueOf(totalBalance)" class="wallet-row-fiat" :class="{ 'balance-stale': walletStore.totalBalanceInfo.outdated }">{{ walletStore.totalBalanceInfo.complete ? '' : '≥ ' }}{{ walletStore.fiatValueOf(totalBalance) }}</HiddenAmount>
+              </template>
+            </span>
           </template>
         </SettingsRow>
 
+        <SettingsRow
+          v-for="wallet in sortedWallets"
+          :key="wallet.id"
+          class="wallet-list-row"
+          tiled
+          :label="wallet.name"
+          :data-wallet-id="wallet.id"
+          @click="openWalletDetail(wallet.id)"
+        >
+          <template #icon>
+            <WalletLogoTile :type="wallet.type" :size="30" />
+          </template>
+          <template #caption>
+            {{ walletRowKind(wallet) }}
+            <!-- Sending from it is off until its exit is done: said before anything else about it. -->
+            <span v-if="walletStore.exitingWalletIds.includes(wallet.id)" class="wallet-row-state wallet-row-state--off"> · {{ $t('Emergency exit running') }}</span>
+            <span v-else-if="wallet.id === activeWalletId" class="wallet-row-state wallet-row-state--active"> · {{ $t('Active') }}</span>
+            <!-- What it received since the user last looked at it (stores/unseenReceipts). -->
+            <span v-else-if="unseenReceipts.forWallet(wallet.id)" class="wallet-row-state wallet-row-state--unseen"> · <span class="sr-only">{{ $t('Received since you last looked') }}</span> <HiddenAmount>+ {{ formatBalance(unseenReceipts.forWallet(wallet.id).sats) }}</HiddenAmount></span>
+            <span v-else-if="walletStore.connectionEnded[wallet.id]" class="wallet-row-state wallet-row-state--off"> · {{ $t('Connection ended') }}</span>
+            <!-- The wallet page's own test (isWalletLive), so the row, the total and the page agree. -->
+            <span v-else-if="!isWalletLive(wallet)" class="wallet-row-state wallet-row-state--off"> · {{ $t('Offline') }}</span>
+          </template>
+          <template #right>
+            <span class="wallet-row-amount">
+              <!-- Same rule as the home switcher: a placeholder until the first
+                   figure, dimmed only when known to be out of date. -->
+              <span v-if="!walletStore.getDisplayBalance(wallet.id).known" v-balance-updating="walletStore.getDisplayBalance(wallet.id).refreshing" class="balance-placeholder" role="img" :aria-label="$t('Balance not loaded yet')" />
+              <HiddenAmount v-else :class="{ 'balance-stale': walletStore.getDisplayBalance(wallet.id).outdated }">{{ walletBalanceText(wallet.id) }}</HiddenAmount>
+            </span>
+            <Icon icon="tabler:chevron-right" width="16" height="16" class="settings-row-chevron" />
+          </template>
+        </SettingsRow>
+
+        <!-- A restore keeps finding the phrase's other wallets for a while. -->
+        <SettingsRow
+          v-if="walletStore.sparkDiscoveryRunning"
+          :label="$t('Looking for more wallets from your recovery phrase')"
+          :interactive="false"
+          role="status"
+        >
+          <template #icon><q-spinner size="18px" :aria-hidden="true" /></template>
+        </SettingsRow>
+
+        <SettingsRow accent :label="$t('Add wallet')" data-audit="settings-add-wallet" @click="showAddWalletDialog = true" />
+        <template #footer>
+          {{ $t('Spark and Arkade wallets live on this phone, and their recovery words bring them back. NWC and LNbits wallets are connected: they live with their provider.') }}
+        </template>
+      </SettingsSection>
+
+      <!-- Wallets an earlier version kept on another recovery phrase:
+           off the list (one phrase per device), never out of reach. -->
+      <SettingsSection v-if="setAsideWallets.length" :title="$t('Other recovery phrase')">
+        <SettingsRow
+          v-for="entry in setAsideWallets"
+          :key="entry.id"
+          :label="entry.name || $t('Wallet')"
+          :inline-value="$t('Show recovery phrase')"
+          @click="openSeedPhraseDialog('view', entry.id)"
+        />
+        <template #footer>
+          {{ $t('These wallets use a different recovery phrase than this phone. Write their words down to keep their money: they open the wallet in any Spark wallet app.') }}
+        </template>
+      </SettingsSection>
+
+      <!-- ─────────────── WHAT BUHOGO DOES FOR YOU ───────────────
+           The two features that work across the wallets, each a door to
+           its own page (issue #449). -->
+      <SettingsSection>
+        <SettingsRow
+          icon="tabler:arrow-autofit-right"
+          :tile="TILE.green"
+          :label="$t('Auto-Transfer')"
+          :inline-value="autoTransferMeta"
+          data-audit="settings-auto-transfer-row"
+          @click="$router.push('/auto-transfer')"
+        />
+        <SettingsRow
+          icon="tabler:cash-register"
+          :tile="TILE.ink"
+          :label="$t('kiosk.kioskMode')"
+          :inline-value="walletStore.kioskEnabled ? $t('On') : $t('Off')"
+          data-audit="settings-kiosk-row"
+          @click="$router.push('/kiosk-mode')"
+        />
+        <template #footer>
+          {{ $t('Auto-Transfer moves money to another wallet or an address once a wallet holds more than you choose. Kiosk Mode turns this phone into a register for your shop.') }}
+        </template>
+      </SettingsSection>
+
+      <!-- ─────────────── THIS PHONE ───────────────
+           What reaches you, and what keeps others out. -->
+      <SettingsSection>
         <!--
-          Payment notifications. A full peer of the setup wizard's slide, not a
-          read-out of it: someone who tapped "Not now" there turns them on
-          here, and the system dialog is raised from this row. The switch shows
-          `canNotify` (our switch AND the OS permission), so a permission
-          revoked in system settings reads as OFF without destroying the
-          user's own choice. After an OS-level denial Android never asks again,
-          so the caption says where to go instead of leaving a dead toggle.
+          Notifications: one row, the details in a sheet (master switch, then
+          one switch per kind). The value says what is in effect, so a
+          permission revoked in system settings reads as Blocked or Off
+          without destroying the user's own choices.
         -->
         <SettingsRow
           v-if="notificationsStore.supported"
           icon="tabler:bell"
-          :label="$t('Payment notifications')"
-          :caption="notificationsCaption"
-          :interactive="false"
-        >
-          <template #right>
-            <q-toggle
-              :model-value="notificationsStore.canNotify"
-              @update:model-value="toggleNotifications"
-              :color="$q.dark.isActive ? 'brand-green' : 'brand-green-dark'"
-            />
-          </template>
-        </SettingsRow>
-
+          :tile="TILE.red"
+          :label="$t('Notifications')"
+          :inline-value="notificationsSummary"
+          @click="showNotificationsSheet = true"
+        />
+        <SettingsRow
+          icon="tabler:lock"
+          :tile="TILE.slate"
+          :label="$t('Wallet protection')"
+          :inline-value="$t(protectionLabel(walletStore.walletProtection))"
+          data-audit="settings-protection"
+          @click="openProtection"
+        />
         <!--
           Screen Privacy — Android FLAG_SECURE.
           On native: toggle mirrors the canonical persisted value
@@ -328,541 +161,301 @@
           applies the flag in a single round-trip.
           On web / PWA: the toggle is rendered (so users discover
           the feature) but always shows OFF and any attempt to
-          enable opens the "Get the Android app" dialog. The OS
-          doesn't expose screen-capture blocking to browsers, so
-          honestly surfacing that is the only correct UX.
+          enable opens the "Get the Android app" dialog.
+          In the iOS app: hidden, there is no native implementation.
         -->
         <SettingsRow
-          icon="tabler:shield-lock"
+          v-if="showScreenPrivacyRow"
+          icon="tabler:eye-off"
+          :tile="TILE.teal"
           :label="$t('Screen Privacy')"
-          :caption="$t('Block screenshots, screen recordings, and previews in the app switcher.')"
           :interactive="false"
         >
           <template #right>
             <q-toggle
               :model-value="screenPrivacySupported ? walletStore.privacyScreenEnabled : false"
+              :aria-label="$t('Screen Privacy')"
               @update:model-value="togglePrivacyScreen"
               :color="$q.dark.isActive ? 'brand-green' : 'brand-green-dark'"
             />
           </template>
         </SettingsRow>
+        <template #footer>
+          {{ $t('Use your phone lock or a private BuhoGO PIN.') }}
+          <template v-if="showScreenPrivacyRow">{{ $t('Screen Privacy blocks screenshots, recordings and previews.') }}</template>
+        </template>
       </SettingsSection>
 
-      <!-- ─────────────── KIOSK MODE (config) ───────────────
-           Only renders when Kiosk is enabled. The enable/disable
-           switch lives in the Feature Cards row at the top — the
-           card pulses green when active and tapping it toggles
-           kiosk on or off through the same `handleKioskToggle`
-           pipeline. Once enabled, this section appears below to
-           host the configuration: destination wallet → PIN → tips
-           → round-up → display → activate CTA. -->
-      <SettingsSection
-        v-if="walletStore.kioskEnabled"
-        :title="$t('kiosk.kioskMode')"
-      >
-          <SettingsRow
-            icon="tabler:wallet"
-            :label="$t('kiosk.destinationWallet')"
-            :caption="kioskSelectedWalletName || $t('kiosk.noWalletSelected')"
-            @click="kioskWalletSelection = walletStore.kioskWalletId || ''; showKioskWalletPicker = true"
-          />
-
-          <SettingsRow
-            icon="tabler:lock"
-            :label="$t('kiosk.currentPin') + ': ' + walletStore.kioskPin"
-            :interactive="false"
-          >
-            <template #right>
-              <q-btn flat dense no-caps size="sm" class="inline-link-btn" @click="showKioskChangePinDialog = true">
-                {{ $t('kiosk.changePin') }}
-              </q-btn>
-            </template>
-          </SettingsRow>
-
-          <SettingsRow
-            icon="tabler:heart-handshake"
-            :label="$t('kiosk.enableTips')"
-            :interactive="false"
-          >
-            <template #right>
-              <q-toggle
-                :model-value="walletStore.kioskTipEnabled"
-                :color="$q.dark.isActive ? 'brand-green' : 'brand-green-dark'"
-                @update:model-value="(v) => walletStore.setKioskTipEnabled(v)"
-              />
-            </template>
-          </SettingsRow>
-
-          <!-- Tip percentage inputs — appear only when tips are on,
-               keeping the closed state minimal. Three inputs let the
-               operator preset the common one-tap tip choices. -->
-          <div v-if="walletStore.kioskTipEnabled" class="kiosk-tip-input-row">
-            <q-input
-              v-for="(val, idx) in walletStore.kioskTipValues" :key="'tip-'+idx"
-              :model-value="walletStore.kioskTipValues[idx]"
-              type="number"
-              suffix="%"
-              dense filled
-              :label="$t('kiosk.tipValue') + ' ' + (idx + 1)"
-              :dark="$q.dark.isActive"
-              class="kiosk-tip-input"
-              @update:model-value="(v) => updateKioskTipValue(idx, v)"
-            />
-          </div>
-
-          <SettingsRow
-            icon="tabler:arrow-bar-to-up"
-            :label="$t('kiosk.roundUp')"
-            :caption="$t('kiosk.roundUpDesc')"
-            :interactive="false"
-          >
-            <template #right>
-              <q-toggle
-                :model-value="walletStore.kioskRoundUpEnabled"
-                :color="$q.dark.isActive ? 'brand-green' : 'brand-green-dark'"
-                @update:model-value="(v) => walletStore.setKioskRoundUpEnabled(v)"
-              />
-            </template>
-          </SettingsRow>
-
-          <SettingsRow
-            icon="tabler:currency-bitcoin"
-            :label="$t('kiosk.displayCurrency')"
-            :interactive="false"
-          >
-            <template #right>
-              <q-btn-toggle
-                :model-value="walletStore.kioskDisplayCurrency"
-                dense no-caps unelevated size="sm"
-                class="settings-mini-toggle"
-                :class="$q.dark.isActive ? 'settings-mini-toggle-dark' : 'settings-mini-toggle-light'"
-                :options="[{ label: 'Sats', value: 'sats' }, { label: walletStore.preferredFiatCurrency, value: 'fiat' }]"
-                @update:model-value="(v) => walletStore.setKioskDisplayCurrency(v)"
-              />
-            </template>
-          </SettingsRow>
-
-          <div class="kiosk-activate-row">
-            <q-btn unelevated no-caps
-              class="full-width kiosk-start-btn"
-              :class="$q.dark.isActive ? 'kiosk-start-btn-dark' : 'kiosk-start-btn-light'"
-              :disable="!walletStore.kioskWalletId || kioskActivating"
-              :loading="kioskActivating"
-              @click="handleStartKiosk">
-              {{ $t('kiosk.activateKiosk') }}
-            </q-btn>
-          </div>
-      </SettingsSection>
-
-      <!-- Kiosk PIN Setup Dialog -->
-      <q-dialog v-model="showKioskPinSetupDialog" persistent @hide="resetKioskPinSetup">
-        <div class="kiosk-setup-dialog" :style="{ background: 'var(--bg-card)', color: 'var(--text-primary)' }">
-          <!-- Intro -->
-          <template v-if="kioskPinSetupStep === 'intro'">
-            <!--
-              Animated "scan-to-pay" illustration. Served as a standalone
-              SVG so the browser runs its self-contained CSS animations
-              inside an <img> sandbox. The :key + URL query string change
-              on every entry to the intro step so the browser treats
-              each render as a fresh resource and replays the internal
-              animations from frame 0. See the `watch` block above.
-            -->
-            <div class="kiosk-setup-hero">
-              <img
-                :key="kioskIntroAnimationKey"
-                :src="`/Onboarding wizard spark/scan-to-pay-animated.svg?v=${kioskIntroAnimationKey}`"
-                class="kiosk-setup-illustration"
-                alt=""
-                aria-hidden="true"
-              />
-            </div>
-
-            <h3 class="kiosk-setup-title">{{ $t('kiosk.kioskMode') }}</h3>
-            <p class="kiosk-setup-desc">{{ $t('kiosk.introDesc') }}</p>
-
-            <div class="kiosk-setup-features">
-              <div class="kiosk-setup-feature">
-                <div class="kiosk-feature-icon"><Icon icon="tabler:lock" width="18" height="18" /></div>
-                <span>{{ $t('kiosk.introFeaturePos') }}</span>
-              </div>
-              <div class="kiosk-setup-feature">
-                <div class="kiosk-feature-icon"><Icon icon="tabler:shield-lock" width="18" height="18" /></div>
-                <span>{{ $t('kiosk.introFeatureLock') }}</span>
-              </div>
-              <div class="kiosk-setup-feature">
-                <div class="kiosk-feature-icon"><Icon icon="tabler:password" width="18" height="18" /></div>
-                <span>{{ $t('kiosk.introFeaturePin') }}</span>
-              </div>
-            </div>
-
-            <button class="kiosk-setup-primary" @click="kioskPinSetupStep = 'selectWallet'">
-              {{ $t('kiosk.introContinue') }}
-            </button>
-            <button class="kiosk-setup-secondary" @click="showKioskPinSetupDialog = false">
-              {{ $t('Cancel') }}
-            </button>
-          </template>
-
-          <!-- Select destination wallet -->
-          <template v-else-if="kioskPinSetupStep === 'selectWallet'">
-            <h3 class="kiosk-setup-title">{{ $t('kiosk.selectDestinationTitle') }}</h3>
-            <p class="kiosk-setup-desc">{{ $t('kiosk.selectDestinationDesc') }}</p>
-
-            <div class="kiosk-wallet-list">
-              <p v-if="!kioskEligibleWallets.length" class="kiosk-wallet-empty" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'">
-                {{ $t('Kiosk needs a wallet that can create Lightning invoices. Add a Spark, LNbits or NWC wallet first.') }}
-              </p>
-              <button
-                v-for="w in kioskEligibleWallets" :key="w.id"
-                type="button"
-                class="kiosk-wallet-row"
-                :class="{ 'kiosk-wallet-row-active': kioskWalletSelection === w.id }"
-                @click="kioskWalletSelection = w.id"
-              >
-                <span class="kiosk-wallet-row-radio">
-                  <span v-if="kioskWalletSelection === w.id" class="kiosk-wallet-row-dot" />
-                </span>
-                <span class="kiosk-wallet-row-info">
-                  <span class="kiosk-wallet-row-name">{{ w.name }}</span>
-                  <span class="kiosk-wallet-row-type">{{ getWalletTypeLabel(w) }}</span>
-                </span>
-                <span class="kiosk-wallet-row-icon">
-                  <svg v-if="w.type === 'spark'" width="18" height="17" viewBox="0 0 135 128" fill="none" xmlns="http://www.w3.org/2000/svg" :style="{ color: $q.dark.isActive ? '#fff' : '#1a1a1a' }">
-                    <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z" fill="currentColor"/>
-                  </svg>
-                  <svg v-else-if="w.type === 'nwc'" width="18" height="18" viewBox="0 0 257 256" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M110.938 31.0639C100.704 20.8691 84.0846 20.9782 73.8873 31.2091L7.91341 97.4141C-2.28517 107.646 -2.15541 123.974 8.07554 134.17L116.246 242.34C126.479 252.534 143.066 252.449 153.263 242.218L185.415 210.066C176.038 219.443 168.322 212.701 159.178 203.595L141.244 185.662C127.63 191.051 111.718 188.374 100.688 177.365L87.0221 163.699C86.5623 163.243 86.2075 162.767 85.9582 162.17C85.7089 161.572 85.5803 160.931 85.5797 160.284C85.5792 159.637 85.7067 158.995 85.955 158.398C86.2033 157.8 86.5923 157.293 87.0513 156.837L94.7848 149.103L77.9497 132.268C75.3144 129.638 74.8841 125.391 77.2407 122.522C79.9345 119.228 84.8188 119.053 87.7741 122.002L104.837 139.051L116.394 127.494L99.5187 110.661C96.8822 108.03 96.4531 103.784 98.8298 100.895C99.4602 100.128 100.244 99.5006 101.131 99.0542C102.019 98.6077 102.989 98.3518 103.981 98.3028C104.973 98.2538 105.964 98.4129 106.891 98.7697C107.818 99.1266 108.66 99.6733 109.363 100.375L126.495 117.393L133.755 110.132C134.211 109.673 134.66 109.259 135.258 109.01C135.855 108.761 136.496 108.632 137.144 108.632C137.791 108.631 138.432 108.758 139.03 109.006C139.628 109.254 140.171 109.618 140.628 110.077L154.316 123.738C165.208 134.609 168.056 150.431 162.964 163.943L180.901 181.88C190.045 190.985 197.696 197.785 207.074 188.408L247.645 147.836C237.893 157.588 229.881 150.075 220.244 140.446L110.938 31.0639Z" fill="url(#nwc_kiosk_setup_grad)"/>
-                    <path d="M187.641 13.0273L153.153 47.4873L229.781 124.116C237.116 131.419 243.491 137.239 250.565 134.417C254.654 132.787 257.461 128.351 255.894 124.238C219.227 28.0253 219.212 28.0238 214.348 17.507C209.484 6.99014 195.804 4.76016 187.641 13.0273Z" fill="#897FFF"/>
-                    <defs><linearGradient id="nwc_kiosk_setup_grad" x1="123.989" y1="10.4384" x2="123.989" y2="249.939" gradientUnits="userSpaceOnUse"><stop stop-color="#FFCA4A"/><stop offset="1" stop-color="#F7931A"/></linearGradient></defs>
-                  </svg>
-                  <svg v-else-if="w.type === 'lnbits'" width="13" height="18" viewBox="0 0 502 902" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M158.566 493.857L1 901L450.49 355.202H264.831L501.791 1H187.881L36.4218 493.857H158.566Z" fill="#FF1FE1"/>
-                  </svg>
-                  <ArkadeLogo v-else-if="w.type === 'arkade'" variant="mark" :size="18" />
-                  <Icon v-else icon="tabler:wallet" width="18" height="18" />
-                </span>
-              </button>
-            </div>
-
-            <button class="kiosk-setup-primary"
-              :disabled="!kioskWalletSelection"
-              :style="!kioskWalletSelection ? { opacity: 0.5, cursor: 'not-allowed' } : null"
-              @click="advanceFromKioskWalletSelect">
-              {{ $t('kiosk.introNext') }}
-            </button>
-            <button class="kiosk-setup-secondary" @click="kioskPinSetupStep = 'intro'">
-              {{ $t('Back') }}
-            </button>
-          </template>
-
-          <!-- Enter PIN -->
-          <template v-else-if="kioskPinSetupStep === 'enter'">
-            <KioskPinPad ref="kioskSetupPinPadRef" :title="$t('kiosk.setupPin')" :error-message="kioskPinError"
-              @complete="handleKioskPinSetupComplete" />
-            <button class="kiosk-setup-secondary" @click="kioskPinSetupStep = 'selectWallet'; kioskPinError = ''">
-              {{ $t('Back') }}
-            </button>
-          </template>
-
-          <!-- Confirm PIN -->
-          <template v-else-if="kioskPinSetupStep === 'confirm'">
-            <KioskPinPad ref="kioskSetupPinPadRef" :title="$t('kiosk.confirmPin')" :error-message="kioskPinError"
-              @complete="handleKioskPinSetupComplete" />
-            <button class="kiosk-setup-secondary"
-              @click="kioskPinSetupStep = 'enter'; kioskPinError = ''; $refs.kioskSetupPinPadRef?.reset()">
-              {{ $t('Back') }}
-            </button>
-          </template>
-        </div>
-      </q-dialog>
-
-      <!-- Kiosk Change PIN Dialog -->
-      <q-dialog v-model="showKioskChangePinDialog" persistent @hide="resetKioskChangePin">
-        <q-card style="min-width: 320px; max-width: 360px; border-radius: 20px;"
-          :class="$q.dark.isActive ? 'bg-dark text-white' : ''">
-          <q-card-section class="text-center">
-            <div class="text-subtitle1 text-weight-bold q-mb-md">
-              {{ kioskChangePinStep === 'verify' ? $t('kiosk.enterCurrentPin') : (kioskChangePinStep === 'enter' ? $t('kiosk.enterNewPin') : $t('kiosk.confirmNewPin')) }}
-            </div>
-            <KioskPinPad ref="kioskChangePinPadRef" title="" :error-message="kioskChangePinError"
-              @complete="handleKioskChangePinComplete" />
-            <q-btn flat no-caps color="grey" class="q-mt-sm"
-              @click="showKioskChangePinDialog = false">
-              {{ $t('Cancel') }}
-            </q-btn>
-          </q-card-section>
-        </q-card>
-      </q-dialog>
-
-      <!-- Kiosk Disable Dialog -->
-      <q-dialog v-model="showKioskDisableDialog" persistent @hide="resetKioskDisable">
-        <q-card style="min-width: 320px; max-width: 360px; border-radius: 20px;"
-          :class="$q.dark.isActive ? 'bg-dark text-white' : ''">
-          <q-card-section class="text-center">
-            <q-icon name="lock_open" size="32px" color="orange" class="q-mb-md" />
-            <div class="text-subtitle1 text-weight-bold q-mb-sm">{{ $t('kiosk.disableKiosk') }}</div>
-            <p class="text-body2 q-mb-md" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'">
-              {{ $t('kiosk.enterPinToDisable') }}
-            </p>
-            <KioskPinPad ref="kioskDisablePinPadRef" title="" :error-message="kioskDisableError"
-              @complete="handleKioskDisablePin" />
-            <q-btn flat no-caps color="grey" class="q-mt-sm"
-              @click="showKioskDisableDialog = false">
-              {{ $t('Cancel') }}
-            </q-btn>
-          </q-card-section>
-        </q-card>
-      </q-dialog>
-
-      <!-- Kiosk Wallet Picker Dialog -->
-      <q-dialog v-model="showKioskWalletPicker">
-        <q-card style="min-width: 320px; max-width: 380px; border-radius: 20px;"
-          :class="$q.dark.isActive ? 'bg-dark text-white' : ''">
-          <q-card-section>
-            <div class="text-subtitle1 text-weight-bold q-mb-md text-center">
-              {{ $t('kiosk.selectWallet') }}
-            </div>
-            <q-list>
-              <q-item v-for="w in kioskEligibleWallets" :key="w.id" clickable v-ripple
-                @click="kioskWalletSelection = w.id">
-                <q-item-section side>
-                  <q-radio :model-value="kioskWalletSelection" :val="w.id"
-                    :color="$q.dark.isActive ? 'brand-green' : 'brand-green-dark'"
-                    @update:model-value="kioskWalletSelection = $event" />
-                </q-item-section>
-                <q-item-section>
-                  <q-item-label>{{ w.name }}</q-item-label>
-                  <q-item-label caption>{{ getWalletTypeLabel(w) }}</q-item-label>
-                </q-item-section>
-                <q-item-section side>
-                  <!-- Spark -->
-                  <svg v-if="w.type === 'spark'" width="20" height="19" viewBox="0 0 135 128" fill="none" xmlns="http://www.w3.org/2000/svg" :style="{ color: $q.dark.isActive ? '#fff' : '#1a1a1a' }">
-                    <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z" fill="currentColor"/>
-                  </svg>
-                  <!-- NWC -->
-                  <svg v-else-if="w.type === 'nwc'" width="20" height="20" viewBox="0 0 257 256" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M110.938 31.0639C100.704 20.8691 84.0846 20.9782 73.8873 31.2091L7.91341 97.4141C-2.28517 107.646 -2.15541 123.974 8.07554 134.17L116.246 242.34C126.479 252.534 143.066 252.449 153.263 242.218L185.415 210.066C176.038 219.443 168.322 212.701 159.178 203.595L141.244 185.662C127.63 191.051 111.718 188.374 100.688 177.365L87.0221 163.699C86.5623 163.243 86.2075 162.767 85.9582 162.17C85.7089 161.572 85.5803 160.931 85.5797 160.284C85.5792 159.637 85.7067 158.995 85.955 158.398C86.2033 157.8 86.5923 157.293 87.0513 156.837L94.7848 149.103L77.9497 132.268C75.3144 129.638 74.8841 125.391 77.2407 122.522C79.9345 119.228 84.8188 119.053 87.7741 122.002L104.837 139.051L116.394 127.494L99.5187 110.661C96.8822 108.03 96.4531 103.784 98.8298 100.895C99.4602 100.128 100.244 99.5006 101.131 99.0542C102.019 98.6077 102.989 98.3518 103.981 98.3028C104.973 98.2538 105.964 98.4129 106.891 98.7697C107.818 99.1266 108.66 99.6733 109.363 100.375L126.495 117.393L133.755 110.132C134.211 109.673 134.66 109.259 135.258 109.01C135.855 108.761 136.496 108.632 137.144 108.632C137.791 108.631 138.432 108.758 139.03 109.006C139.628 109.254 140.171 109.618 140.628 110.077L154.316 123.738C165.208 134.609 168.056 150.431 162.964 163.943L180.901 181.88C190.045 190.985 197.696 197.785 207.074 188.408L247.645 147.836C237.893 157.588 229.881 150.075 220.244 140.446L110.938 31.0639Z" fill="url(#nwc_kiosk_grad)"/>
-                    <path d="M187.641 13.0273L153.153 47.4873L229.781 124.116C237.116 131.419 243.491 137.239 250.565 134.417C254.654 132.787 257.461 128.351 255.894 124.238C219.227 28.0253 219.212 28.0238 214.348 17.507C209.484 6.99014 195.804 4.76016 187.641 13.0273Z" fill="#897FFF"/>
-                    <defs><linearGradient id="nwc_kiosk_grad" x1="123.989" y1="10.4384" x2="123.989" y2="249.939" gradientUnits="userSpaceOnUse"><stop stop-color="#FFCA4A"/><stop offset="1" stop-color="#F7931A"/></linearGradient></defs>
-                  </svg>
-                  <!-- LNbits -->
-                  <svg v-else-if="w.type === 'lnbits'" width="14" height="20" viewBox="0 0 502 902" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M158.566 493.857L1 901L450.49 355.202H264.831L501.791 1H187.881L36.4218 493.857H158.566Z" fill="#FF1FE1"/>
-                  </svg>
-                  <!-- Arkade -->
-                  <ArkadeLogo v-else-if="w.type === 'arkade'" variant="mark" :size="20" />
-                  <!-- Fallback -->
-                  <Icon v-else icon="tabler:wallet" width="20" height="20" :class="$q.dark.isActive ? 'chevron-dark' : 'chevron-light'" />
-                </q-item-section>
-              </q-item>
-            </q-list>
-          </q-card-section>
-          <q-card-actions align="right">
-            <q-btn flat no-caps :label="$t('Cancel')" color="grey" @click="showKioskWalletPicker = false" />
-            <q-btn flat no-caps :label="$t('Confirm')"
+      <!-- ─────────────── HOW BUHOGO LOOKS AND FEELS ─────────────── -->
+      <SettingsSection>
+        <!-- Theme, main unit, hidden balances and amount format: one page. -->
+        <SettingsRow
+          icon="tabler:typography"
+          :tile="TILE.indigo"
+          :label="$t('Display')"
+          :inline-value="$q.dark.isActive ? $t('Dark') : $t('Light')"
+          data-audit="settings-display-row"
+          @click="showDisplaySheet = true"
+        />
+        <SettingsRow
+          icon="tabler:world"
+          :tile="TILE.blue"
+          :label="$t('Language')"
+          :inline-value="getCurrentLanguageLabel()"
+          @click="showLanguageDialog = true"
+        />
+        <SettingsRow
+          icon="tabler:coins"
+          :tile="TILE.amber"
+          :label="$t('Currency')"
+          :inline-value="preferredFiatCurrency"
+          @click="openCurrencyDialog"
+        />
+        <!--
+          Haptics: on by default, in the app only (a browser cannot play
+          them). Off silences every haptic in the app; the phone's own
+          vibration setting still applies on top. On the web the toggle
+          stays off and switching it on opens the Get-the-App dialog, like
+          Screen Privacy.
+        -->
+        <SettingsRow
+          icon="tabler:device-mobile-vibration"
+          :tile="TILE.plum"
+          :label="$t('Haptics')"
+          :interactive="false"
+        >
+          <template #right>
+            <q-toggle
+              :model-value="hapticsSupported && hapticsOn"
+              :aria-label="$t('Haptics')"
+              @update:model-value="updateHaptics"
               :color="$q.dark.isActive ? 'brand-green' : 'brand-green-dark'"
-              :disable="!kioskWalletSelection"
-              @click="confirmKioskWalletSelection" />
-          </q-card-actions>
-        </q-card>
-      </q-dialog>
+            />
+          </template>
+        </SettingsRow>
+        <!-- Android offers pin requests. iOS presents the native setup guide. -->
+        <SettingsRow
+          v-if="showQuickAccessRow"
+          icon="tabler:layout-grid-add"
+          :tile="TILE.steel"
+          :label="$t('Quick access')"
+          @click="openQuickAccess"
+        />
+        <template #footer>
+          {{ $t('Haptics let you feel a tap for payments, errors and other key moments.') }}
+          <template v-if="showQuickAccessRow">{{ $t('Quick access opens Scan QR, Send, Receive or Contacts in one tap.') }}</template>
+        </template>
+      </SettingsSection>
 
-      <!-- The Onboarding Guide lives on the About page now, next to the
-           project's story, so Settings stays pure configuration. -->
+      <!-- ─────────────── PAYMENTS AND RECORDS ─────────────── -->
+      <SettingsSection>
+        <SettingsRow
+          icon="tabler:credit-card-pay"
+          :tile="TILE.green"
+          :label="$t('Default wallet')"
+          :inline-value="paymentWalletLabel"
+          data-audit="settings-payment-wallet"
+          @click="showPaymentWalletSheet = true"
+        />
+        <!-- Transaction report: reads across the wallets rather than
+             belonging to any one of them. -->
+        <SettingsRow
+          icon="tabler:file-text"
+          :tile="TILE.gray"
+          :label="$t('Transaction report')"
+          @click="showTaxReportSheet = true"
+        />
+        <template #footer>
+          {{ $t('Payments to your contacts start from the default wallet. The transaction report is a PDF, CSV or XML file for your accountant.') }}
+        </template>
+      </SettingsSection>
+
+      <SettingsSection v-if="!walletStore.isKioskRestricted">
+        <SettingsRow
+          icon="tabler:lifebuoy"
+          :tile="TILE.gray"
+          :label="$t('Report a problem')"
+          data-audit="settings-support-log"
+          @click="showSupportLog = true"
+        />
+        <template #footer>{{ $t('When something goes wrong, you can send us what happened.') }}</template>
+      </SettingsSection>
 
       <!-- ─────────────── ADVANCED ───────────────
-           Collapsed by default. Power-user toggles that the
-           typical user never needs to touch (exchange-rate source,
-           auto-add Bitcoin deposits). Positioned after the
-           mainstream surfaces — wallet, preferences, kiosk — so
-           anyone hunting for advanced controls is happy to scroll
-           the extra row. -->
-      <SettingsSection
-        id="settings-advanced"
-        :title="$t('Advanced')"
-        collapsible
-        :default-expanded="$route.query.section === 'advanced'"
-      >
+           Exchange rates, the business check and removing wallets, on their
+           own page so reaching them is already deliberate. -->
+      <SettingsSection>
         <SettingsRow
-          v-if="walletStore.sparkWallets.length"
-          icon="tabler:fire-extinguisher"
-          :label="$t('Emergency exit kit')"
-          :caption="$t('Move this wallet\'s money to plain Bitcoin without Spark\'s help.')"
-          @click="showKitSheet = true"
-        />
-        <SettingsRow
-          icon="tabler:chart-line"
-          :label="$t('Exchange Rate Source')"
-          :caption="mempoolSourceLabel"
-          @click="showMempoolDialog = true"
-        />
-
-        <!-- Auto-add Bitcoin deposits — only relevant for Spark
-             wallets (the only type with a static deposit address).
-             Default-on covers the typical user; only people who
-             want manual control over each on-chain claim need to
-             find this toggle, and Advanced is the right home. -->
-        <SettingsRow
-          v-if="isSparkActiveWallet"
-          icon="tabler:download"
-          :label="$t('Auto-add Bitcoin deposits')"
-          :caption="$t('Add deposits to your balance without an extra step.')"
-          :interactive="false"
-        >
-          <template #right>
-            <q-btn
-              flat
-              round
-              dense
-              size="sm"
-              class="branta-info"
-              :aria-label="$t('About auto-add Bitcoin deposits')"
-              @click="showAutoAddDepositsDialog = true"
-            >
-              <Icon icon="tabler:info-circle" width="18" height="18" />
-            </q-btn>
-            <q-toggle
-              :model-value="bitcoinPrefsStore.autoAddIncomingBitcoin"
-              @update:model-value="bitcoinPrefsStore.setAutoAddIncomingBitcoin"
-              :color="$q.dark.isActive ? 'brand-green' : 'brand-green-dark'"
-            />
-          </template>
-        </SettingsRow>
-
-        <!-- Merchant verification (Branta). When on, BuhoGO checks the
-             payment you are about to send and, for supported businesses,
-             shows the verified merchant name + logo on the confirm sheet.
-             The check runs privately (strict mode, the destination is
-             never sent in the clear) and a no-match simply shows nothing.
-             Default on. The info tooltip explains it in plain language for
-             anyone who wants the detail. -->
-        <SettingsRow
-          icon="tabler:rosette-discount-check"
-          :label="$t('Merchant verification')"
-          :caption="$t('Show a verified name and logo for supported businesses you pay.')"
-          :interactive="false"
-        >
-          <template #right>
-            <q-btn
-              flat
-              round
-              dense
-              size="sm"
-              class="branta-info"
-              :aria-label="$t('About merchant verification')"
-              @click="showMerchantVerifyDialog = true"
-            >
-              <Icon icon="tabler:info-circle" width="18" height="18" />
-            </q-btn>
-            <q-toggle
-              :model-value="bitcoinPrefsStore.brantaVerificationEnabled"
-              @update:model-value="bitcoinPrefsStore.setBrantaVerificationEnabled"
-              :color="$q.dark.isActive ? 'brand-green' : 'brand-green-dark'"
-            />
-          </template>
-        </SettingsRow>
-      </SettingsSection>
-
-      <!-- ─────────────── DANGER ZONE ───────────────
-           Collapsed by default. Lives at the very bottom of the
-           page so reaching it is already deliberate (scroll past
-           everything else), and the chevron toggle adds one more
-           tap before destructive actions become visible. -->
-      <SettingsSection
-        :title="$t('Danger Zone')"
-        collapsible
-        :default-expanded="false"
-      >
-        <SettingsRow
-          v-if="hasSparkWallet"
-          destructive
-          :label="$t('Delete Spark Wallets')"
-          @click="confirmDeleteSparkWallet"
-        />
-        <SettingsRow
-          v-if="hasArkadeWallet"
-          destructive
-          :label="$t('Delete Arkade Wallet')"
-          @click="confirmDeleteArkadeWallet"
-        />
-        <SettingsRow
-          v-if="hasNwcWallets"
-          destructive
-          :label="$t('Remove NWC Connections')"
-          @click="confirmDisconnectNwc"
-        />
-        <SettingsRow
-          v-if="hasLnbitsWallets"
-          destructive
-          :label="$t('Remove LNbits Connections')"
-          @click="confirmDisconnectLNBits"
+          icon="tabler:adjustments-horizontal"
+          :tile="TILE.gray"
+          :label="$t('Advanced')"
+          data-audit="settings-advanced-row"
+          @click="showAdvancedSheet = true"
         />
       </SettingsSection>
 
-      <!-- About lives behind its own door in the home menu now; Settings
-           stays pure configuration. -->
+      <!--
+        The LNbits wallet's Lightning address: the same steps as setup
+        (pick or create, or Pay Links is off), in one form sheet. This
+        page owns the provider, the existing-address list and the save.
+      -->
+      <LNBitsAddressSheet
+        v-model="lnAddressSheet.visible"
+        :view="lnAddressSheet.view"
+        :server-url="lnAddressSheet.serverUrl"
+        :domain="lnAddressSheet.domain"
+        :existing-addresses="lnAddressSheet.existingAddresses"
+        :default-username="lnAddressSheet.defaultUsername"
+        :create-address="createLnbitsAddress"
+        :check-status="probeLnurlpForSheetWallet"
+        @available="showLnbitsAddressStep"
+        @confirm="onLightningAddressConfirm"
+      />
 
+      <!-- Breez-engine Spark Lightning address: claim / copy / remove -->
+      <SparkLightningAddressSheet
+        v-if="lnAddressWalletId || activeWalletId"
+        v-model="showSparkLnAddressSheet"
+        :wallet-id="lnAddressWalletId || activeWalletId"
+      />
+
+      <NotificationsSheet v-model="showNotificationsSheet" />
+
+      <SupportLogSheet v-model="showSupportLog" />
+
+      <DisplaySheet
+        v-model="showDisplaySheet"
+        :dark="$q.dark.isActive"
+        :main-unit="defaultDisplayCurrency === 'bitcoin' ? 'bitcoin' : 'fiat'"
+        :fiat-code="preferredFiatCurrency"
+        :balance-hidden="walletStore.balanceHidden"
+        :bip177="useBip177Format"
+        @toggle-theme="handleToggleDark"
+        @main-unit="setDisplayCurrency"
+        @toggle-hidden="walletStore.setBalanceHidden()"
+        @amount-format="updateAmountFormat"
+      />
+
+      <!-- Tiles and launcher shortcuts (#445, #446). Also opened by
+           long-pressing a BuhoGO tile: ?section=quick-access. -->
+      <QuickAccessSheet v-if="quickAccessSupported" v-model="showQuickAccessSheet" />
+
+      <!-- One more Spark wallet from the recovery phrase on this device. -->
+      <AddSparkWalletSheet v-model="showAddSparkSheet" @created="onSparkWalletCreated" />
+
+      <!-- Hand a Spark wallet's Lightning address to another Spark wallet. -->
+      <MoveLightningAddressSheet v-model="showMoveAddressSheet" :from-wallet-id="moveAddressWalletId" @moved="onAddressMoved" />
+
+      <!-- "Move funds" before removing a wallet that still holds money. -->
+      <InternalTransferModal
+        v-model="showTransferModal"
+        :from-wallet-id="transferFromWalletId"
+      />
     </div>
 
-    <!-- Danger Confirmation Dialog -->
-    <q-dialog v-model="showDangerConfirmDialog" :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'">
-      <q-card class="danger-confirm-card" :class="$q.dark.isActive ? 'card_dark_style' : 'card_light_style'">
-        <q-card-section class="danger-header">
-          <div class="danger-icon-wrapper">
-            <Icon icon="tabler:alert-triangle" width="32" height="32" class="danger-icon" />
-          </div>
-          <div class="danger-title">{{ dangerConfirmTitle }}</div>
-          <div class="danger-message" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'">
-            {{ dangerConfirmMessage }}
-          </div>
-        </q-card-section>
+    <!-- Advanced: rarely needed, so one row away. Removing every wallet of
+         a kind at once lives here; one wallet leaves from its own page. -->
+    <q-dialog
+      v-model="showAdvancedSheet"
+      position="bottom"
+      transition-show="slide-up"
+      transition-hide="slide-down"
+      :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'"
+    >
+      <q-card class="settings-sheet-card" :class="$q.dark.isActive ? 'card_dark_style' : 'card_light_style'" data-audit="settings-advanced-sheet">
+        <div class="form-sheet-grabber" aria-hidden="true"></div>
+        <header class="form-sheet-header">
+          <span aria-hidden="true"></span>
+          <h2 class="form-sheet-title">{{ $t('Advanced') }}</h2>
+          <button type="button" class="form-sheet-cancel settings-sheet-done" @click="showAdvancedSheet = false">{{ $t('Done') }}</button>
+        </header>
+        <div class="settings-sheet-body">
+          <SettingsSection>
+            <SettingsRow
+              icon="tabler:chart-line"
+              :label="$t('Exchange rates')"
+              :inline-value="mempoolSourceLabel"
+              @click="openExchangeRates"
+            />
+            <template #footer>{{ $t('Where BuhoGO gets Bitcoin prices.') }}</template>
+          </SettingsSection>
 
-        <q-card-section class="danger-content">
-          <div class="confirm-instruction" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'">
-            {{ $t('Type') }} <span class="confirm-phrase">"{{ dangerConfirmPhrase }}"</span> {{ $t('to confirm') }}
-          </div>
+          <!-- The existing device preference, with a short description.
+               No separate payment mode or privacy guarantee is introduced. -->
+          <SettingsSection>
+            <SettingsRow
+              icon="tabler:rosette-discount-check"
+              :label="$t('Business check')"
+              :interactive="false"
+            >
+              <template #right>
+                <q-toggle
+                  :model-value="bitcoinPrefsStore.brantaVerificationEnabled"
+                  @update:model-value="bitcoinPrefsStore.setBrantaVerificationEnabled"
+                  :color="$q.dark.isActive ? 'brand-green' : 'brand-green-dark'"
+                  :aria-label="$t('Business check')"
+                />
+              </template>
+            </SettingsRow>
+            <template #footer>
+              {{ $t("Shows the business behind a payment when a match is available. Checked with Branta.") }}
+              <a href="https://branta.pro" class="settings-footer-link" @click.prevent="openBrantaSite">{{ $t('About Branta') }}</a>
+            </template>
+          </SettingsSection>
+
+          <!-- Every wallet of a kind at once; one wallet leaves from its own
+               page. A row that cannot run yet is muted and says why; tapping
+               it offers the way out. -->
+          <SettingsSection v-if="dangerActions.length" :title="$t('Danger Zone')">
+            <SettingsRow
+              v-for="action in dangerActions"
+              :key="action.key"
+              destructive
+              :quiet="!!action.blockedReason"
+              :label="action.label"
+              :caption="action.blockedReason || action.covers"
+              @click="action.run"
+            />
+            <template #footer>{{ $t('A single wallet can be removed or disconnected on its own page.') }}</template>
+          </SettingsSection>
+        </div>
+      </q-card>
+    </q-dialog>
+
+    <!-- Typed confirmation: only when a recovery phrase leaves this phone
+         (utils/walletRemoval.js). Every other removal is a plain alert. -->
+    <q-dialog v-model="showTypedRemoval" :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'">
+      <q-card v-if="typedRemoval" class="typed-removal-card" :class="$q.dark.isActive ? 'card_dark_style' : 'card_light_style'">
+        <q-card-section class="typed-removal-body">
+          <div class="typed-removal-title">{{ typedRemoval.copy.title }}</div>
+          <div class="typed-removal-message">{{ typedRemoval.copy.message }}</div>
           <q-input
-            v-model="dangerConfirmInput"
+            v-model="typedRemovalInput"
             outlined
             dense
-            class="confirm-input"
+            class="typed-removal-input"
+            :placeholder="$t('Type {phrase}', { phrase: typedRemovalPhrase })"
+            :aria-label="$t('Type {phrase}', { phrase: typedRemovalPhrase })"
             :dark="$q.dark.isActive"
-            @keyup.enter="executeDangerAction"
+            @keyup.enter="confirmTypedRemoval"
           />
         </q-card-section>
-
-        <q-card-actions class="danger-actions">
+        <q-card-actions class="typed-removal-actions">
+          <q-btn flat no-caps :label="$t('Cancel')" v-close-popup class="typed-removal-cancel" />
           <q-btn
             flat
             no-caps
-            :label="$t('Cancel')"
-            v-close-popup
-            class="cancel-btn"
-            :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-6'"
-          />
-          <q-btn
-            unelevated
-            no-caps
-            :label="dangerConfirmButtonText"
-            :disable="dangerConfirmInput !== dangerConfirmPhrase"
-            :loading="isDangerActionLoading"
-            class="danger-action-btn"
-            @click="executeDangerAction"
+            :label="typedRemoval.copy.confirmLabel"
+            :disable="typedRemovalInput !== typedRemovalPhrase"
+            :loading="isRemoving"
+            class="typed-removal-confirm"
+            @click="confirmTypedRemoval"
           />
         </q-card-actions>
       </q-card>
     </q-dialog>
 
     <TaxReportSheet v-model="showTaxReportSheet" />
-
-    <ExitKitSheet
-      v-model="showKitSheet"
-      @how="openKitAction('how')"
-      @cloud="openKitAction('cloud')"
-      @hide="onKitHidden"
-    />
-    <HowExitWorksSheet v-model="showHowExit" />
-    <CloudBackupSheet v-model="showKitCloudBackup" intent="backup" />
 
     <GetAppDialog v-model="showGetAppDialog" :message="getAppDialogMessage" />
 
@@ -1017,7 +610,7 @@
                     {{ currency }}
                   </div>
                   <div class="currency-rate" :class="$q.dark.isActive ? 'table_col_dark' : 'table_col_light'">
-                    {{ getCurrencySymbol(currency) }}1 = {{ formatSats(exchangeRates[currency.toLowerCase()]) }}
+                    {{ fiatUnitRate(currency) }}
                   </div>
                 </div>
               </div>
@@ -1032,238 +625,61 @@
       </q-card>
     </q-dialog>
 
-    <!-- Enhanced Wallets Management Dialog - full-width bottom sheet -->
+    <!-- A wallet's own page, opened from its row in the Wallets group:
+         what it is, its balance, what only this kind of wallet has, its
+         Auto-Transfer rule, and the way it leaves this phone. -->
     <q-dialog
       v-model="showWalletsDialog"
       position="bottom"
       transition-show="slide-up"
       transition-hide="slide-down"
       :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'"
+      @hide="onWalletDetailHidden"
     >
       <q-card class="wallets-dialog-card" :class="$q.dark.isActive ? 'card_dark_style' : 'card_light_style'">
-        <div class="sheet-grabber" aria-hidden="true"><div class="grabber-bar"></div></div>
-        <!-- Fixed Header -->
-        <q-card-section class="dialog-header wallets-dialog-header">
-          <q-btn flat round dense class="glass-back-btn" :aria-label="$t('Back')" v-close-popup>
-            <Icon icon="tabler:chevron-left" width="20" height="20" />
-          </q-btn>
-          <div class="dialog-title" :class="$q.dark.isActive ? 'dialog_title_dark' : 'dialog_title_light'">
-            {{ $t('Manage Wallets') }}
-          </div>
-          <div class="wallets-header-spacer" aria-hidden="true"></div>
-        </q-card-section>
-
-        <!-- Scrollable Content -->
-        <q-card-section class="wallets-dialog-content">
-          <!-- Wallet Statistics -->
-          <div class="wallet-stats" :class="$q.dark.isActive ? 'wallets-group-dark' : 'wallets-group-light'" v-if="wallets.length > 0">
-            <div class="stat-item">
-              <div class="stat-value" :class="$q.dark.isActive ? 'balance_dark' : 'balance_light'">
-                {{ wallets.length }}
-              </div>
-              <div class="stat-label" :class="$q.dark.isActive ? 'sats' : 'sats-light'">
-                {{ $t('Wallets') }}
-              </div>
-            </div>
-            <div class="stat-divider" :class="$q.dark.isActive ? 'divider-dark' : 'divider-light'"></div>
-            <div class="stat-item">
-              <div class="stat-value" :class="$q.dark.isActive ? 'balance_dark' : 'balance_light'">
-                <!-- Every configured wallet counts; a total built on missing
-                     or unverified figures says so instead of looking exact. -->
-                <HiddenAmount :class="{ 'balance-stale': walletStore.totalBalanceInfo.stale || !walletStore.totalBalanceInfo.complete }">{{ walletStore.totalBalanceInfo.complete ? '' : '≥ ' }}{{ formatBalance(totalBalance) }}</HiddenAmount>
-              </div>
-              <div class="stat-label" :class="$q.dark.isActive ? 'sats' : 'sats-light'">
-                {{ !walletStore.totalBalanceInfo.complete ? $t('Total (incomplete)') : (walletStore.totalBalanceInfo.stale ? $t('Total (not current)') : $t('Total')) }}
-              </div>
-            </div>
-            <div class="stat-divider" :class="$q.dark.isActive ? 'divider-dark' : 'divider-light'"></div>
-            <div class="stat-item">
-              <div class="stat-value online-value" :class="$q.dark.isActive ? 'online-dark' : 'online-light'">
-                {{ connectedWallets.length }}/{{ wallets.length }}
-              </div>
-              <div class="stat-label" :class="$q.dark.isActive ? 'sats' : 'sats-light'">
-                {{ $t('Online') }}
-              </div>
-            </div>
-          </div>
-
-          <!-- Scrollable Wallet List -->
-          <div class="wallets-list-container">
-            <div v-if="wallets.length === 0" class="no-wallets">
-              <Icon icon="tabler:wallet" width="48" height="48" class="no-wallets-icon"
-                      :class="$q.dark.isActive ? 'text-grey-6' : 'text-grey-4'" />
-              <div class="no-wallets-text" :class="$q.dark.isActive ? 'view_title_dark' : 'view_title'">
-                {{ $t('No wallets connected yet') }}
-              </div>
-              <div class="no-wallets-hint" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'">
-                {{ $t('Tap "Add Wallet" to get started') }}
-              </div>
-            </div>
-
-            <div class="wallets-list-scroll" :class="$q.dark.isActive ? 'wallets-group-dark' : 'wallets-group-light'">
-              <div
-                v-for="wallet in sortedWallets"
-                :key="wallet.id"
-                class="wallet-card-wrapper"
-              >
-              <div
-                class="wallet-card"
-                :class="{
-                  'wallet-card-disconnected': !connectionStates[wallet.id]?.connected,
-                  'wallet-card-dark': $q.dark.isActive,
-                  'wallet-card-light': !$q.dark.isActive
-                }"
-                @click="openWalletDetail(wallet.id)"
-              >
-                <!-- Wallet Avatar -->
-                <div class="wallet-avatar">
-                  <div class="wallet-avatar-circle wallet-avatar-black">
-                    <WalletBrandMark :type="wallet.type" :size="20" />
-                  </div>
-                  <div
-                    class="wallet-status-dot"
-                    :class="connectionStates[wallet.id]?.connected ? 'status-connected' : 'status-disconnected'"
-                  ></div>
-                </div>
-
-                <!-- Wallet Details: name + one status line. -->
-                <div class="wallet-details">
-                  <div class="wallet-row-name" :class="$q.dark.isActive ? 'row-name-dark' : 'row-name-light'">
-                    {{ wallet.name }}
-                  </div>
-                  <div class="wallet-row-sub" :class="$q.dark.isActive ? 'row-sub-dark' : 'row-sub-light'">
-                    <span>{{ getWalletTypeLabel(wallet) }}</span>
-                    <span v-if="wallet.id === activeWalletId" class="row-sub-active" :class="$q.dark.isActive ? 'sub-active-dark' : 'sub-active-light'"> · {{ $t('Active') }}</span>
-                    <span v-else-if="!connectionStates[wallet.id]?.connected"> · {{ $t('Offline') }}</span>
-                  </div>
-                </div>
-
-                <!-- Trailing value + disclosure -->
-                <div class="wallet-row-value" :class="$q.dark.isActive ? 'row-value-dark' : 'row-value-light'">
-                  <HiddenAmount :class="{ 'balance-stale': walletStore.getDisplayBalance(wallet.id).isCached }">{{ walletBalanceText(wallet.id) }}</HiddenAmount>
-                </div>
-                <Icon icon="tabler:chevron-right" width="16" height="16" class="wallet-row-chevron" />
-              </div>
-
-              </div>
-          </div>
-          </div>
-        </q-card-section>
-
-        <!-- The sheet's one CTA, pinned hard at the bottom edge. -->
-        <q-card-section class="wallets-dialog-footer" :class="$q.dark.isActive ? 'wallets-footer-dark' : 'wallets-footer-light'">
-          <q-btn
-            class="add-wallet-btn"
-            :class="$q.dark.isActive ? 'add-wallet-btn-dark' : 'add-wallet-btn-light'"
-            no-caps
-            unelevated
-            @click="showAddWalletDialog = true"
-          >
-            <Icon icon="tabler:plus" width="20" height="20" class="q-mr-sm" />
-            {{ $t('Add Wallet') }}
-          </q-btn>
-        </q-card-section>
-      </q-card>
-    </q-dialog>
-
-    <!-- Wallet Detail Sheet: everything a row used to cram into icon
-         buttons, behind one tap - identity + rename up top, plainly
-         labeled actions below, the destructive one last and alone. -->
-    <q-dialog
-      v-model="showWalletDetail"
-      position="bottom"
-      transition-show="slide-up"
-      transition-hide="slide-down"
-      :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'"
-    >
-      <q-card v-if="detailWallet" class="wallet-detail-card" :class="$q.dark.isActive ? 'card_dark_style' : 'card_light_style'">
-        <div class="sheet-grabber" aria-hidden="true"><div class="grabber-bar"></div></div>
-        <q-btn
-          flat round dense
-          class="glass-back-btn wallet-detail-back"
-          :aria-label="$t('Back')"
-          @click="showWalletDetail = false"
-        >
-          <Icon icon="tabler:chevron-left" width="20" height="20" />
-        </q-btn>
-
-        <q-card-section class="wallet-detail-hero">
-          <div class="wallet-avatar">
-            <div class="wallet-avatar-circle wallet-avatar-black wallet-detail-avatar">
-              <WalletBrandMark :type="detailWallet.type" :size="26" />
-            </div>
-            <div
-              class="wallet-status-dot"
-              :class="connectionStates[detailWallet.id]?.connected ? 'status-connected' : 'status-disconnected'"
-            ></div>
-          </div>
-
-          <q-input
-            v-model="detailWallet.name"
-            dense
-            borderless
-            :label="$t('Wallet Name')"
-            class="wallet-detail-name"
-            :class="$q.dark.isActive ? 'detail-name-dark' : 'detail-name-light'"
-            input-class="wallet-detail-name-inner"
-          >
-            <template #append>
-              <Icon icon="tabler:edit" width="16" height="16" class="wallet-detail-name-pen" />
-            </template>
-          </q-input>
-
-          <div class="wallet-detail-sub" :class="$q.dark.isActive ? 'row-sub-dark' : 'row-sub-light'">
-            {{ getWalletTypeLabel(detailWallet) }}
-            · {{ connectionStates[detailWallet.id]?.connected ? $t('Online') : $t('Offline') }}
-            <template v-if="detailWallet.id === activeWalletId"> · {{ $t('Active') }}</template>
-          </div>
-
-          <div class="wallet-detail-balance" :class="$q.dark.isActive ? 'balance_dark' : 'balance_light'">
-            <HiddenAmount :class="{ 'balance-stale': walletStore.getDisplayBalance(detailWallet.id).isCached }">{{ walletBalanceText(detailWallet.id) }}</HiddenAmount>
-          </div>
-
-          <div v-if="connectionStates[detailWallet.id]?.error" class="wallet-error-msg">
-            {{ connectionStates[detailWallet.id].error }}
-          </div>
-        </q-card-section>
-
-        <q-card-section class="wallet-detail-actions">
-          <div class="wallet-detail-group" :class="$q.dark.isActive ? 'wallets-group-dark' : 'wallets-group-light'">
-            <button
-              v-if="detailWallet.id !== activeWalletId"
-              type="button"
-              class="wallet-detail-action"
-              :class="$q.dark.isActive ? 'detail-action-dark' : 'detail-action-light'"
-              :disabled="walletSwitching"
-              @click="handleSwitchWallet(detailWallet.id)"
-            >
-              <Icon icon="tabler:circle-check" width="20" height="20" />
-              <span>{{ $t('Use this wallet') }}</span>
-            </button>
-            <button
-              v-if="!connectionStates[detailWallet.id]?.connected && (detailWallet.type !== 'spark' || detailWallet.id === activeWalletId)"
-              type="button"
-              class="wallet-detail-action"
-              :class="$q.dark.isActive ? 'detail-action-dark' : 'detail-action-light'"
-              :disabled="isReconnecting[detailWallet.id]"
-              @click="reconnectWallet(detailWallet.id)"
-            >
-              <Icon icon="tabler:refresh" width="20" height="20" />
-              <span>{{ isReconnecting[detailWallet.id] ? $t('Reconnecting...') : $t('Reconnect') }}</span>
-            </button>
-          </div>
-
-          <div class="wallet-detail-group wallet-detail-danger-group" :class="$q.dark.isActive ? 'wallets-group-dark' : 'wallets-group-light'">
-            <button
-              type="button"
-              class="wallet-detail-action wallet-detail-danger"
-              @click="confirmRemoveWallet(detailWallet.id)"
-            >
-              <Icon icon="tabler:trash" width="20" height="20" />
-              <span>{{ $t('Remove Wallet') }}</span>
-            </button>
-          </div>
-        </q-card-section>
+        <WalletDetailPanel
+          v-if="detailWallet"
+          :key="detailWallet.id"
+          :wallet="detailWallet"
+          :type-label="getWalletTypeLabel(detailWallet)"
+          :balance="walletBalanceText(detailWallet.id)"
+          :balance-known="walletStore.getDisplayBalance(detailWallet.id).known"
+          :balance-outdated="walletStore.getDisplayBalance(detailWallet.id).outdated"
+          :balance-refreshing="walletStore.getDisplayBalance(detailWallet.id).refreshing"
+          :fiat="walletStore.fiatValueOf(walletStore.getDisplayBalance(detailWallet.id).balance)"
+          :active="detailWallet.id === activeWalletId"
+          :connected="isWalletLive(detailWallet)"
+          :switching="walletSwitching"
+          :reconnecting="!!isReconnecting[detailWallet.id]"
+          :connection-error="connectionProblemText(detailWallet)"
+          :connection-ended="!!walletStore.connectionEnded[detailWallet.id]"
+          :rename-wallet="walletStore.updateWalletName"
+          :lightning-address="detailWallet.type === 'spark' ? (walletStore.lightningAddressOf(detailWallet) || '') : ''"
+          :can-move-address="sparkWallets.length > 1"
+          :nwc-limit="walletStore.nwcLimitFor(detailWallet.id)"
+          :nwc-limit-refusal="walletStore.nwcLimitRefusals[detailWallet.id] || null"
+          :nwc-status="walletStore.nwcStatus[detailWallet.id] || ''"
+          @back="closeWalletDetail"
+          @switch="handleSwitchWallet"
+          @reconnect="reconnectWallet"
+          :phrase-backed-up="walletStore.phraseBackedUp(detailWallet.id) === true"
+          :auto-transfer="autoTransferSummary(detailWallet.id)"
+          @auto-transfer="openAutoTransfer"
+          @remove="confirmRemoveWallet"
+          @backup="openPhraseBackup"
+          @copy-address="copyToClipboard($event, $t('Lightning address copied'))"
+          @change-address="openLightningAddressSheet"
+          @move-address="openMoveAddress"
+          :arkade-address="detailWallet.type === 'arkade' ? (arkadeAddressOf(detailWallet) || '') : ''"
+          :lnbits-address="detailWallet.type === 'lnbits' ? lnbitsAddressStateFor(detailWallet) : null"
+          :server-domain="detailWallet.type === 'lnbits' ? lnbitsDomainOf(detailWallet) : ''"
+          :auto-add-deposits="detailWallet.type === 'spark' ? bitcoinPrefsStore.autoAddIncomingBitcoin : null"
+          @copy-arkade="copyArkadeAddress"
+          @share-arkade="shareArkadeAddress"
+          @lnbits-address="openLightningAddressDialog"
+          @auto-add="bitcoinPrefsStore.setAutoAddIncomingBitcoin"
+          @auto-add-info="showAutoAddDepositsDialog = true"
+        />
       </q-card>
     </q-dialog>
 
@@ -1288,7 +704,41 @@
         </q-card-section>
 
         <q-card-section class="dialog-content">
-          <!-- Spark Wallet Options (only if no Spark wallet exists) -->
+          <!-- Spark: create or restore the first wallet; afterwards, more
+               wallets come from the same recovery phrase until the limit. -->
+          <div v-if="hasAnySparkWallet" class="wallet-type-section">
+            <div class="section-label" :class="$q.dark.isActive ? 'table_col_dark' : 'table_col_light'">
+              {{ $t('Self-Custodial Wallet') }}
+            </div>
+            <!-- At the limit the row stays, disabled, and says why. -->
+            <div
+              class="wallet-type-option"
+              :class="[$q.dark.isActive ? 'option-dark' : 'option-light', { 'option-disabled': !walletStore.canAddSparkWallet }]"
+              role="button"
+              :tabindex="walletStore.canAddSparkWallet ? 0 : -1"
+              :aria-disabled="walletStore.canAddSparkWallet ? null : 'true'"
+              data-audit="add-spark-wallet"
+              @click="walletStore.canAddSparkWallet && openAddSparkWallet()"
+              @keydown.enter.prevent="walletStore.canAddSparkWallet && openAddSparkWallet()"
+            >
+              <div class="option-icon spark-option-icon">
+                <WalletBrandMark type="spark" :size="22" color="currentColor" />
+              </div>
+              <div class="option-content">
+                <div class="option-title" :class="$q.dark.isActive ? 'wallet_name_dark' : 'wallet_name_light'">
+                  {{ $t('New Spark wallet') }}
+                </div>
+                <div class="option-subtitle" :class="$q.dark.isActive ? 'table_col_dark' : 'table_col_light'">
+                  {{ walletStore.canAddSparkWallet
+                    ? $t('From your recovery phrase · {count} of {max} left', { count: walletStore.remainingSparkSlots, max: walletStore.maxSparkWallets })
+                    : $t('All {max} Spark wallets are in use', { max: walletStore.maxSparkWallets }) }}
+                </div>
+              </div>
+              <Icon v-if="walletStore.canAddSparkWallet" icon="tabler:chevron-right" width="18" height="18" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'" />
+            </div>
+            <q-separator class="q-my-md" :class="$q.dark.isActive ? 'bg-grey-8' : 'bg-grey-3'"/>
+          </div>
+
           <div v-if="!hasAnySparkWallet" class="wallet-type-section">
             <div class="section-label" :class="$q.dark.isActive ? 'table_col_dark' : 'table_col_light'">
               {{ $t('Self-Custodial Wallet') }}
@@ -1306,7 +756,7 @@
               </div>
               <div class="option-content">
                 <div class="option-title" :class="$q.dark.isActive ? 'wallet_name_dark' : 'wallet_name_light'">
-                  {{ hasAnySparkWallet ? $t('Add Spark Wallet') : $t('Create Spark Wallet') }}
+                  {{ $t('Create Spark Wallet') }}
                 </div>
                 <div class="option-subtitle" :class="$q.dark.isActive ? 'table_col_dark' : 'table_col_light'">
                   {{ $t('Generate a new seed phrase') }}
@@ -1351,7 +801,7 @@
               @click="navigateToCreateArkade"
             >
               <div class="option-icon arkade-option-icon">
-                <ArkadeLogo variant="mark" color="orange" :size="26" />
+                <ArkadeLogo variant="mark" :size="26" />
               </div>
               <div class="option-content">
                 <div class="option-title" :class="$q.dark.isActive ? 'wallet_name_dark' : 'wallet_name_light'">
@@ -1370,7 +820,7 @@
               @click="navigateToRestoreArkade"
             >
               <div class="option-icon arkade-option-icon">
-                <ArkadeLogo variant="mark" color="orange" :size="26" />
+                <ArkadeLogo variant="mark" :size="26" />
               </div>
               <div class="option-content">
                 <div class="option-title" :class="$q.dark.isActive ? 'wallet_name_dark' : 'wallet_name_light'">
@@ -1386,64 +836,33 @@
             <q-separator class="q-my-md" :class="$q.dark.isActive ? 'bg-grey-8' : 'bg-grey-3'"/>
           </div>
 
-          <!-- LNbits Wallet Section -->
-          <div class="wallet-type-section q-mb-md">
-            <div class="section-label" :class="$q.dark.isActive ? 'table_col_dark' : 'table_col_light'">
-              {{ $t('LNbits Wallet') }}
-            </div>
-
-            <div
-              class="wallet-type-option"
-              :class="$q.dark.isActive ? 'option-dark' : 'option-light'"
-              @click="navigateToLNBits"
-            >
-              <div class="option-icon lnbits-option-icon">
-                <svg width="20" height="24" viewBox="0 0 502 902" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M158.566 493.857L1 901L450.49 355.202H264.831L501.791 1H187.881L36.4218 493.857H158.566Z" fill="#FF1FE1"/>
-                </svg>
-              </div>
-              <div class="option-content">
-                <div class="option-title" :class="$q.dark.isActive ? 'wallet_name_dark' : 'wallet_name_light'">
-                  {{ $t('Connect LNbits') }}
-                </div>
-                <div class="option-subtitle" :class="$q.dark.isActive ? 'table_col_dark' : 'table_col_light'">
-                  {{ $t('Link via server URL and API key') }}
-                </div>
-              </div>
-              <Icon icon="tabler:chevron-right" width="18" height="18" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'" />
-            </div>
-
-          </div>
-
-          <!-- NWC Wallet Section -->
+          <!-- Wallets that live elsewhere: one row, and the connect sheet
+               asks which (Alby Hub, Coinos, LNbits, another wallet). Named
+               by what the person does, never by custody: a self-hosted Hub
+               or LNbits node is not custodial. -->
           <div class="wallet-type-section">
             <div class="section-label" :class="$q.dark.isActive ? 'table_col_dark' : 'table_col_light'">
-              {{ $t('Custodial Wallet (NWC)') }}
+              {{ $t('Connect a wallet you already use') }}
             </div>
 
             <div
               class="wallet-type-option"
               :class="$q.dark.isActive ? 'option-dark' : 'option-light'"
-              @click="navigateToNWC"
+              role="button"
+              tabindex="0"
+              data-audit="add-connect-wallet"
+              @click="navigateToConnectWallet"
+              @keydown.enter.prevent="navigateToConnectWallet"
             >
-              <div class="option-icon nwc-option-icon">
-                <svg width="24" height="24" viewBox="0 0 257 256" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M110.938 31.0639C100.704 20.8691 84.0846 20.9782 73.8873 31.2091L7.91341 97.4141C-2.28517 107.646 -2.15541 123.974 8.07554 134.17L116.246 242.34C126.479 252.534 143.066 252.449 153.263 242.218L185.415 210.066C176.038 219.443 168.322 212.701 159.178 203.595L141.244 185.662C127.63 191.051 111.718 188.374 100.688 177.365L87.0221 163.699C86.5623 163.243 86.2075 162.767 85.9582 162.17C85.7089 161.572 85.5803 160.931 85.5797 160.284C85.5792 159.637 85.7067 158.995 85.955 158.398C86.2033 157.8 86.5923 157.293 87.0513 156.837L94.7848 149.103L77.9497 132.268C75.3144 129.638 74.8841 125.391 77.2407 122.522C79.9345 119.228 84.8188 119.053 87.7741 122.002L104.837 139.051L116.394 127.494L99.5187 110.661C96.8822 108.03 96.4531 103.784 98.8298 100.895C99.4602 100.128 100.244 99.5006 101.131 99.0542C102.019 98.6077 102.989 98.3518 103.981 98.3028C104.973 98.2538 105.964 98.4129 106.891 98.7697C107.818 99.1266 108.66 99.6733 109.363 100.375L126.495 117.393L133.755 110.132C134.211 109.673 134.66 109.259 135.258 109.01C135.855 108.761 136.496 108.632 137.144 108.632C137.791 108.631 138.432 108.758 139.03 109.006C139.628 109.254 140.171 109.618 140.628 110.077L154.316 123.738C165.208 134.609 168.056 150.431 162.964 163.943L180.901 181.88C190.045 190.985 197.696 197.785 207.074 188.408L247.645 147.836C237.893 157.588 229.881 150.075 220.244 140.446L110.938 31.0639Z" fill="url(#nwc_add_grad)"/>
-                  <path d="M187.641 13.0273L153.153 47.4873L229.781 124.116C237.116 131.419 243.491 137.239 250.565 134.417C254.654 132.787 257.461 128.351 255.894 124.238C219.227 28.0253 219.212 28.0238 214.348 17.507C209.484 6.99014 195.804 4.76016 187.641 13.0273Z" fill="#897FFF"/>
-                  <defs>
-                    <linearGradient id="nwc_add_grad" x1="123.989" y1="10.4384" x2="123.989" y2="249.939" gradientUnits="userSpaceOnUse">
-                      <stop stop-color="#FFCA4A"/>
-                      <stop offset="1" stop-color="#F7931A"/>
-                    </linearGradient>
-                  </defs>
-                </svg>
+              <div class="option-icon connect-option-icon">
+                <Icon icon="tabler:plug-connected" width="22" height="22" />
               </div>
               <div class="option-content">
                 <div class="option-title" :class="$q.dark.isActive ? 'wallet_name_dark' : 'wallet_name_light'">
-                  {{ $t('Connect NWC Wallet') }}
+                  {{ $t('Connect a wallet') }}
                 </div>
                 <div class="option-subtitle" :class="$q.dark.isActive ? 'table_col_dark' : 'table_col_light'">
-                  {{ $t('Link via Nostr Wallet Connect') }}
+                  {{ $t('Alby Hub, Coinos, LNbits and more') }}
                 </div>
               </div>
               <Icon icon="tabler:chevron-right" width="18" height="18" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'" />
@@ -1453,7 +872,6 @@
       </q-card>
     </q-dialog>
 
-    <!-- Mempool API Dialog -->
     <!-- Auto-add Bitcoin deposits — info popup. Explains, TLDR + friendly, how
          on-chain deposits to a Spark wallet get claimed into the balance. -->
     <q-dialog v-model="showAutoAddDepositsDialog" :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'">
@@ -1501,228 +919,14 @@
       </q-card>
     </q-dialog>
 
-    <!-- Merchant verification (Branta) — info popup. Same shell as the auto-add
-         dialog, finished with a sleek Branta-branded footer line. -->
-    <q-dialog v-model="showMerchantVerifyDialog" :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'">
-      <q-card class="dialog-card info-dialog" :class="$q.dark.isActive ? 'card_dark_style' : 'card_light_style'">
-        <q-card-section class="dialog-header">
-          <div class="dialog-title" :class="$q.dark.isActive ? 'dialog_title_dark' : 'dialog_title_light'">
-            {{ $t('Merchant verification') }}
-          </div>
-          <q-btn
-            flat
-            round
-            dense
-            v-close-popup
-            :class="$q.dark.isActive ? 'close_btn_dark' : 'close_btn_light'"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 20 20" fill="none">
-              <path d="M15 5L5 15M5 5L15 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </q-btn>
-        </q-card-section>
-
-        <q-card-section class="dialog-content">
-          <div class="info-hero">
-            <img
-              src="/Learn and Earn/Question_pictures/connected-world.svg"
-              class="info-hero-img"
-              alt=""
-              aria-hidden="true"
-            />
-          </div>
-
-          <p class="info-text" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'">
-            {{ $t('When you pay a supported business, BuhoGO shows its verified name and logo right on the confirm screen, so you know your money is going to the right place.') }}
-          </p>
-          <p class="info-text" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'">
-            {{ $t('The check runs privately. Your payment destination is never shared, and if there is no match, nothing extra is shown.') }}
-          </p>
-          <p class="info-text info-text--muted" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'">
-            {{ $t('Off: payments are sent without the verification check.') }}
-          </p>
-
-          <!-- Sleek branded bottom line. The official Branta wordmark flips
-               black/white with the theme, so it stays crisp in both modes. -->
-          <div class="branta-footer">
-            <span class="branta-footer-label">{{ $t('Powered by') }}</span>
-            <img
-              :src="$q.dark.isActive ? '/Branta/logo-white-all.svg' : '/Branta/logo-black-all.svg'"
-              alt="Branta"
-              class="branta-footer-logo"
-            />
-          </div>
-        </q-card-section>
-      </q-card>
-    </q-dialog>
-
-    <q-dialog v-model="showMempoolDialog" :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'">
-      <q-card class="dialog-card mempool-dialog" :class="$q.dark.isActive ? 'card_dark_style' : 'card_light_style'">
-        <q-card-section class="dialog-header">
-          <div class="dialog-title" :class="$q.dark.isActive ? 'dialog_title_dark' : 'dialog_title_light'">
-            {{ $t('Exchange rate source') }}
-          </div>
-          <q-btn
-            flat
-            round
-            dense
-            v-close-popup
-            :class="$q.dark.isActive ? 'close_btn_dark' : 'close_btn_light'"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 20 20" fill="none">
-              <path d="M15 5L5 15M5 5L15 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </q-btn>
-        </q-card-section>
-
-        <q-card-section class="dialog-content">
-          <!--
-            Animated building-blocks illustration. Self-contained SVG so
-            the browser runs its CSS animations inside an <img> sandbox.
-            Three layers of "replay on open" defense, because SVG-in-img
-            animation restart is inconsistent across WebViews:
-              1. v-if toggles off-and-on each open → Vue destroys and
-                 recreates the DOM element, guaranteeing a fresh load.
-              2. :key bumps → forces Vue to treat the new element as
-                 brand new even when the subtree isn't otherwise
-                 invalidated.
-              3. ?v= URL cache-bust → forces the browser to treat the
-                 SVG as a new resource with a fresh render context.
-            See the `showMempoolDialog` watcher.
-          -->
-          <div class="mempool-hero">
-            <img
-              v-if="mempoolHeroMounted"
-              :key="mempoolAnimationKey"
-              :src="`/Onboarding wizard spark/building-blocks-animated.svg?v=${mempoolAnimationKey}`"
-              class="mempool-hero-img"
-              alt=""
-              aria-hidden="true"
-            />
-          </div>
-
-          <!-- Plain-language intro. "BuhoGO" is rendered as a brand
-               span so the green accent survives translations. -->
-          <p class="mempool-intro-text" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-7'">
-            <span class="buhogo-brand">BuhoGO</span>
-            {{ $t('uses a public Bitcoin server to show live prices. Pick which one to use.') }}
-          </p>
-
-          <!-- Source picker. Single radio-style list; the custom input
-               appears inline exactly when "Your own server" is selected,
-               so there's no extra click to reveal or hide it. -->
-          <div class="source-list" :class="$q.dark.isActive ? 'source-list-dark' : 'source-list-light'">
-            <!-- Default -->
-            <button
-              type="button"
-              class="source-row"
-              :class="{ 'source-row-selected': mempoolSelectedSource === 'default' }"
-              @click="selectMempoolSource('default')"
-            >
-              <span class="source-radio" aria-hidden="true">
-                <span class="source-radio-dot" />
-              </span>
-              <span class="source-body">
-                <span class="source-head">
-                  <span class="source-name">mempool.space</span>
-                  <span class="source-tag tag-default">{{ $t('Default') }}</span>
-                </span>
-                <span class="source-desc">{{ $t('Works for everyone') }}</span>
-              </span>
-            </button>
-
-            <div class="source-separator" role="presentation"></div>
-
-            <!-- Blocktrainer -->
-            <button
-              type="button"
-              class="source-row"
-              :class="{ 'source-row-selected': mempoolSelectedSource === 'blocktrainer' }"
-              @click="selectMempoolSource('blocktrainer')"
-            >
-              <span class="source-radio" aria-hidden="true">
-                <span class="source-radio-dot" />
-              </span>
-              <span class="source-body">
-                <span class="source-head">
-                  <span class="source-name">Blocktrainer</span>
-                  <span class="source-tag tag-community">{{ $t('Community') }}</span>
-                </span>
-                <span class="source-desc">{{ $t('Community-run, based in Germany') }}</span>
-              </span>
-            </button>
-
-            <div class="source-separator" role="presentation"></div>
-
-            <!-- Your own server (custom) -->
-            <button
-              type="button"
-              class="source-row"
-              :class="{ 'source-row-selected': mempoolSelectedSource === 'custom' }"
-              @click="selectMempoolSource('custom')"
-            >
-              <span class="source-radio" aria-hidden="true">
-                <span class="source-radio-dot" />
-              </span>
-              <span class="source-body">
-                <span class="source-head">
-                  <span class="source-name">{{ $t('Your own server') }}</span>
-                  <span class="source-tag tag-advanced">{{ $t('Advanced') }}</span>
-                </span>
-                <span class="source-desc">{{ $t('Point BuhoGO at a Mempool server you host or trust') }}</span>
-              </span>
-            </button>
-
-            <!-- Inline custom input, part of the same list. Only rendered
-                 when the custom row is the active selection. -->
-            <div v-if="mempoolSelectedSource === 'custom'" class="source-custom">
-              <q-input
-                ref="mempoolCustomInput"
-                v-model="mempoolCustomDraft"
-                :placeholder="$t('https://your-mempool.example.com/api/v1')"
-                class="source-custom-input"
-                :class="$q.dark.isActive ? 'source-custom-input-dark' : 'source-custom-input-light'"
-                borderless
-                input-class="q-px-md source-custom-input-inner"
-                dense
-                clearable
-                autocapitalize="off"
-                autocorrect="off"
-                spellcheck="false"
-                :error="!!customUrlErrorMessage"
-                :error-message="customUrlErrorMessage"
-                hide-bottom-space
-              />
-              <p class="source-custom-help" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'">
-                <Icon icon="tabler:info-circle" width="14" height="14" class="source-custom-help-icon" />
-                {{ $t('Must start with https:// and end with /api/v1') }}
-              </p>
-            </div>
-          </div>
-
-        </q-card-section>
-
-        <q-card-actions align="right" class="dialog-actions">
-          <q-btn
-            flat
-            :label="$t('Use default')"
-            @click="resetMempoolUrl"
-            no-caps
-            :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-6'"
-          />
-          <q-btn
-            flat
-            :label="$t('Save')"
-            @click="saveMempoolUrl"
-            :loading="isTestingUrl"
-            :disable="!isMempoolUrlValid"
-            class="continue-action-btn"
-            :class="$q.dark.isActive ? 'dialog_add_btn_dark' : 'dialog_add_btn_light'"
-            no-caps
-          />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
+    <!-- Where BuhoGO gets Bitcoin prices -->
+    <ExchangeRateSheet
+      v-model="showMempoolDialog"
+      :saved-url="customMempoolUrl"
+      :last-update="ratesLastUpdate"
+      :check-server="checkMempoolServer"
+      @change="onRateServerChange"
+    />
 
     <!-- Spark recovery phrase (unified view + backup flow) -->
     <SparkSeedPhraseDialog
@@ -1732,394 +936,66 @@
       @verified="onSeedPhraseVerified"
     />
 
-    <!-- App Lock enable: explain what happens before the native prompt -->
-    <BiometricEnableDialog
-      v-model="showBiometricEnableDialog"
-      :biometry-type="pendingBiometryType"
-      @confirmed="onBiometricEnableConfirmed"
-    />
-
-
-    <!-- Auto-Transfer Wallet List Dialog -->
-    <q-dialog v-model="showAutoTransferDialog" :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'">
-      <q-card class="wallets-dialog-card" :class="$q.dark.isActive ? 'card_dark_style' : 'card_light_style'">
-        <q-card-section class="dialog-header wallets-dialog-header">
-          <div class="dialog-title" :class="$q.dark.isActive ? 'dialog_title_dark' : 'dialog_title_light'">
-            {{ $t('Auto-Transfer') }}
-          </div>
-          <q-btn flat round dense v-close-popup :class="$q.dark.isActive ? 'close_btn_dark' : 'close_btn_light'">
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 20 20" fill="none">
-              <path d="M15 5L5 15M5 5L15 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </q-btn>
-        </q-card-section>
-
-        <!--
-          One-line explainer right under the title so a first-time
-          user understands what the dialog is for before they see
-          the wallet list. Without this the feature reads as
-          generic "pick a wallet" with no clue what happens after.
-        -->
-        <div class="dialog-explainer" :class="$q.dark.isActive ? 'dialog-explainer-dark' : 'dialog-explainer-light'">
-          {{ $t('Set a sats threshold per wallet. When the wallet hits it, the excess moves to a destination you choose.') }}
-        </div>
-
-        <q-card-section class="wallets-dialog-content">
-          <!-- Empty state -->
-          <div v-if="wallets.length === 0" class="aw-empty-state" :class="$q.dark.isActive ? 'aw-empty-dark' : 'aw-empty-light'">
-            <img
-              src="/Onboarding wizard spark/storyset-transfer-money-bro.svg"
-              class="aw-empty-illustration"
-              alt=""
-              aria-hidden="true"
-            />
-            <div class="aw-empty-text">{{ $t('Connect a wallet to set up automatic transfers') }}</div>
-          </div>
-
-          <!-- Wallet list -->
-          <div v-else class="aw-dialog-list">
-            <div
-              v-for="entry in awWalletEntries"
-              :key="'awd-' + entry.configKey"
-              class="aw-dialog-item"
-              :class="$q.dark.isActive ? 'aw-dialog-item-dark' : 'aw-dialog-item-light'"
-              @click="openAutoWithdrawFromDialog(entry.wallet, entry.configKey, entry.name)"
-            >
-              <div class="aw-wallet-avatar" :class="'aw-avatar-' + (entry.type || 'nwc')">
-                <!-- Spark -->
-                <svg v-if="entry.type === 'spark'" width="16" height="15" viewBox="0 0 135 128" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z" fill="white"/>
-                </svg>
-                <!-- NWC -->
-                <svg v-else-if="entry.type === 'nwc'" width="16" height="16" viewBox="0 0 257 256" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M110.938 31.0639C100.704 20.8691 84.0846 20.9782 73.8873 31.2091L7.91341 97.4141C-2.28517 107.646-2.15541 123.974 8.07554 134.17L116.246 242.34C126.479 252.534 143.066 252.449 153.263 242.218L185.415 210.066C176.038 219.443 168.322 212.701 159.178 203.595L141.244 185.662C127.63 191.051 111.718 188.374 100.688 177.365L87.0221 163.699C86.5623 163.243 86.2075 162.767 85.9582 162.17C85.7089 161.572 85.5803 160.931 85.5797 160.284C85.5792 159.637 85.7067 158.995 85.955 158.398C86.2033 157.8 86.5923 157.293 87.0513 156.837L94.7848 149.103L77.9497 132.268C75.3144 129.638 74.8841 125.391 77.2407 122.522C79.9345 119.228 84.8188 119.053 87.7741 122.002L104.837 139.051L116.394 127.494L99.5187 110.661C96.8822 108.03 96.4531 103.784 98.8298 100.895C99.4602 100.128 100.244 99.5006 101.131 99.0542C102.019 98.6077 102.989 98.3518 103.981 98.3028C104.973 98.2538 105.964 98.4129 106.891 98.7697C107.818 99.1266 108.66 99.6733 109.363 100.375L126.495 117.393L133.755 110.132C134.211 109.673 134.66 109.259 135.258 109.01C135.855 108.761 136.496 108.632 137.144 108.632C137.791 108.631 138.432 108.758 139.03 109.006C139.628 109.254 140.171 109.618 140.628 110.077L154.316 123.738C165.208 134.609 168.056 150.431 162.964 163.943L180.901 181.88C190.045 190.985 197.696 197.785 207.074 188.408L247.645 147.836C237.893 157.588 229.881 150.075 220.244 140.446L110.938 31.0639Z" fill="white"/>
-                  <path d="M187.641 13.0273L153.153 47.4873L229.781 124.116C237.116 131.419 243.491 137.239 250.565 134.417C254.654 132.787 257.461 128.351 255.894 124.238C219.227 28.0253 219.212 28.0238 214.348 17.507C209.484 6.99014 195.804 4.76016 187.641 13.0273Z" fill="white"/>
-                </svg>
-                <!-- LNbits -->
-                <svg v-else-if="entry.type === 'lnbits'" width="14" height="16" viewBox="0 0 502 902" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M158.566 493.857L1 901L450.49 355.202H264.831L501.791 1H187.881L36.4218 493.857H158.566Z" fill="white"/>
-                </svg>
-                <!-- Arkade -->
-                <ArkadeLogo v-else-if="entry.type === 'arkade'" variant="mark" color="orange" :size="16" />
-                <Icon v-else icon="tabler:wallet" width="16" height="16" style="color: white;" />
-              </div>
-              <div class="aw-dialog-item-info">
-                <div class="aw-dialog-item-name" :class="$q.dark.isActive ? 'aw-name-dark' : 'aw-name-light'">
-                  {{ entry.name }}
-                </div>
-                <div v-if="getAutoWithdrawConfig(entry.configKey)?.enabled" class="aw-dialog-item-summary" :class="$q.dark.isActive ? 'aw-summary-dark' : 'aw-summary-light'">
-                  {{ Number(getAutoWithdrawConfig(entry.configKey).thresholdSats).toLocaleString() }} {{ $t('sats') }} &rarr; {{ truncateAutoWithdrawDest(entry.configKey) }}
-                </div>
-              </div>
-              <div class="aw-dialog-item-right">
-                <span
-                  class="aw-status-pill"
-                  :class="getAutoWithdrawConfig(entry.configKey)?.enabled ? 'aw-pill-active' : 'aw-pill-inactive'"
-                >
-                  {{ getAutoWithdrawConfig(entry.configKey)?.enabled ? $t('Active') : $t('Off') }}
-                </span>
-                <Icon icon="tabler:chevron-right" width="16" height="16" :class="$q.dark.isActive ? 'chevron-dark' : 'chevron-light'" />
-              </div>
-            </div>
-          </div>
-        </q-card-section>
-      </q-card>
-    </q-dialog>
-
-    <!-- Auto-Withdraw Config Dialog -->
-    <q-dialog v-model="showAutoWithdrawDialog" position="bottom" :class="$q.dark.isActive ? 'dialog_dark' : 'dialog_light'">
-      <q-card class="aw-config-dialog" :class="$q.dark.isActive ? 'dialog_card_dark' : 'dialog_card_light'">
-        <!-- Header -->
-        <q-card-section class="aw-dialog-header">
-          <div class="aw-dialog-icon-wrap" :class="'aw-icon-wrap-' + (awConfigWallet?.type || 'nwc')">
-            <Icon icon="tabler:send" width="28" height="28" />
-          </div>
-          <div class="aw-dialog-title" :class="$q.dark.isActive ? 'dialog_title_dark' : 'dialog_title_light'">
-            {{ $t('Auto-Transfer') }}
-          </div>
-          <div class="aw-dialog-entry-name" :class="$q.dark.isActive ? 'aw-subtitle-dark' : 'aw-subtitle-light'">
-            {{ awConfigEntryName }}
-          </div>
-          <div class="aw-dialog-subtitle" :class="$q.dark.isActive ? 'aw-subtitle-dark' : 'aw-subtitle-light'">
-            {{ $t('Move funds automatically when your balance grows past a threshold') }}
-          </div>
-        </q-card-section>
-
-        <q-card-section class="aw-dialog-body">
-          <!-- Enable toggle -->
-          <div class="aw-toggle-row" :class="$q.dark.isActive ? 'aw-toggle-dark' : 'aw-toggle-light'">
-            <div class="aw-toggle-label">
-              <span class="aw-toggle-text" :class="$q.dark.isActive ? 'aw-name-dark' : 'aw-name-light'">
-                {{ awConfigForm.enabled ? $t('Active') : $t('Inactive') }}
-              </span>
-            </div>
-            <q-toggle
-              v-model="awConfigForm.enabled"
-              :color="awToggleColor"
-            />
-          </div>
-
-          <!-- Threshold -->
-          <div class="aw-field-group">
-            <div class="aw-field-label" :class="$q.dark.isActive ? 'aw-label-dark' : 'aw-label-light'">
-              {{ $t('Threshold') }}
-            </div>
-            <q-input
-              v-model.number="awConfigForm.thresholdSats"
-              type="number"
-              :placeholder="$t('Amount in sats')"
-              borderless
-              dense
-              class="aw-input"
-              :class="$q.dark.isActive ? 'aw-input-dark' : 'aw-input-light'"
-              :disable="!awConfigForm.enabled"
-            >
-              <template v-slot:append>
-                <span class="aw-input-suffix" :class="$q.dark.isActive ? 'aw-suffix-dark' : 'aw-suffix-light'">sats</span>
-              </template>
-            </q-input>
-            <div v-if="awConfigForm.thresholdSats > 0 && exchangeRates[String(preferredFiatCurrency).toLowerCase()]" class="aw-fiat-hint" :class="$q.dark.isActive ? 'aw-hint-dark' : 'aw-hint-light'">
-              &asymp; {{ formatFiatValue(awConfigForm.thresholdSats) }}
-            </div>
-          </div>
-
-          <!-- Payout type (Spark only — 3 options) -->
-          <div v-if="awConfigWallet?.type === 'spark'" class="aw-field-group">
-            <div class="aw-field-label" :class="$q.dark.isActive ? 'aw-label-dark' : 'aw-label-light'">
-              {{ $t('Transfer via') }}
-            </div>
-            <div class="aw-payout-pills">
-              <div
-                class="aw-pill-option"
-                :class="[
-                  awConfigForm.payoutType === 'spark' ? 'aw-pill-selected aw-pill-sel-spark' : '',
-                  $q.dark.isActive ? 'aw-pill-dark' : 'aw-pill-light',
-                  !awConfigForm.enabled ? 'aw-pill-disabled' : ''
-                ]"
-                @click="awConfigForm.enabled && (awConfigForm.payoutType = 'spark')"
-              >
-                <svg width="14" height="13" viewBox="0 0 135 128" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path fill-rule="evenodd" clip-rule="evenodd" d="M79.4319 49.3554L81.7454 0H52.8438L55.1573 49.356L8.9311 31.9035L0 59.3906L47.6565 72.4425L16.7743 111.012L40.1562 128L67.2966 86.7083L94.4358 127.998L117.818 111.01L86.9359 72.4412L134.587 59.3907L125.656 31.9036L79.4319 49.3554Z" fill="currentColor"/>
-                </svg>
-                {{ $t('Spark') }}
-              </div>
-              <div
-                class="aw-pill-option"
-                :class="[
-                  awConfigForm.payoutType === 'lightning' ? 'aw-pill-selected aw-pill-sel-spark' : '',
-                  $q.dark.isActive ? 'aw-pill-dark' : 'aw-pill-light',
-                  !awConfigForm.enabled ? 'aw-pill-disabled' : ''
-                ]"
-                @click="awConfigForm.enabled && (awConfigForm.payoutType = 'lightning')"
-              >
-                <Icon icon="tabler:bolt" width="16" height="16" />
-                {{ $t('Lightning') }}
-              </div>
-              <div
-                class="aw-pill-option"
-                :class="[
-                  awConfigForm.payoutType === 'onchain' ? 'aw-pill-selected aw-pill-sel-spark' : '',
-                  $q.dark.isActive ? 'aw-pill-dark' : 'aw-pill-light',
-                  !awConfigForm.enabled ? 'aw-pill-disabled' : ''
-                ]"
-                @click="awConfigForm.enabled && (awConfigForm.payoutType = 'onchain')"
-              >
-                <Icon icon="tabler:link" width="16" height="16" />
-                {{ $t('On-chain') }}
-              </div>
-            </div>
-            <!-- Zero-fee hint for Spark -->
-            <div v-if="awConfigForm.payoutType === 'spark'" class="aw-spark-hint" :class="$q.dark.isActive ? 'aw-hint-dark' : 'aw-hint-light'">
-              <Icon icon="tabler:discount-check" width="14" height="14" />
-              {{ $t('Spark transfers are instant and free') }}
-            </div>
-          </div>
-
-          <!-- Payout type (Arkade — native ark1 or Lightning) -->
-          <div v-else-if="awConfigWallet?.type === 'arkade'" class="aw-field-group">
-            <div class="aw-field-label" :class="$q.dark.isActive ? 'aw-label-dark' : 'aw-label-light'">
-              {{ $t('Transfer via') }}
-            </div>
-            <div class="aw-payout-pills">
-              <div
-                class="aw-pill-option"
-                :class="[
-                  awConfigForm.payoutType === 'arkade' ? 'aw-pill-selected aw-pill-sel-spark' : '',
-                  $q.dark.isActive ? 'aw-pill-dark' : 'aw-pill-light',
-                  !awConfigForm.enabled ? 'aw-pill-disabled' : ''
-                ]"
-                @click="awConfigForm.enabled && (awConfigForm.payoutType = 'arkade')"
-              >
-                <ArkadeLogo variant="mark" :size="16" />
-                {{ $t('Arkade') }}
-              </div>
-              <div
-                class="aw-pill-option"
-                :class="[
-                  awConfigForm.payoutType === 'lightning' ? 'aw-pill-selected aw-pill-sel-spark' : '',
-                  $q.dark.isActive ? 'aw-pill-dark' : 'aw-pill-light',
-                  (!awConfigForm.enabled || awArkadeLightningBlocked) ? 'aw-pill-disabled' : ''
-                ]"
-                @click="awConfigForm.enabled && !awArkadeLightningBlocked && (awConfigForm.payoutType = 'lightning')"
-              >
-                <Icon icon="tabler:bolt" width="16" height="16" />
-                {{ $t('Lightning') }}
-              </div>
-            </div>
-            <div v-if="awArkadeLightningBlocked" class="aw-spark-hint" :class="$q.dark.isActive ? 'aw-hint-dark' : 'aw-hint-light'">
-              <Icon icon="tabler:info-circle" width="14" height="14" />
-              {{ $t('Lightning transfers are temporarily unavailable on Arkade - use the Arkade option') }}
-            </div>
-            <div v-if="awConfigForm.payoutType === 'arkade'" class="aw-spark-hint" :class="$q.dark.isActive ? 'aw-hint-dark' : 'aw-hint-light'">
-              <Icon icon="tabler:discount-check" width="14" height="14" />
-              {{ $t('Arkade transfers are instant and near free') }}
-            </div>
-          </div>
-
-          <!-- Destination -->
-          <div class="aw-field-group">
-            <div class="aw-field-label" :class="$q.dark.isActive ? 'aw-label-dark' : 'aw-label-light'">
-              {{ awDestinationLabel }}
-            </div>
-            <q-input
-              v-if="awConfigForm.payoutType === 'spark' && awConfigWallet?.type === 'spark'"
-              v-model="awConfigForm.sparkAddress"
-              :placeholder="$t('spark1...')"
-              borderless
-              dense
-              class="aw-input"
-              :class="$q.dark.isActive ? 'aw-input-dark' : 'aw-input-light'"
-              :disable="!awConfigForm.enabled"
-            />
-            <q-input
-              v-else-if="awConfigForm.payoutType === 'onchain' && awConfigWallet?.type === 'spark'"
-              v-model="awConfigForm.bitcoinAddress"
-              :placeholder="$t('bc1q...')"
-              borderless
-              dense
-              class="aw-input"
-              :class="$q.dark.isActive ? 'aw-input-dark' : 'aw-input-light'"
-              :disable="!awConfigForm.enabled"
-            />
-            <q-input
-              v-else-if="awConfigForm.payoutType === 'arkade' && awConfigWallet?.type === 'arkade'"
-              v-model="awConfigForm.arkadeAddress"
-              :placeholder="$t('ark1...')"
-              borderless
-              dense
-              class="aw-input"
-              :class="$q.dark.isActive ? 'aw-input-dark' : 'aw-input-light'"
-              :disable="!awConfigForm.enabled"
-            />
-            <q-input
-              v-else
-              v-model="awConfigForm.lightningAddress"
-              :placeholder="$t('user@example.com')"
-              borderless
-              dense
-              class="aw-input"
-              :class="$q.dark.isActive ? 'aw-input-dark' : 'aw-input-light'"
-              :disable="!awConfigForm.enabled"
-            />
-          </div>
-
-          <!-- Fee speed (on-chain only) -->
-          <div v-if="awConfigForm.payoutType === 'onchain' && awConfigWallet?.type === 'spark'" class="aw-field-group">
-            <div class="aw-field-label" :class="$q.dark.isActive ? 'aw-label-dark' : 'aw-label-light'">
-              {{ $t('Network fee') }}
-            </div>
-            <div class="aw-fee-cards">
-              <div
-                v-for="speed in feeSpeedOptions"
-                :key="speed.value"
-                class="aw-fee-card"
-                :class="[
-                  awConfigForm.feeSpeed === speed.value ? 'aw-fee-selected aw-fee-sel-' + (awConfigWallet?.type || 'nwc') : '',
-                  $q.dark.isActive ? 'aw-fee-dark' : 'aw-fee-light',
-                  !awConfigForm.enabled ? 'aw-pill-disabled' : ''
-                ]"
-                @click="awConfigForm.enabled && (awConfigForm.feeSpeed = speed.value)"
-              >
-                <Icon :icon="speed.icon" width="18" height="18" />
-                <div class="aw-fee-label">{{ speed.label }}</div>
-                <div class="aw-fee-desc" :class="$q.dark.isActive ? 'aw-hint-dark' : 'aw-hint-light'">{{ speed.desc }}</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Last transfer info -->
-          <div v-if="awConfigLastTriggered" class="aw-last-transfer" :class="$q.dark.isActive ? 'aw-hint-dark' : 'aw-hint-light'">
-            <Icon icon="tabler:clock" width="14" height="14" />
-            {{ $t('Last transfer') }}: {{ awConfigLastTriggered }}
-          </div>
-        </q-card-section>
-
-        <!-- Actions -->
-        <q-card-actions class="aw-dialog-actions">
-          <q-btn
-            flat
-            :label="$t('Save')"
-            @click="saveAutoWithdrawConfig"
-            :disable="!isAutoWithdrawConfigValid"
-            class="aw-save-btn"
-            :class="'aw-save-' + (awConfigWallet?.type || 'nwc')"
-            no-caps
-          />
-          <q-btn
-            v-if="getAutoWithdrawConfig(awConfigWalletId)"
-            flat
-            :label="$t('Remove rule')"
-            @click="removeAutoWithdrawConfig"
-            class="aw-remove-btn"
-            no-caps
-          />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
-
+    <WalletProtectionSheet v-model="showProtection" />
+    <PreferredPaymentWalletSheet v-model="showPaymentWalletSheet" />
     <SettingsHubNav />
   </q-page>
 </template>
 
 <script>
 import {useWalletStore} from '../stores/wallet'
+import {useUnseenReceiptsStore} from '../stores/unseenReceipts.js'
 import {useAutoWithdrawStore} from '../stores/autoWithdraw'
+import { transferSummary } from '../utils/autoTransferCopy.js'
 import {useBitcoinPreferencesStore} from '../stores/bitcoinPreferences'
 import {useIdentityStore} from '../stores/identity'
 import {useProfileStore} from '../stores/profile'
 import {useNotificationsStore} from '../stores/notifications'
+import {usePaymentPreferencesStore} from '../stores/paymentPreferences.js'
+import {useChatRuntime} from '../composables/useChatRuntime'
 import {mapState, mapActions} from 'pinia'
-import {fiatRatesService} from '../utils/fiatRates.js'
+import {fiatRatesService, checkMempoolServer} from '../utils/fiatRates.js'
+import { mempoolServerLabel } from '../utils/mempoolServer.js'
 import {formatAmount} from '../utils/amountFormatting.js'
 import { SELECTABLE_FIAT_CURRENCIES, fiatSymbol, fiatFlag } from '../utils/fiatCurrencies.js'
 import {shareContent} from '../utils/share.js'
 import { toggleThemeWithSweep } from '../utils/themeTransition.js'
-import { isBiometricAvailable } from '../utils/biometric.js'
+import { protectionLabel } from '../utils/biometricCopy.js'
 import { isScreenPrivacySupported } from '../utils/secureScreen.js'
 import { Capacitor } from '@capacitor/core'
-import {truncateAddress} from '../utils/addressUtils.js'
-import { parseNwcConnection, NWC_REASON_I18N_KEYS } from '../utils/nwcConnection'
 import { loadDismissedWarnings, saveDismissedWarnings } from '../utils/attentionWarnings.js'
-import KioskPinPad from '../components/KioskPinPad.vue'
 import SparkSeedPhraseDialog from '../components/SparkSeedPhraseDialog.vue'
+import balanceUpdating from '../directives/balanceUpdating.js'
 import ArkadeLogo from '../components/ArkadeLogo.vue'
 import WalletBrandMark from '../components/WalletBrandMark.vue'
-import BiometricEnableDialog from '../components/BiometricEnableDialog.vue'
-import LNBitsLightningAddressDialog from '../components/LNBitsLightningAddressDialog.vue'
+import WalletProtectionSheet from '../components/settings/WalletProtectionSheet.vue'
+import LNBitsAddressSheet from '../components/lnbits/LNBitsAddressSheet.vue'
+import ExchangeRateSheet from '../components/settings/ExchangeRateSheet.vue'
+import { walletTypeLabel } from '../utils/walletNames.js'
+import { NWC_ERROR, nwcError } from '../utils/nwcErrors.js'
 import SparkLightningAddressSheet from '../components/SparkLightningAddressSheet.vue'
+import InternalTransferModal from '../components/InternalTransferModal.vue'
+import WalletDetailPanel from '../components/settings/WalletDetailPanel.vue'
+import AddSparkWalletSheet from '../components/wallets/AddSparkWalletSheet.vue'
+import NotificationsSheet from '../components/settings/NotificationsSheet.vue'
+import PreferredPaymentWalletSheet from '../components/settings/PreferredPaymentWalletSheet.vue'
+import QuickAccessSheet from '../components/settings/QuickAccessSheet.vue'
+import { iosQuickAccessSupported, quickAccessSupported, showIOSQuickAccess } from '../services/quickAccess.js'
+import MoveLightningAddressSheet from '../components/wallets/MoveLightningAddressSheet.vue'
+import { removalCopy, removalBlockerLabel, sparkRemovalCopy, disconnectAllCopy, walletKind, WALLET_KIND } from '../utils/walletRemoval.js'
 import GetAppDialog from '../components/GetAppDialog.vue'
 import TaxReportSheet from '../components/settings/TaxReportSheet.vue'
-import ExitKitSheet from '../components/exit/ExitKitSheet.vue'
-import HowExitWorksSheet from '../components/exit/HowExitWorksSheet.vue'
-import CloudBackupSheet from '../components/CloudBackupSheet.vue'
+import SupportLogSheet from '../components/settings/SupportLogSheet.vue'
 import SettingsSection from '../components/settings/SettingsSection.vue'
 import SettingsRow from '../components/settings/SettingsRow.vue'
 import SettingsAttentionStrip from '../components/settings/SettingsAttentionStrip.vue'
-import SettingsQuickToggles from '../components/settings/SettingsQuickToggles.vue'
-import SettingsFeatureCards from '../components/settings/SettingsFeatureCards.vue'
+import WalletLogoTile from '../components/settings/WalletLogoTile.vue'
+import DisplaySheet from '../components/settings/DisplaySheet.vue'
 import SettingsHubHeader from '../components/settings/SettingsHubHeader.vue'
 import SettingsHubNav from '../components/settings/SettingsHubNav.vue'
 import HiddenAmount from '../components/HiddenAmount.vue'
+import { openInAppBrowser } from '../utils/inAppBrowser.js'
+import { haptics, hapticsEnabled, hapticsSupported, setHapticsEnabled } from '../utils/haptics.js'
 import { LNBitsWalletProvider } from '../providers/LNBitsWalletProvider'
 // Alternative lightweight verification (type 3 random words). Kept out
 // of the flow intentionally — the order-tap check is stronger. Retained
@@ -2127,52 +1003,83 @@ import { LNBitsWalletProvider } from '../providers/LNBitsWalletProvider'
 // import MnemonicVerify from '../components/MnemonicVerify.vue'
 import { SUPPORTED_LOCALES, applyLocale, getSavedLocale } from '../i18n/locales'
 
-// Preset Mempool servers offered in the exchange-rate source picker.
-// Kept at module scope so they are referenced via computed getters in
-// the template without being reactive (they never change per instance).
-// Any URL that is not one of these presets is treated as "custom" and
-// the custom-server panel is auto-expanded on dialog open.
-const MEMPOOL_DEFAULT_URL = 'https://mempool.space/api/v1';
-const MEMPOOL_BLOCKTRAINER_URL = 'https://mempool.blocktrainer.de/api/v1';
-const MEMPOOL_PRESET_URLS = [MEMPOOL_DEFAULT_URL, MEMPOOL_BLOCKTRAINER_URL];
+/**
+ * Row tile colours, one hue per kind of setting, white glyph on top. Wallet
+ * rows carry their own brand tiles (WalletLogoTile) instead.
+ */
+const SETTINGS_TILE = Object.freeze({
+  green: '#0A8F6C',
+  ink: '#3A3A3F',
+  red: '#D2453B',
+  slate: '#4A5568',
+  teal: '#2C7A73',
+  indigo: '#5A4FCF',
+  blue: '#2F7BD9',
+  amber: '#C27C0E',
+  plum: '#8E5BA8',
+  steel: '#557089',
+  gray: '#7A7670',
+});
 
 export default {
   name: 'SettingsPage',
+  directives: { balanceUpdating },
+  setup() {
+    const paymentPreferences = usePaymentPreferencesStore();
+    paymentPreferences.initialize();
+    return { chatAvailable: useChatRuntime().available, paymentPreferences };
+  },
   components: {
     ArkadeLogo,
     WalletBrandMark,
     SparkSeedPhraseDialog,
-    BiometricEnableDialog,
-    KioskPinPad,
-    LNBitsLightningAddressDialog,
+    WalletProtectionSheet,
+    LNBitsAddressSheet,
+    ExchangeRateSheet,
     SparkLightningAddressSheet,
+    InternalTransferModal,
+    WalletDetailPanel,
+    AddSparkWalletSheet,
+    NotificationsSheet,
+    PreferredPaymentWalletSheet,
+    QuickAccessSheet,
+    MoveLightningAddressSheet,
     GetAppDialog,
     TaxReportSheet,
-    ExitKitSheet,
-    HowExitWorksSheet,
-    CloudBackupSheet,
+    SupportLogSheet,
     SettingsSection,
     SettingsRow,
     SettingsAttentionStrip,
-    SettingsQuickToggles,
-    SettingsFeatureCards,
+    WalletLogoTile,
+    DisplaySheet,
     SettingsHubHeader,
     SettingsHubNav,
     HiddenAmount,
   },
   data() {
     return {
+      hapticsOn: hapticsEnabled(),
+      hapticsSupported: hapticsSupported(),
+      quickAccessSupported: quickAccessSupported(),
+      // A wallet's own page (WalletDetailPanel), opened from its row.
       showWalletsDialog: false,
-      showKitSheet: false,
-      showHowExit: false,
-      showKitCloudBackup: false,
-      pendingKitAction: null,
+      showDisplaySheet: false,
+      showAdvancedSheet: false,
+      TILE: SETTINGS_TILE,
+      showPaymentWalletSheet: false,
       showSparkLnAddressSheet: false,
       showAddWalletDialog: false,
-      // Per-wallet detail sheet (opened from a Manage Wallets row).
-      showWalletDetail: false,
+      // The wallet whose page is open.
       detailWalletId: null,
+      showAddSparkSheet: false,
+      lnAddressWalletId: null,
+      showMoveAddressSheet: false,
+      moveAddressWalletId: null,
+      showTransferModal: false,
+      transferFromWalletId: null,
       showCurrencyDialog: false,
+      showNotificationsSheet: false,
+      showQuickAccessSheet: false,
       showLanguageDialog: false,
       showMissingLanguageDialog: false,
       nostrCommunityUrl: 'https://nostr-ecosystem.netlify.app/join/g/groups.0xchat.com/85016a489c551428a50c339c75b6931a?n=BuhoGO&a=Public+discussion%2C+support%2C+and+updates+for+the+Buho+GO+Wallet%3A+a+native+wallet+interface+for+Spark%2C+Ark%2C+LNbits%2C+Nostr+Wallet+Connect%2C+and+&p=https%3A%2F%2Fblossom.primal.net%2Fd816ffbd78b10591710a1be9deca91700fe278e50250a07f0b1e421f0db03748',
@@ -2180,50 +1087,15 @@ export default {
       showSecurityDialog: false,
       showMempoolDialog: false,
       showAutoAddDepositsDialog: false,
-      showMerchantVerifyDialog: false,
 
 
       // New wallet form
-      newWalletName: '',
-      newWalletNwc: '',
-      isAddingWallet: false,
       isReconnecting: {},
 
-      // Settings
-      pinEnabled: false,
-      hasPin: false,
-      currentPin: '',
-      newPin: '',
-
-      // Mempool API settings.
-      //
-      // The dialog edits state through two explicit data fields:
-      //   * `mempoolSelectedSource` — which radio row is active. This is
-      //     stored as the source of truth so "custom with empty draft"
-      //     still reads as 'custom' in the UI rather than collapsing
-      //     back to default (as a URL-derived computed would).
-      //   * `mempoolCustomDraft` — the text in the custom URL input.
-      //     Preserved across selection switches so quickly tapping a
-      //     preset to compare doesn't discard the user's typing.
-      //
-      // `customMempoolUrl` remains the persisted, committed value from
-      // the store; the other two are scratch space used only while the
-      // dialog is open.
+      // Exchange rates: the user's own Mempool server (null = the
+      // default) and when prices last came in, for the sheet.
       customMempoolUrl: null,
-      mempoolSelectedSource: 'default', // 'default' | 'blocktrainer' | 'custom'
-      mempoolCustomDraft: '',
-      isTestingUrl: false,
-      // Bumps on every dialog open so the animated SVG replays its
-      // internal CSS animations. The key drives both a Vue :key and a
-      // URL query-string on the <img> for cache-busting.
-      mempoolAnimationKey: 0,
-      // Toggled off-then-on around each open so Vue fully unmounts and
-      // remounts the <img> element. Belt-and-braces: some WebView
-      // builds keep SVG animation state across `:key` changes when the
-      // parent q-dialog doesn't fully tear down the subtree, so we
-      // force a real DOM destroy with v-if. Paired with the key + URL
-      // bust, this makes replay reliable on Chromium and WebKit.
-      mempoolHeroMounted: true,
+      ratesLastUpdate: null,
 
       // Language options (shared registry — see src/i18n/locales.js)
       localeOptions: SUPPORTED_LOCALES,
@@ -2244,18 +1116,13 @@ export default {
       // Donation
 
       // Danger confirmation dialog
-      showDangerConfirmDialog: false,
-      dangerConfirmTitle: '',
-      dangerConfirmMessage: '',
-      dangerConfirmButtonText: '',
-      dangerConfirmInput: '',
-      dangerConfirmAction: null,
-      isDangerActionLoading: false,
+      // A removal waiting for its typed confirmation: { copy, remove, recheck }.
+      showTypedRemoval: false,
+      typedRemoval: null,
+      typedRemovalInput: '',
+      isRemoving: false,
 
-      // Biometrics / App Lock
-      biometricsEnabled: false,
-      biometricsAvailable: false,
-      biometryType: 'none', // 'fingerprint', 'face', 'device-pin', 'multiple', 'none'
+      showProtection: false,
 
       // Screen privacy (Android FLAG_SECURE). True only on Capacitor
       // native. On web / PWA the toggle row still renders (so users
@@ -2272,10 +1139,7 @@ export default {
       showGetAppDialog: false,
       getAppDialogMessage: '',
       showTaxReportSheet: false,
-
-      // Enable-flow explanation dialog state
-      showBiometricEnableDialog: false,
-      pendingBiometryType: 'none',
+      showSupportLog: false,
 
       // Attention cards the user has dismissed (swipe / X). Persisted so a
       // dismissed reminder doesn't nag again; the quiet "Backup needed" chip
@@ -2283,107 +1147,43 @@ export default {
       dismissedWarnings: loadDismissedWarnings(),
 
       // Wallet removal
-      walletToRemove: null,
 
       // ─── LNbits lightning address management ───────────────────────────
       //
-      // Cache of `lnurlp` extension availability, keyed by wallet id.
-      //   undefined → not yet probed
-      //   true      → probe succeeded; address row is interactive
-      //   false     → probe failed; row renders informational-only
-      //
-      // Keyed by wallet id (not by serverUrl) because two LNbits wallets
-      // can share a server but have separately disabled extensions in
-      // theory; cheap to over-probe.
-      lnurlpAvailability: {},
+      // Pay Links (lnurlp) status per wallet id, from provider.lnurlpStatus():
+      // 'available' | 'off' | 'unknown'; missing = not asked yet. Keyed by
+      // wallet, not server: Pay Links is switched on per LNbits account.
+      lnurlpStatus: {},
 
-      // Pre-populated by `openLightningAddressDialog()` and consumed by
-      // <LNBitsLightningAddressDialog>. Mirrors the structure used by
-      // LNBitsSetupPage so the dialog component sees an identical shape
-      // whether it's invoked from onboarding or from Settings.
-      lnAddressPrompt: {
+      // The Lightning address sheet (LNBitsAddressSheet).
+      lnAddressSheet: {
         visible: false,
+        view: 'address',
         walletId: null,
+        serverUrl: '',
         domain: '',
         existingAddresses: [],
         defaultUsername: '',
-        // Closure bound to a throwaway provider; receives a username and
-        // returns the freshly-created `{ address, id, username }`.
-        createAddress: null,
       },
 
-      // Kiosk Mode
-      showKioskPinSetupDialog: false,
-      showKioskChangePinDialog: false,
-      showKioskDisableDialog: false,
-      showKioskWalletPicker: false,
-      kioskPinSetupStep: 'intro', // 'intro' | 'selectWallet' | 'enter' | 'confirm'
-      // Monotonically increments each time the user lands on the intro
-      // step with the dialog open. Drives both a Vue `:key` (so Vue
-      // fully remounts the <img> DOM node) and a URL query-string on
-      // the animated SVG (so the browser treats each render as a new
-      // resource and restarts the SVG's internal CSS animations from
-      // frame 0). Without both, Chromium and WebKit have been observed
-      // to cache the final animation state and skip the replay.
-      //
-      // Each unique key adds one entry (~60 KB) to the HTTP cache.
-      // Expected bump count per session is small (dialog opens are a
-      // rare, deliberate action), so unbounded growth is acceptable.
-      // Ping-ponging across a small pool was considered and rejected:
-      // reusing a URL defeats the cache-bust and can leave the animation
-      // frozen for users on browsers where that was the original issue.
-      kioskIntroAnimationKey: 0,
-      kioskPinFirst: '',
-      kioskPinError: '',
-      kioskChangePinStep: 'verify', // 'verify' | 'enter' | 'confirm'
-      kioskChangePinFirst: '',
-      kioskChangePinError: '',
-      kioskDisableError: '',
-      kioskActivating: false,
-      kioskWalletSelection: '',
-
-      // Auto-transfer
-      showAutoTransferDialog: false,
-      showAutoWithdrawDialog: false,
-      awConfigWalletId: null,
-      awConfigWallet: null,
-      awConfigEntryName: '',
-      awConfigForm: {
-        enabled: false,
-        thresholdSats: 0,
-        payoutType: 'lightning',
-        lightningAddress: '',
-        bitcoinAddress: '',
-        sparkAddress: '',
-        arkadeAddress: '',
-        feeSpeed: 'medium',
-      },
-      feeSpeedOptions: [
-        { value: 'low', label: 'Economy', desc: '~1 hour', icon: 'tabler:leaf' },
-        { value: 'medium', label: 'Standard', desc: '~30 min', icon: 'tabler:scale' },
-        { value: 'high', label: 'Priority', desc: 'Next block', icon: 'tabler:rocket' },
-      ],
     }
   },
   computed: {
-    /**
-     * An Arkade wallet's auto-withdraw cannot ride Lightning while the rail
-     * is out of service (Boltz retired) - the pill is disabled and existing
-     * lightning configs are steered to the Arkade option when opened.
-     */
-    awArkadeLightningBlocked() {
-      return this.awConfigWallet?.type === 'arkade';
+    paymentWalletLabel() {
+      const id = this.paymentPreferences.preferredWalletId;
+      // A wallet that is no longer on this phone cannot be the default: the
+      // preference itself returns to Automatic (paymentPreferences.forgetMissing).
+      return (id && this.wallets.find(wallet => wallet.id === id)?.name) || this.$t('Automatic');
     },
-
     /**
-     * Wallets the kiosk can charge through. Kiosk charges are Lightning
-     * invoices, and Arkade's Lightning rail is out of service (Boltz
-     * retired) - offering it would set up a kiosk that cannot charge.
+     * Wallets set aside on another recovery phrase (see the wallet store).
+     * Read again whenever the wallet list changes: the set-aside list is
+     * written by the same migrations that change it.
      */
-    kioskEligibleWallets() {
-      return this.wallets.filter((w) => w.type !== 'arkade');
+    setAsideWallets() {
+      void this.wallets.length;
+      return this.walletStore.setAsideSparkWallets();
     },
-
     /** The wallet the detail sheet is showing; null once it is removed. */
     detailWallet() {
       return this.wallets.find((w) => w.id === this.detailWalletId) || null;
@@ -2396,8 +1196,44 @@ export default {
      * transcription, not understanding. Built from one value so the label,
      * the comparison and the translation can never drift apart.
      */
-    dangerConfirmPhrase() {
+    typedRemovalPhrase() {
       return this.$t('I understand');
+    },
+
+    /** Danger Zone: what each row covers, and why it cannot run yet ('' when it can). */
+    dangerActions() {
+      const t = this.$t.bind(this);
+      const actions = [];
+      if (this.sparkWallets.length) {
+        actions.push({
+          key: 'spark',
+          label: t('Remove Spark from this phone'),
+          covers: this.listNames(this.sparkWallets.map((w) => w.name)),
+          blockedReason: removalBlockerLabel(this.walletStore.sparkRemovalCheck(), t),
+          run: this.confirmRemoveSpark,
+        });
+      }
+      const arkade = this.wallets.find((w) => w.type === 'arkade');
+      if (arkade) {
+        actions.push({
+          key: 'arkade',
+          label: t('Remove Arkade from this phone'),
+          covers: arkade.name,
+          blockedReason: removalBlockerLabel(this.walletStore.removalCheckFor(arkade.id), t),
+          run: () => this.confirmRemoveWallet(arkade.id),
+        });
+      }
+      const connected = this.wallets.filter((w) => walletKind(w) === WALLET_KIND.CONNECTED);
+      if (connected.length) {
+        actions.push({
+          key: 'connected',
+          label: t('Disconnect all connected wallets'),
+          covers: this.listNames(connected.map((w) => w.name)),
+          blockedReason: '',
+          run: this.confirmDisconnectAll,
+        });
+      }
+      return actions;
     },
 
     ...mapState(useWalletStore, [
@@ -2418,23 +1254,19 @@ export default {
       'sparkWallets',
       'isActiveWalletSpark',
       'activeSparkAddress',
-      'isActiveWalletArkade',
       'arkadeWallet',
-      'activeArkadeAddress',
       'useBip177Format',
       'hasBackedUp',
-      'sparkBusinessWallet',
-      'sparkPersonalWallet',
       'walletSwitching',
-      'isActiveWalletNWC',
-      'isActiveWalletLNBits',
       'activeWallet',
-      'activeWalletLightningAddress',
       'walletInfos',
     ]),
 
     walletStore() {
       return useWalletStore();
+    },
+    unseenReceipts() {
+      return useUnseenReceiptsStore();
     },
 
     /**
@@ -2446,6 +1278,15 @@ export default {
      */
     isNativeApp() {
       return Capacitor.isNativePlatform();
+    },
+
+    /** Screen Privacy in the Android app, and on the web to point there; never in the iOS app. */
+    showScreenPrivacyRow() {
+      return this.screenPrivacySupported || !this.isNativeApp;
+    },
+
+    showQuickAccessRow() {
+      return this.quickAccessSupported || iosQuickAccessSupported() || !this.isNativeApp;
     },
 
     bitcoinPrefsStore() {
@@ -2472,131 +1313,30 @@ export default {
     },
 
     /**
-     * Payment-notification store. Drives the row's visibility
-     * (`supported`), the toggle state (`canNotify`), and the enable /
-     * disable actions; `created()` calls `initialize()` so the row
-     * reflects the live OS permission on first paint.
+     * Notification store. Drives the row's visibility (`supported`) and
+     * its value; `created()` calls `initialize()` so the row reflects the
+     * live OS permission on first paint. The switches live in
+     * NotificationsSheet.
      */
     notificationsStore() {
       return useNotificationsStore();
     },
 
-    /**
-     * Caption under the Payment notifications row. A denial is final on
-     * Android — the OS will not raise the dialog again — so once the
-     * permission is 'denied' the caption stops explaining the feature and
-     * points at the only place the user can still change it.
-     */
-    notificationsCaption() {
-      return this.notificationsStore.permission === 'denied'
-        ? this.$t('Notifications are blocked for BuhoGO in your phone settings.')
-        : this.$t('Get a notification when a payment lands while you are in another app.');
+    /** What the Notifications row says is in effect: On, Off or Blocked. */
+    notificationsSummary() {
+      const store = this.notificationsStore;
+      if (store.permission === 'denied') return this.$t('Blocked');
+      const any = store.canNotifyPayments || (this.chatAvailable && store.canNotifyMessages);
+      return any ? this.$t('On') : this.$t('Off');
     },
 
-    /**
-     * The auto-add-incoming-Bitcoin setting only applies to Spark
-     * wallets (the only wallet type that produces static deposit
-     * addresses). Hide the section for everyone else so we don't
-     * advertise a control they can't use.
-     */
-    isSparkActiveWallet() {
-      return this.walletStore.activeWalletType === 'spark';
-    },
-
-    kioskSelectedWalletName() {
-      if (!this.walletStore.kioskWalletId) return '';
-      const w = this.wallets.find(w => w.id === this.walletStore.kioskWalletId);
-      return w ? w.name : '';
-    },
-
-    nwcWalletAlias() {
-      if (!this.activeWallet || this.activeWallet.type !== 'nwc') return null;
-      const alias = this.activeWallet.metadata?.alias
-        || this.walletInfos[this.activeWalletId]?.alias
-        || null;
-      // Don't show "Unknown" — it's just noise
-      if (!alias || alias === 'Unknown') return null;
-      return alias;
-    },
-
-    nwcSupportedMethods() {
-      if (!this.activeWallet || this.activeWallet.type !== 'nwc') return [];
-      const methods = this.activeWallet.metadata?.methods
-        || this.walletInfos[this.activeWalletId]?.methods
-        || [];
-      // Map both snake_case (NWC spec) and camelCase (Alby SDK) to user-friendly labels
-      const friendlyNames = {
-        'pay_invoice': 'Send',
-        'make_invoice': 'Receive',
-        'get_balance': 'Balance',
-        'lookup_invoice': 'Lookup',
-        'list_transactions': 'History',
-        'get_info': 'Info',
-        'multi_pay_invoice': 'Multi-pay',
-        // camelCase variants (Alby SDK format)
-        'payInvoice': 'Send',
-        'sendPayment': 'Send',
-        'payKeysend': 'Keysend',
-        'makeInvoice': 'Receive',
-        'getBalance': 'Balance',
-        'lookupInvoice': 'Lookup',
-        'listTransactions': 'History',
-        'getInfo': 'Info',
-        'multiPayInvoice': 'Multi-pay',
-      };
-      // Deduplicate friendly names (e.g. payInvoice + sendPayment both → "Send")
-      const seen = new Set();
-      return methods
-        .map(m => friendlyNames[m] || m)
-        .filter(label => {
-          if (seen.has(label)) return false;
-          seen.add(label);
-          return true;
-        })
-        .slice(0, 6);
-    },
-
-    lnbitsServerDomain() {
-      if (!this.activeWallet || this.activeWallet.type !== 'lnbits') return '';
-      const url = this.activeWallet.connectionData?.serverUrl || '';
-      try {
-        return new URL(url).hostname;
-      } catch {
-        return url;
-      }
-    },
-
-    /**
-     * Drives the Lightning Address row template. Single source of truth so
-     * the template never repeats branching logic.
-     *
-     *   'set'           — address attached; row opens dialog to swap.
-     *   'unsetReady'    — no address; lnurlp probe succeeded.
-     *   'unsetBlocked'  — no address; lnurlp probe explicitly failed.
-     *   'probing'       — first paint, awaiting probe result.
-     */
-    lnAddressRowState() {
-      if (this.activeWalletLightningAddress) return 'set';
-      const walletId = this.activeWallet?.id;
-      if (!walletId) return 'probing';
-      const available = this.lnurlpAvailability[walletId];
-      if (available === true) return 'unsetReady';
-      if (available === false) return 'unsetBlocked';
-      return 'probing';
-    },
-
-    /**
-     * Row is interactive in every state except `unsetBlocked` (server
-     * doesn't support lnurlp) and the brief `probing` window. `set` is
-     * clickable so users can swap to a different address.
-     */
-    lnAddressRowClickable() {
-      return this.lnAddressRowState === 'set'
-        || this.lnAddressRowState === 'unsetReady';
-    },
-
-    activeSparkWalletName() {
-      return this.sparkWallet?.name || 'Spark Wallet';
+    /** Under the total: how many wallets, and how many of them answer right now (isWalletLive, as each row and page). */
+    walletsOnlineSummary() {
+      const count = this.wallets.length;
+      const online = this.wallets.filter((wallet) => this.isWalletLive(wallet)).length;
+      return online >= count
+        ? this.$t('{count} wallets, all online', { count })
+        : this.$t('{count} wallets, {online} online', { count, online });
     },
 
     activeSparkBackedUp() {
@@ -2641,333 +1381,50 @@ export default {
       return warnings.filter((w) => !this.dismissedWarnings.includes(w.id));
     },
 
-    /**
-     * Feature cards row — Auto-Transfer and Kiosk Mode. Meta strings
-     * carry live context (active rule count, kiosk status) so the
-     * card is informative before a tap. Earn Sats and Address Book
-     * moved to the Spend tab.
-     */
-    featureCards() {
-      const kioskOn = !!this.walletStore.kioskEnabled;
-      return [
-        {
-          id: 'auto-transfer',
-          icon: 'tabler:send',
-          label: this.$t('Auto-Transfer'),
-          meta: this.awActiveCount > 0
-            ? `${this.awActiveCount} ${this.$t('active')}`
-            : this.$t('No rules yet'),
-          active: this.awActiveCount > 0,
-        },
-        {
-          id: 'kiosk',
-          icon: 'tabler:cash-register',
-          label: this.$t('kiosk.kioskMode'),
-          meta: kioskOn ? this.$t('Active') : this.$t('Off'),
-          active: kioskOn,
-        },
-      ];
+    /** The Auto-Transfer row's value: where its page's rules stand, in a few words. */
+    autoTransferMeta() {
+      const rules = useAutoWithdrawStore().rulesOf(this.walletStore.wallets);
+      if (rules.some((entry) => entry.status.kind === 'attention')) return this.$t('Needs attention');
+      const on = rules.filter((entry) => entry.rule.enabled).length;
+      if (on) return this.$t('{count} on', { count: on });
+      return rules.length ? this.$t('Paused') : this.$t('No rules yet');
     },
 
-    /**
-     * The 4 most-frequently-flipped controls, surfaced as compact pill
-     * toggles above the sections. Same underlying state as the full
-     * rows further down — deliberate duplication, mirroring iOS
-     * Control Center vs Settings → Display.
-     *
-     * Each toggle's `id` is consumed by `onQuickToggle(id)` which
-     * fans out to the matching setter so the underlying logic
-     * (dialogs, confirmations, etc.) stays in one place.
-     */
-    quickToggles() {
-      const darkActive = this.$q.dark.isActive;
-      const bitcoinDisplay = this.defaultDisplayCurrency === 'bitcoin';
-      const balanceHidden = this.walletStore.balanceHidden;
-      return [
-        {
-          id: 'theme',
-          icon: 'tabler:contrast',
-          label: this.$t('Theme'),
-          value: darkActive ? this.$t('Dark') : this.$t('Light'),
-          // No `on` — Theme is either-or, neither side is "active".
-        },
-        {
-          id: 'display',
-          // Currency switch (Bitcoin ↔ user's fiat). The two-way
-          // arrow reads as "swap" — same visual convention banking
-          // apps use for currency toggles. The old eye icon
-          // collided with hide-balance one row below.
-          icon: 'tabler:arrows-exchange',
-          label: this.$t('Display'),
-          value: bitcoinDisplay ? this.$t('Bitcoin') : this.preferredFiatCurrency,
-        },
-        {
-          // Privacy mode for balances. Replaced the previous "Format"
-          // pill (BIP-177 vs Legacy), which was technical jargon a
-          // noob would never tap on purpose. Hide-balance is a
-          // mainstream-loved fintech feature (Cash App, Revolut,
-          // Monzo all have it) and a quick toggle is the perfect
-          // home for it: one tap covers the wallet hero, every
-          // switcher row, and the manage-wallets totals.
-          id: 'hide-balance',
-          icon: balanceHidden ? 'tabler:eye-off' : 'tabler:eye',
-          label: this.$t('Balance'),
-          value: balanceHidden ? this.$t('Hidden') : this.$t('Visible'),
-          on: balanceHidden,
-        },
-        {
-          id: 'app-lock',
-          // Biometric-first hint. Even when the user's enrolled
-          // method is device PIN, fingerprint reads as "biometric
-          // app lock" to mainstream users — same convention as
-          // banking apps (Revolut, N26, Sparkasse).
-          icon: 'tabler:fingerprint',
-          label: this.$t('Lock'),
-          // On web the card stays tappable so the user can discover
-          // the feature; the tap opens the Get-the-App dialog rather
-          // than the native enable flow. On native without enrolled
-          // biometrics we still surface N/A and disable — that's a
-          // device-level limitation, not a platform limitation.
-          value: !this.isNativeApp
-            ? this.$t('Off')
-            : this.biometricsAvailable
-              ? (this.biometricsEnabled ? this.$t('On') : this.$t('Off'))
-              : this.$t('N/A'),
-          on: this.biometricsEnabled, // true binary on/off — show green tint when on.
-          disabled: this.isNativeApp && !this.biometricsAvailable,
-        },
-      ];
-    },
-
-    hasNwcWallets() {
-      return this.wallets.some(w => w.type === 'nwc');
-    },
-    hasLnbitsWallets() {
-      return this.wallets.some(w => w.type === 'lnbits');
-    },
-    isValidNewWallet() {
-      return this.newWalletName.trim() &&
-        this.newWalletNwc.trim() &&
-        this.validateNwcString(this.newWalletNwc) === true
-    },
-
-    isPinValid() {
-      if (!this.hasPin) {
-        return this.newPin.length >= 4;
-      }
-      return this.currentPin.length >= 4 && this.newPin.length >= 4;
-    },
-
-    /**
-     * Whether the current edit is ready to save. Presets are always
-     * valid. For custom: an empty draft is treated as "use default" and
-     * allowed; a non-empty draft must parse as an http(s) URL.
-     */
-    isMempoolUrlValid() {
-      if (this.mempoolSelectedSource !== 'custom') return true;
-      const url = (this.mempoolCustomDraft || '').trim();
-      if (!url) return true;
-      try {
-        const parsed = new URL(url);
-        return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-      } catch {
-        return false;
-      }
-    },
-
-    /**
-     * The URL that `saveMempoolUrl` will persist, before normalization.
-     * Returns null for "use the built-in default" so the Settings row
-     * caption reads accurately afterwards.
-     */
-    mempoolEffectiveUrl() {
-      switch (this.mempoolSelectedSource) {
-        case 'blocktrainer':
-          return MEMPOOL_BLOCKTRAINER_URL;
-        case 'custom': {
-          const url = (this.mempoolCustomDraft || '').trim();
-          return url === MEMPOOL_DEFAULT_URL || !url ? null : url;
-        }
-        case 'default':
-        default:
-          return null;
-      }
-    },
-
-    // Expose the module-scope preset URLs to the template. Returning the
-    // same reference each render keeps reactivity cheap.
-    MEMPOOL_DEFAULT_URL() {
-      return MEMPOOL_DEFAULT_URL;
-    },
-
-    MEMPOOL_BLOCKTRAINER_URL() {
-      return MEMPOOL_BLOCKTRAINER_URL;
-    },
-
-    /**
-     * Inline error shown below the custom-URL input. Returns an empty
-     * string (falsy) when the URL is valid or the field is empty.
-     * Keeping the validation message inline here rather than in a
-     * separate notify makes the constraint feel like part of the form,
-     * not a jarring after-the-fact alert.
-     */
-    customUrlErrorMessage() {
-      if (this.mempoolSelectedSource !== 'custom') return '';
-      const url = (this.mempoolCustomDraft || '').trim();
-      if (!url) return ''; // empty is allowed while the user is still typing
-      try {
-        const parsed = new URL(url);
-        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-          return this.$t('Must start with https:// (or http://)');
-        }
-      } catch {
-        return this.$t('That does not look like a valid address');
-      }
-      return '';
-    },
-
-    // Plain-language label for the Settings-row caption. Picks the
-    // friendly name of a known preset when applicable, otherwise falls
-    // back to "Custom" for a user-supplied URL.
+    // The server prices come from, as the Settings row shows it.
     mempoolSourceLabel() {
-      const saved = this.customMempoolUrl;
-      if (!saved || saved === MEMPOOL_DEFAULT_URL) {
-        return this.$t('Default (mempool.space)');
-      }
-      if (saved === MEMPOOL_BLOCKTRAINER_URL) {
-        return this.$t('Blocktrainer');
-      }
-      return this.$t('Custom server');
+      return mempoolServerLabel(this.customMempoolUrl);
     },
 
-    // Expand wallets into auto-transfer entries
-    awWalletEntries() {
-      const entries = [];
-      for (const wallet of this.wallets) {
-        entries.push({
-          configKey: wallet.id,
-          wallet,
-          account: null,
-          name: wallet.name,
-          parentName: null,
-          isPocket: false,
-          type: wallet.type,
-        });
-      }
-      return entries;
-    },
-
-    awActiveCount() {
-      return this.awWalletEntries.filter(
-        entry => this.getAutoWithdrawConfig(entry.configKey)?.enabled
-      ).length;
-    },
-
-    awToggleColor() {
-      const type = this.awConfigWallet?.type;
-      if (type === 'spark') return 'grey-8';
-      if (type === 'lnbits') return 'pink-5';
-      return 'amber-7'; // nwc
-    },
-
-    awDestinationLabel() {
-      if (this.awConfigWallet?.type === 'spark') {
-        if (this.awConfigForm.payoutType === 'spark') return this.$t('Spark address');
-        if (this.awConfigForm.payoutType === 'onchain') return this.$t('Bitcoin address');
-      }
-      if (this.awConfigWallet?.type === 'arkade' && this.awConfigForm.payoutType === 'arkade') {
-        return this.$t('Arkade address');
-      }
-      return this.$t('Lightning address');
-    },
-
-    isAutoWithdrawConfigValid() {
-      if (!this.awConfigForm.enabled) return true; // Can save disabled config
-      if (!this.awConfigForm.thresholdSats || this.awConfigForm.thresholdSats <= 0) return false;
-      if (this.awConfigForm.payoutType === 'spark' && this.awConfigWallet?.type === 'spark') {
-        return !!this.awConfigForm.sparkAddress?.trim();
-      }
-      if (this.awConfigForm.payoutType === 'onchain' && this.awConfigWallet?.type === 'spark') {
-        return !!this.awConfigForm.bitcoinAddress.trim();
-      }
-      if (this.awConfigForm.payoutType === 'arkade' && this.awConfigWallet?.type === 'arkade') {
-        return !!this.awConfigForm.arkadeAddress?.trim();
-      }
-      return !!this.awConfigForm.lightningAddress.trim();
-    },
-
-    awConfigLastTriggered() {
-      const config = this.getAutoWithdrawConfig(this.awConfigWalletId);
-      if (!config?.lastTriggeredAt) return null;
-      const d = new Date(config.lastTriggeredAt);
-      return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    }
   },
   watch: {
+    // Long-pressing a BuhoGO tile while Settings is already open.
+    '$route.query.section'(section) {
+      if (section === 'quick-access') this.openQuickAccessFromRoute();
+    },
+
+    // A removed wallet's page closes. An LNbits wallet's page asks its
+    // server about Pay Links once, so the address row knows what it can offer.
     detailWallet(wallet) {
-      if (!wallet && this.showWalletDetail) this.showWalletDetail = false;
-    },
-
-    /**
-     * Replay the kiosk intro animation every time the user lands on
-     * the intro step with the dialog visible. Covers both (a) a fresh
-     * open of the setup dialog and (b) navigating back to intro from
-     * the PIN entry step. Bumping `kioskIntroAnimationKey` changes the
-     * `<img>` :key (remounting the DOM node) and the SVG URL query
-     * string (invalidating the cached render context), which together
-     * force the SVG's internal CSS animations to restart from frame 0.
-     */
-    kioskPinSetupStep(next) {
-      if (next === 'intro' && this.showKioskPinSetupDialog) {
-        this.kioskIntroAnimationKey += 1;
+      if (!wallet && this.detailWalletId) {
+        this.lastDetailWalletId = this.detailWalletId;
+        this.detailWalletId = null;
+        this.showWalletsDialog = false;
+        return;
       }
+      if (wallet?.type === 'lnbits' && !this.lnurlpStatus[wallet.id]) void this.probeLnurlpFor(wallet);
     },
-    showKioskPinSetupDialog(isOpen) {
-      if (isOpen && this.kioskPinSetupStep === 'intro') {
-        this.kioskIntroAnimationKey += 1;
+    showWalletsDialog(open) {
+      // Remember which row to focus once the sheet has gone.
+      if (!open) {
+        this.lastDetailWalletId = this.detailWalletId || this.lastDetailWalletId;
+        this.detailWalletId = null;
       }
     },
 
-    /**
-     * Whenever the exchange-rate-source dialog opens, rehydrate the
-     * editing state from whatever is currently saved. Covers the
-     * "cancel without saving" case (don't leak stale edits) and the
-     * "legacy URL" case (user with a saved emzy.de URL sees the custom
-     * row selected and their URL in the input, ready to keep using).
-     * Also replays the building-blocks animation by briefly unmounting
-     * and re-inserting the hero image (see the comment on the template).
-     */
-    showMempoolDialog(isOpen) {
-      if (!isOpen) return;
-      this.resetMempoolEditorFromSavedUrl();
-      // Unmount → bump → remount in the next tick. This guarantees
-      // Vue destroys the <img> DOM node and creates a fresh one, which
-      // (combined with the URL cache-bust) triggers a brand-new SVG
-      // load with its internal animations at frame 0.
-      this.mempoolHeroMounted = false;
-      this.mempoolAnimationKey += 1;
-      this.$nextTick(() => {
-        this.mempoolHeroMounted = true;
-      });
-    },
-
-    /**
-     * Trigger an lnurlp availability probe whenever the active wallet
-     * becomes (or is replaced by) an LNbits wallet. Result is cached
-     * per wallet id, so re-visits during the same session are free.
-     * Fires `immediate: true` so the first paint reflects the probe.
-     */
-    'activeWallet.id': {
-      immediate: true,
-      handler() {
-        this.maybeProbeLnurlpForActiveWallet();
-      },
-    },
   },
 
   created() {
     this.initializeStore();
-    this.loadPinState();
     // Load the user's switch, then re-read the OS permission: they may have
     // changed it in system settings since the app started, and this row must
     // never claim more than the OS allows.
@@ -2976,7 +1433,6 @@ export default {
       .catch(() => {});
     this.loadMempoolSettings();
     this.loadLanguagePreference();
-    this.checkBiometricAvailability();
     // Probe whether FLAG_SECURE control is available on this build —
     // gates the visibility of the Screen Privacy toggle row.
     this.screenPrivacySupported = isScreenPrivacySupported();
@@ -3012,15 +1468,24 @@ export default {
     // the row shows the current state on first paint.
     this.refreshSparkLightningAddress();
 
-    // Handle deep link from wallet switcher "Manage Wallets" button
-    if (this.$route.query.section === 'wallets') {
-      this.$nextTick(() => { this.showWalletsDialog = true; });
+    // ?section=wallets (the home switcher's Manage button) needs nothing
+    // more: the wallets head this page. ?section=advanced opens Advanced once.
+    if (this.$route.query.section === 'advanced') {
+      // Opened once: Back from here must not open it again.
+      const { section, ...query } = this.$route.query;
+      this.$router.replace({ query }).catch(() => {}).then(() => { this.showAdvancedSheet = true; });
+    }
+
+
+    // Long-pressing a BuhoGO tile in Quick Settings (#445).
+    if (this.$route.query.section === 'quick-access') {
+      this.$nextTick(() => this.openQuickAccessFromRoute());
     }
 
     // Native-only redirect. A direct web navigation to /learn* is bounced
     // here by the router guard (see router/routes.js) with ?getApp=learn.
     // Open the shared Get-the-App dialog so the user learns that Learn &
-    // Earn is app-only, matching the card-tap path in onFeatureSelect.
+    // Earn is app-only, the same message the Learn & Earn card gives on the web.
     if (this.$route.query.getApp === 'learn') {
       this.$nextTick(() => this.promptForLearnEarnApp());
     }
@@ -3032,37 +1497,37 @@ export default {
     }
   },
   methods: {
-    openKitAction(action) {
-      this.pendingKitAction = action;
-      this.showKitSheet = false;
+    /**
+     * Open the Quick access sheet for ?section=quick-access. The query is
+     * dropped first, so the next long-press on a tile changes the route again
+     * and the watcher above sees it; the sheet opens only after that
+     * navigation, because a dialog closes itself on a route change.
+     */
+    openQuickAccessFromRoute() {
+      const { section, ...query } = this.$route.query;
+      const dropped = section === 'quick-access' ? this.$router.replace({ query }).catch(() => {}) : Promise.resolve();
+      dropped.then(() => {
+        if (this.quickAccessSupported || iosQuickAccessSupported()) this.openQuickAccess();
+      });
     },
 
-    onKitHidden() {
-      // Hand off only after the dialog closes, preserving focus and one sheet at a time.
-      const action = this.pendingKitAction;
-      this.pendingKitAction = null;
-      if (action === 'how') this.showHowExit = true;
-      else if (action === 'cloud') this.showKitCloudBackup = true;
+    openBrantaSite() {
+      openInAppBrowser('https://branta.pro')
     },
 
     ...mapActions(useWalletStore, [
       'initialize',
-      'addWallet',
-      'removeWallet',
       'updateWalletName',
       'setDefaultWallet',
       'switchActiveWallet',
       'connectWallet',
       'disconnectAll',
-      'disconnectNwcWallets',
-      'disconnectLNBitsWallets',
       'updateCurrencyPreferences',
       'loadExchangeRates',
       'getSparkMnemonic',
       'connectSparkWallet',
       'updateBip177Preference',
       'confirmBackup',
-      'updateBiometricsEnabled',
       'setWalletLightningAddress',
     ]),
 
@@ -3082,9 +1547,9 @@ export default {
      */
     openSeedPhraseDialog(mode, walletId = null) {
       this.seedPhraseMode = mode;
-      // This page's own rows act on the active wallet; only the identity
-      // deep link names one, and it sets the field before calling.
-      if (walletId !== null) this.seedPhraseWalletId = walletId;
+      // No id: the active wallet. An id names a wallet set aside on another
+      // phrase; it never carries over to the next opening.
+      this.seedPhraseWalletId = walletId;
       this.showSeedPhraseDialog = true;
     },
 
@@ -3095,152 +1560,19 @@ export default {
       // `activeSparkBackedUp` computed.
     },
 
-    // ─── Kiosk Mode ───────────────────────────────────
-
-    handleKioskToggle(val) {
-      if (val) {
-        // Pre-select an existing kiosk destination if one was set previously,
-        // otherwise default to the currently active wallet so the wizard's
-        // wallet step always has a sensible default and can never produce
-        // a half-configured state (kiosk enabled, no destination).
-        // Only pre-select a wallet the kiosk can actually charge through
-        // (Arkade is filtered out of the picker while its Lightning rail is
-        // out; a hidden ineligible selection would let Next persist it).
-        const eligible = new Set(this.kioskEligibleWallets.map((w) => w.id));
-        const preferred = this.walletStore.kioskWalletId || this.walletStore.activeWalletId || '';
-        this.kioskWalletSelection = eligible.has(preferred)
-          ? preferred
-          : (this.kioskEligibleWallets[0]?.id || '');
-        this.showKioskPinSetupDialog = true;
-      } else {
-        this.showKioskDisableDialog = true;
-      }
-    },
-
-    async advanceFromKioskWalletSelect() {
-      if (!this.kioskWalletSelection) return;
-      // Defense in depth: never persist a wallet the picker doesn't offer.
-      if (!this.kioskEligibleWallets.some((w) => w.id === this.kioskWalletSelection)) return;
-      await this.walletStore.setKioskWallet(this.kioskWalletSelection);
-      this.kioskPinSetupStep = 'enter';
-    },
-
-    handleKioskPinSetupComplete(pin) {
-      if (this.kioskPinSetupStep === 'enter') {
-        this.kioskPinFirst = pin;
-        this.kioskPinSetupStep = 'confirm';
-        this.kioskPinError = '';
-        this.$nextTick(() => this.$refs.kioskSetupPinPadRef?.reset());
-      } else {
-        if (pin === this.kioskPinFirst) {
-          this.walletStore.enableKiosk(pin, this.walletStore.kioskWalletId || '');
-          this.showKioskPinSetupDialog = false;
-          this.$q.notify({ message: this.$t('kiosk.kioskEnabled'), color: 'positive' });
-        } else {
-          this.kioskPinError = this.$t('kiosk.pinMismatch');
-        }
-      }
-    },
-
-    resetKioskPinSetup() {
-      this.kioskPinSetupStep = 'intro';
-      this.kioskPinFirst = '';
-      this.kioskPinError = '';
-    },
-
-    handleKioskChangePinComplete(pin) {
-      if (this.kioskChangePinStep === 'verify') {
-        if (this.walletStore.verifyKioskPin(pin)) {
-          this.kioskChangePinStep = 'enter';
-          this.kioskChangePinError = '';
-          this.$nextTick(() => this.$refs.kioskChangePinPadRef?.reset());
-        } else {
-          this.kioskChangePinError = this.$t('kiosk.incorrectPin');
-        }
-      } else if (this.kioskChangePinStep === 'enter') {
-        this.kioskChangePinFirst = pin;
-        this.kioskChangePinStep = 'confirm';
-        this.kioskChangePinError = '';
-        this.$nextTick(() => this.$refs.kioskChangePinPadRef?.reset());
-      } else {
-        if (pin === this.kioskChangePinFirst) {
-          this.walletStore.changeKioskPin(pin);
-          this.showKioskChangePinDialog = false;
-          this.$q.notify({ message: this.$t('kiosk.pinChanged'), color: 'positive' });
-        } else {
-          this.kioskChangePinError = this.$t('kiosk.pinMismatch');
-        }
-      }
-    },
-
-    resetKioskChangePin() {
-      this.kioskChangePinStep = 'verify';
-      this.kioskChangePinFirst = '';
-      this.kioskChangePinError = '';
-    },
-
-    handleKioskDisablePin(pin) {
-      if (this.walletStore.verifyKioskPin(pin)) {
-        this.walletStore.disableKiosk();
-        this.showKioskDisableDialog = false;
-        this.$q.notify({ message: this.$t('kiosk.kioskDisabled'), color: 'positive' });
-      } else {
-        this.kioskDisableError = this.$t('kiosk.incorrectPin');
-      }
-    },
-
-    resetKioskDisable() {
-      this.kioskDisableError = '';
-    },
-
-    confirmKioskWalletSelection() {
-      this.walletStore.setKioskWallet(this.kioskWalletSelection);
-      this.showKioskWalletPicker = false;
-    },
-
-    updateKioskTipValue(idx, val) {
-      const arr = [...this.walletStore.kioskTipValues];
-      arr[idx] = parseInt(val) || 0;
-      this.walletStore.setKioskTipValues(arr);
-    },
-
-    async handleStartKiosk() {
-      if (!this.walletStore.kioskWalletId) {
-        this.$q.notify({ message: this.$t('kiosk.noWalletSelected'), color: 'warning' });
-        return;
-      }
-      this.kioskActivating = true;
-      try {
-        await this.walletStore.activateKioskMode();
-        this.$router.push('/kiosk');
-      } catch (err) {
-        console.error('Kiosk activation failed:', err);
-        this.walletStore.showPaymentError(err, {
-          context: 'kiosk',
-          walletType: this.walletStore.activeWalletType,
-          route: 'Kiosk activation',
-          t: this.$t.bind(this),
-        });
-      } finally {
-        this.kioskActivating = false;
-      }
-    },
-
     // ─── LNbits Lightning Address ─────────────────────────────────────
 
     /**
-     * Construct a one-shot LNBitsWalletProvider for the active LNbits
-     * wallet. We deliberately mirror the throwaway pattern used by
-     * LNBitsSetupPage (it doesn't go through the connected provider
-     * registry in `walletStore.providers`, so the call path is identical
-     * whether the wallet was just added or has been around for months).
+     * Construct a one-shot LNBitsWalletProvider for an LNbits wallet. We
+     * deliberately mirror the throwaway pattern used by LNBitsSetupPage (it
+     * doesn't go through the connected provider registry in
+     * `walletStore.providers`, so the call path is identical whether the
+     * wallet was just added or has been around for months).
      *
-     * @returns {LNBitsWalletProvider|null} a fresh provider, or null
-     *   if the active wallet isn't an LNbits wallet (defensive guard;
-     *   callers gate on `isActiveWalletLNBits` already).
+     * @returns {LNBitsWalletProvider|null} a fresh provider, or null if the
+     *   wallet isn't an LNbits wallet.
      */
-    _buildActiveLNBitsProvider() {
-      const wallet = this.activeWallet;
+    _buildLNBitsProvider(wallet) {
       if (!wallet || wallet.type !== 'lnbits') return null;
       const conn = wallet.connectionData || {};
       return new LNBitsWalletProvider(wallet.id, {
@@ -3251,110 +1583,109 @@ export default {
       });
     },
 
-    /**
-     * Probe the active LNbits wallet for `lnurlp` extension availability
-     * and cache the result. Idempotent: cached results short-circuit so
-     * navigation back-and-forth doesn't re-hit the server.
-     *
-     * Called from the watcher above. Safe to call when the active wallet
-     * is not LNbits — it's a no-op in that case.
-     */
-    async maybeProbeLnurlpForActiveWallet() {
-      const wallet = this.activeWallet;
-      if (!wallet || wallet.type !== 'lnbits') return;
-      // Already probed this wallet this session — keep the cached value.
-      if (Object.prototype.hasOwnProperty.call(this.lnurlpAvailability, wallet.id)) return;
-
-      const provider = this._buildActiveLNBitsProvider();
-      if (!provider) return;
-
-      let available = false;
-      try {
-        available = await provider.checkLnurlpAvailable();
-      } catch (err) {
-        // `checkLnurlpAvailable` swallows its own errors and returns
-        // false, but be belt-and-braces here in case the contract drifts.
-        console.warn('[settings] lnurlp probe failed:', err);
-        available = false;
-      }
-      // Reassign the whole map so Vue picks up the change.
-      this.lnurlpAvailability = { ...this.lnurlpAvailability, [wallet.id]: available };
+    /** The wallet the LNbits address sheet is working on. */
+    _lnAddressSheetWallet() {
+      return this.wallets.find((w) => w.id === this.lnAddressSheet.walletId) || null;
     },
 
     /**
-     * Open the lightning-address dialog. Handles both states uniformly:
-     *   • If the wallet already has an address, opens in pick-mode with
-     *     the server's existing addresses listed so the user can swap.
-     *   • If not, opens in create-mode (the dialog auto-detects based
-     *     on the existingAddresses array we pass in).
-     *
-     * Listing failures are non-fatal: the dialog still opens in create
-     * mode with an empty existing list so the user can still create.
+     * An LNbits wallet's Lightning address row, for its page:
+     *   { state, address }, state one of
+     *   'set'          — address attached; opens the sheet to swap it.
+     *   'unsetReady'   — no address yet, Pay Links answers; opens the sheet
+     *                    to pick or create one.
+     *   'unsetBlocked' — the server says Pay Links is off; opens the sheet
+     *                    that says who can turn it on.
+     *   'unknown'      — the server could not be asked; a tap asks again.
+     *   'probing'      — not asked yet.
      */
-    async openLightningAddressDialog() {
-      const wallet = this.activeWallet;
+    lnbitsAddressStateFor(wallet) {
+      const address = this.walletStore.lightningAddressOf(wallet) || '';
+      if (address) return { state: 'set', address };
+      const status = this.lnurlpStatus[wallet.id];
+      const state = { available: 'unsetReady', off: 'unsetBlocked', unknown: 'unknown' }[status] || 'probing';
+      return { state, address: '' };
+    },
+
+    /** Ask the wallet's server about Pay Links (lnurlp), cache and return the answer ('available' | 'off' | 'unknown'). */
+    async probeLnurlpFor(wallet) {
+      const provider = this._buildLNBitsProvider(wallet);
+      if (!provider) return 'unknown';
+      const status = await provider.lnurlpStatus();
+      this.lnurlpStatus = { ...this.lnurlpStatus, [wallet.id]: status };
+      return status;
+    },
+
+    /** The address sheet's "check again" button: the wallet it is open for. */
+    probeLnurlpForSheetWallet() {
+      return this.probeLnurlpFor(this._lnAddressSheetWallet());
+    },
+
+    /**
+     * The Lightning Address row on an LNbits wallet's page. Pay Links
+     * answering opens the address step (pick when addresses exist, else
+     * create); Pay Links off opens the step that says who can turn it on; a
+     * server that cannot be reached is asked once more, then said so.
+     */
+    async openLightningAddressDialog(walletId) {
+      const wallet = this.wallets.find((w) => w.id === walletId);
       if (!wallet || wallet.type !== 'lnbits') return;
 
-      const provider = this._buildActiveLNBitsProvider();
-      if (!provider) return;
-
-      // Re-probe lazily if we somehow didn't on mount (defensive — the
-      // watcher should have run by now, but it's free to be safe).
-      if (!Object.prototype.hasOwnProperty.call(this.lnurlpAvailability, wallet.id)) {
-        await this.maybeProbeLnurlpForActiveWallet();
-      }
-      if (this.lnurlpAvailability[wallet.id] === false) {
-        this.$q.notify({
-          type: 'warning',
-          message: this.$t('Lightning Address not supported'),
-          caption: this.$t('Not supported by this LNbits server'),
-          timeout: 4000,
-        });
+      let status = this.lnurlpStatus[wallet.id];
+      if (status !== 'available' && status !== 'off') status = await this.probeLnurlpFor(wallet);
+      if (status === 'unknown') {
+        this.$q.notify({ type: 'warning', message: this.$t("Couldn't reach the server"), caption: this.lnbitsDomainOf(wallet), timeout: 3000 });
         return;
       }
 
-      let existing = [];
-      try {
-        existing = await provider.listLightningAddresses();
-      } catch (err) {
-        // Extension present but listing failed (transient server issue,
-        // auth quirk, etc.) — let the user proceed in create mode rather
-        // than block them at the row.
-        console.warn('[settings] listLightningAddresses failed:', err);
-      }
-
-      const domain = this.lnbitsServerDomain
-        || (wallet.connectionData?.serverUrl
-          ? this._safeHostname(wallet.connectionData.serverUrl)
-          : '');
-
-      this.lnAddressPrompt = {
-        visible: true,
+      this.lnAddressSheet = {
+        visible: false,
+        view: status === 'off' ? 'paylinks' : 'address',
         walletId: wallet.id,
-        domain,
-        existingAddresses: existing,
+        serverUrl: wallet.connectionData?.serverUrl || '',
+        domain: this.lnbitsDomainOf(wallet),
+        existingAddresses: [],
         defaultUsername: wallet.name || '',
-        // Closure keeps the provider instance alive for the dialog's
-        // lifecycle — see LNBitsSetupPage.maybePromptLightningAddress
-        // for the same pattern. `options` carries an optional LUD-09
-        // successText (success_text) for the new pay link.
-        createAddress: (username, options = {}) =>
-          provider.createLightningAddress({ username, successText: options.successText }),
       };
+      if (status === 'available') await this._loadLnbitsAddresses();
+      // The person closed this wallet's page, or asked for another wallet's address, meanwhile.
+      if (this.detailWalletId !== wallet.id || this.lnAddressSheet.walletId !== wallet.id) return;
+      this.lnAddressSheet.visible = true;
     },
 
-    /**
-     * Parse just the hostname portion of a URL. Used as a fallback when
-     * `lnbitsServerDomain` isn't yet computed (rare race).
-     */
-    _safeHostname(rawUrl) {
-      try { return new URL(rawUrl).hostname; }
-      catch { return rawUrl; }
+    /** Pay Links was turned on while the sheet was open: on to the address step. */
+    async showLnbitsAddressStep() {
+      this.lnurlpStatus = { ...this.lnurlpStatus, [this.lnAddressSheet.walletId]: 'available' };
+      await this._loadLnbitsAddresses();
+      this.lnAddressSheet.view = 'address';
+    },
+
+    async _loadLnbitsAddresses() {
+      const provider = this._buildLNBitsProvider(this._lnAddressSheetWallet());
+      try {
+        this.lnAddressSheet.existingAddresses = provider ? await provider.listLightningAddresses() : [];
+      } catch (err) {
+        // Pay Links answered but listing failed: creating still works.
+        console.warn('[settings] listLightningAddresses failed:', err);
+        this.lnAddressSheet.existingAddresses = [];
+      }
+    },
+
+    createLnbitsAddress(username, options = {}) {
+      const provider = this._buildLNBitsProvider(this._lnAddressSheetWallet());
+      if (!provider) return Promise.reject(new Error(this.$t('Could not create address.')));
+      return provider.createLightningAddress({ username, successText: options.successText });
+    },
+
+    /** The LNbits server's host name, for captions ("demo.lnbits.com"). */
+    lnbitsDomainOf(wallet) {
+      const url = wallet?.connectionData?.serverUrl || '';
+      try { return new URL(url).hostname; }
+      catch { return url; }
     },
 
     async onLightningAddressConfirm({ address, isNew }) {
-      const walletId = this.lnAddressPrompt.walletId;
-      this._resetLnAddressPrompt();
+      const walletId = this.lnAddressSheet.walletId;
       if (!walletId || !address) return;
 
       try {
@@ -3381,25 +1712,11 @@ export default {
       }
     },
 
-    onLightningAddressSkip() {
-      this._resetLnAddressPrompt();
-    },
-
-    _resetLnAddressPrompt() {
-      this.lnAddressPrompt = {
-        visible: false,
-        walletId: null,
-        domain: '',
-        existingAddresses: [],
-        defaultUsername: '',
-        createAddress: null,
-      };
-    },
-
-    async openCurrencyDialog() {
-      // Refresh exchange rates before showing dialog
-      await this.loadExchangeRates()
+    openCurrencyDialog() {
+      // Open at once; the rates refresh behind it. Choosing a currency never
+      // needs a rate, so a slow or down rate source must not block the picker.
       this.showCurrencyDialog = true
+      this.loadExchangeRates()
     },
 
     /**
@@ -3412,59 +1729,13 @@ export default {
       toggleThemeWithSweep(this.$q)
     },
 
-    /**
-     * Fan-out router for quick-toggle pills. Keeps the underlying
-     * setters / dialogs as the single source of truth — quick toggles
-     * are a shortcut surface, not a second implementation path.
-     */
-    onQuickToggle(id) {
-      switch (id) {
-        case 'theme':
-          this.handleToggleDark();
-          return;
-        case 'display':
-          this.setDisplayCurrency(
-            this.defaultDisplayCurrency === 'bitcoin' ? 'fiat' : 'bitcoin',
-          );
-          return;
-        case 'hide-balance':
-          this.walletStore.setBalanceHidden();
-          return;
-        case 'app-lock':
-          if (!this.isNativeApp) {
-            // Web: no native biometric API exists. Surface the
-            // limitation honestly with the same Get-the-App prompt
-            // we use for screen privacy.
-            this.promptForApp(
-              this.$t('Biometric app lock runs on the device and is only available in the BuhoGO Android app. Install it from Google Play to unlock the app with your fingerprint or face.')
-            );
-            return;
-          }
-          this.toggleBiometrics(!this.biometricsEnabled);
-          return;
+    protectionLabel,
+    openProtection() {
+      if (!Capacitor.isNativePlatform()) {
+        this.promptForApp(this.$t('Install BuhoGO on your phone to verify payments or lock the app.'));
+        return;
       }
-    },
-
-    /**
-     * Routes a feature-card tap to the right surface. Same fan-out
-     * pattern as the quick-toggle and attention-strip handlers —
-     * keeps the underlying dialogs / routes / toggles as the single
-     * source of truth, with the card surface staying purely visual.
-     *
-     * For Kiosk: tapping the card always flips the toggle. The
-     * setup dialog opens automatically on the off→on transition via
-     * `handleKioskToggle`, so the user sees the same first-run flow
-     * whether they tap the card or the section toggle.
-     */
-    onFeatureSelect(id) {
-      switch (id) {
-        case 'auto-transfer':
-          this.showAutoTransferDialog = true;
-          return;
-        case 'kiosk':
-          this.handleKioskToggle(!this.walletStore.kioskEnabled);
-          return;
-      }
+      this.showProtection = true;
     },
 
     /**
@@ -3498,6 +1769,21 @@ export default {
       this.walletStore.persistState();
     },
 
+    /** Haptics on or off; turning them on answers with one tap, so the user feels what they chose. */
+    updateHaptics(value) {
+      if (!this.hapticsSupported) {
+        if (value) {
+          this.promptForApp(
+            this.$t('Haptics are felt through the phone and are only available in the BuhoGO Android app. Install it from Google Play to feel a tap for payments, errors and other key moments.')
+          )
+        }
+        return
+      }
+      setHapticsEnabled(value)
+      this.hapticsOn = value
+      if (value) haptics.tap()
+    },
+
     updateAmountFormat(value) {
       this.updateBip177Preference(value)
 
@@ -3516,6 +1802,13 @@ export default {
       return SELECTABLE_FIAT_CURRENCIES
     },
 
+    /** What one unit of the currency buys, "$1 = 1,180 sats". The stored rate is the price of one bitcoin. */
+    fiatUnitRate(currency) {
+      const btcPrice = this.exchangeRates[currency.toLowerCase()]
+      const sats = btcPrice > 0 ? this.formatSats(Math.round(100000000 / btcPrice)) : '--'
+      return `${this.getCurrencySymbol(currency)}1 = ${sats}`
+    },
+
     getCurrencySymbol(currency) {
       return fiatSymbol(currency)
     },
@@ -3526,69 +1819,6 @@ export default {
 
     formatBalance(balance) {
       return formatAmount(balance, this.useBip177Format)
-    },
-
-    async checkBiometricAvailability() {
-      const { available, biometryType } = await isBiometricAvailable()
-      this.biometricsAvailable = available
-      this.biometryType = biometryType
-      // Sync toggle with store
-      const store = useWalletStore()
-      this.biometricsEnabled = store.biometricsEnabled
-    },
-
-    async toggleBiometrics(value) {
-      if (value) {
-        // Probe availability before showing the explain dialog so we can
-        // tell the user which method will actually be used (fingerprint,
-        // Face ID, device PIN). If nothing is available, bail early with
-        // a plain-language notice. The toggle stays visually OFF (via
-        // the one-way :model-value binding) until the dialog confirms.
-        const { available, biometryType } = await isBiometricAvailable()
-        if (!available) {
-          this.$q.notify({
-            message: this.$t('No screen lock set on this device'),
-            color: 'warning',
-            timeout: 3000
-          })
-          return
-        }
-
-        this.pendingBiometryType = biometryType
-        this.showBiometricEnableDialog = true
-      } else {
-        // Straightforward disable. A follow-up should gate this behind
-        // re-auth so a briefly-unlocked phone can't flip it off with a
-        // single tap (known gap tracked separately).
-        this.biometricsEnabled = false
-        this.updateBiometricsEnabled(false)
-        this.$q.notify({
-          message: this.$t('App lock disabled'),
-          color: 'positive',
-          timeout: 1500
-        })
-      }
-    },
-
-    /**
-     * The in-app switch. Turning it on asks the OS the first time; a denial is
-     * final on Android, so we say where the user can change their mind instead
-     * of pretending the toggle worked.
-     */
-    async toggleNotifications(value) {
-      if (!value) {
-        this.notificationsStore.disable();
-        return;
-      }
-      const on = await this.notificationsStore.enable();
-      if (on) return;
-      this.$q.notify({
-        message: this.notificationsStore.permission === 'denied'
-          ? this.$t('Notifications are blocked for BuhoGO in your phone settings.')
-          : this.$t('Notifications not available'),
-        color: 'warning',
-        timeout: 3500,
-      });
     },
 
     /**
@@ -3641,12 +1871,37 @@ export default {
       }
     },
 
+    /** Quick access in the app; the Get-the-App dialog on the web. */
+    async openQuickAccess() {
+      if (iosQuickAccessSupported()) {
+        try {
+          await showIOSQuickAccess({
+            locale: this.$i18n.locale,
+            dark: this.$q.dark.isActive,
+            hasWallet: !!this.walletStore.activeWallet,
+            kiosk: this.walletStore.kioskEnabled,
+            appLock: this.walletStore.biometricsEnabled,
+          });
+        } catch {
+          this.$q.notify({ message: this.$t('Could not open Quick access. Try again.'), timeout: 3000 });
+        }
+        return;
+      }
+      if (this.quickAccessSupported) {
+        this.showQuickAccessSheet = true;
+        return;
+      }
+      this.promptForApp(
+        this.$t('Quick access lets you open BuhoGO actions from your phone’s Home screen. Use the mobile app to set up shortcuts.')
+      );
+    },
+
     /**
      * Open the shared Get-the-App dialog with a feature-specific
      * message. Used by every native-only feature that wants to
      * surface honestly on web instead of being silently disabled —
-     * screen privacy, biometric app lock, future Android-only
-     * protections.
+     * screen privacy, biometric app lock, haptics, Quick access,
+     * future Android-only protections.
      *
      * @param {string} message - already-localized body line
      *   describing the feature being requested.
@@ -3658,7 +1913,7 @@ export default {
 
     /**
      * Open the shared Get-the-App dialog for Learn & Earn. Single source
-     * of the app-only message so the card-tap gate (onFeatureSelect) and
+     * of the app-only message so the card-tap gate and
      * the router-guard redirect landing (mounted) stay in sync.
      */
     promptForLearnEarnApp() {
@@ -3667,70 +1922,36 @@ export default {
       );
     },
 
-    /**
-     * Called by BiometricEnableDialog after the user confirmed AND the
-     * native biometric prompt passed. The dialog owns the auth flow; at
-     * this point we just persist the setting and confirm back to the
-     * user that it is now active.
-     */
-    onBiometricEnableConfirmed() {
-      this.biometricsEnabled = true
-      this.updateBiometricsEnabled(true)
-      this.$q.notify({
-        message: this.$t('App lock enabled'),
-        color: 'positive',
-        timeout: 1500
-      })
-    },
-
     getWalletAvatarClass(wallet) {
       const colors = ['wallet-green', 'wallet-blue', 'wallet-purple', 'wallet-orange', 'wallet-red']
       const index = wallet.id.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0) % colors.length
       return colors[index]
     },
 
-    validateNwcString(nwcString) {
-      // Single source of truth for what counts as a valid NWC string —
-      // see src/utils/nwcConnection.js. Accepts every known prefix variant
-      // and validates the required params (relay, secret, pubkey) structurally.
-      const result = parseNwcConnection(nwcString)
-      if (result.ok) return true
-      const key = NWC_REASON_I18N_KEYS[result.reason] || 'Invalid connection string format'
-      return this.$t(key)
+    /**
+     * Live for the detail panel: connected, and for NWC also answering when
+     * last asked (store.nwcStatus), so a silent wallet offers Reconnect.
+     */
+    isWalletLive(wallet) {
+      if (!this.connectionStates[wallet.id]?.connected) return false;
+      if (this.walletStore.connectionEnded[wallet.id]) return false;
+      if ((wallet.type || 'nwc') !== 'nwc') return true;
+      return !['no-answer', 'relay', 'ended'].includes(this.walletStore.nwcStatus[wallet.id]);
     },
 
-    async addNewWallet() {
-      if (!this.isValidNewWallet) return
-
-      this.isAddingWallet = true
-      try {
-        // Persist the canonical NWC form so the store and provider only
-        // ever see one shape (handles the no-slash / no-plus / lightning:
-        // wrapper variants transparently).
-        const parsed = parseNwcConnection(this.newWalletNwc)
-        await this.addWallet({
-          name: this.newWalletName.trim(),
-          nwcUrl: parsed.ok ? parsed.normalized : this.newWalletNwc.trim()
-        })
-
-        this.showAddWalletDialog = false
-        this.newWalletName = ''
-        this.newWalletNwc = ''
-
-        this.$q.notify({
-          type: 'positive',
-          message: this.$t('Wallet connected'),
-
-        })
-      } catch (error) {
-        this.walletStore.showPaymentError(error, {
-          context: 'connect',
-          route: 'Add wallet',
-          t: this.$t.bind(this),
-        })
-      } finally {
-        this.isAddingWallet = false
+    /**
+     * The detail panel's line about a connection that is not working: what
+     * ended it and what brings it back, or that the wallet is offline.
+     */
+    connectionProblemText(wallet) {
+      if (this.walletStore.connectionEnded[wallet.id]) {
+        return wallet.type === 'lnbits'
+          ? this.$t('LNbits no longer opens this wallet with its key. Disconnect it here, then add it again with a current key.')
+          : this.$t('This connection was removed or has expired. Create a new one in {wallet}.', { wallet: wallet.name });
       }
+      return this.connectionStates[wallet.id]?.error
+        ? this.$t('This wallet is offline right now. Check your connection, then tap Reconnect.')
+        : '';
     },
 
     async reconnectWallet(walletId) {
@@ -3746,6 +1967,15 @@ export default {
           void this.walletStore.reconcileSpark([walletId], 'user')
         } else {
           await this.connectWallet(walletId)
+          // NWC: connecting only sets the connection up. Ask the wallet, and
+          // only call it reconnected when it answered.
+          if ((wallet?.type || 'nwc') === 'nwc') {
+            const status = await this.walletStore.refreshNwcDetails(walletId)
+            if (status === 'ended') throw nwcError('UNAUTHORIZED')
+            if (status !== 'answering') {
+              throw nwcError(status === 'relay' ? NWC_ERROR.RELAY_UNREACHABLE : NWC_ERROR.NO_ANSWER)
+            }
+          }
         }
         this.$q.notify({
           type: 'positive',
@@ -3755,6 +1985,7 @@ export default {
         this.walletStore.showPaymentError(error, {
           context: 'connect',
           route: 'Reconnect wallet',
+          walletName: this.wallets.find(w => w.id === walletId)?.name || '',
           t: this.$t.bind(this),
         })
       } finally {
@@ -3779,122 +2010,93 @@ export default {
       }
     },
 
-    confirmDisconnectNwc() {
-      this.dangerConfirmTitle = this.$t('Remove NWC Connections');
-      this.dangerConfirmMessage = this.$t('This will remove all NWC wallet connections. Your Spark wallet will not be affected. You can reconnect NWC wallets later using your connection strings.');
-      this.dangerConfirmButtonText = this.$t('Remove NWC');
-      this.dangerConfirmInput = '';
-      this.dangerConfirmAction = 'disconnectNwc';
-      this.showDangerConfirmDialog = true;
-    },
-
-    confirmDisconnectLNBits() {
-      this.dangerConfirmTitle = this.$t('Remove LNbits Connections');
-      this.dangerConfirmMessage = this.$t('This will remove all LNbits wallet connections. Your Spark wallet and NWC connections will not be affected. You can reconnect LNbits wallets later using your credentials.');
-      this.dangerConfirmButtonText = this.$t('Remove LNbits');
-      this.dangerConfirmInput = '';
-      this.dangerConfirmAction = 'disconnectLNBits';
-      this.showDangerConfirmDialog = true;
-    },
-
-    confirmDeleteSparkWallet() {
-      if (!this.sparkWallets.length) return;
-
-      const count = this.sparkWallets.length;
-      this.dangerConfirmTitle = this.$t('Delete Spark Wallets');
-      this.dangerConfirmMessage = (count > 1
-        ? this.$t('This will permanently delete all {count} Spark wallets. Make sure you have backed up your seed phrases. This action cannot be undone.', { count })
-        : this.$t('This will permanently delete your Spark wallet. Make sure you have backed up your seed phrase. This action cannot be undone.'))
-        + ' ' + this.$t('The last saved exit kit stays on this phone in case you add the wallet again with the same words.');
-      this.dangerConfirmButtonText = this.$t('Delete');
-      this.dangerConfirmInput = '';
-      this.dangerConfirmAction = 'deleteSparkWallet';
-      this.showDangerConfirmDialog = true;
-    },
-
-    confirmDeleteArkadeWallet() {
-      if (!this.wallets.some(w => w.type === 'arkade')) return;
-
-      this.dangerConfirmTitle = this.$t('Delete Arkade Wallet');
-      this.dangerConfirmMessage = this.$t('This will permanently delete your Arkade wallet. Make sure you have backed up your recovery phrase. This action cannot be undone.');
-      this.dangerConfirmButtonText = this.$t('Delete');
-      this.dangerConfirmInput = '';
-      this.dangerConfirmAction = 'deleteArkadeWallet';
-      this.showDangerConfirmDialog = true;
-    },
-
-    async executeDangerAction() {
-      if (this.dangerConfirmInput !== this.dangerConfirmPhrase) return;
-
-      this.isDangerActionLoading = true;
-
+    /** Names joined the way the person's language joins them ("Alby Hub and Kitty"). */
+    listNames(names) {
       try {
-        if (this.dangerConfirmAction === 'disconnectNwc') {
-          await this.disconnectNwcWallets();
-          this.$q.notify({
-            type: 'positive',
-            message: this.$t('NWC connections removed'),
+        return new Intl.ListFormat(this.$i18n.locale, { style: 'long', type: 'conjunction' }).format(names);
+      } catch {
+        return names.join(', ');
+      }
+    },
 
-          });
-          this.showDangerConfirmDialog = false;
-        } else if (this.dangerConfirmAction === 'disconnectLNBits') {
-          await this.disconnectLNBitsWallets();
-          this.$q.notify({
-            type: 'positive',
-            message: this.$t('LNbits connections removed'),
+    /** Every Spark wallet, and their shared recovery phrase, off this phone. */
+    confirmRemoveSpark() {
+      const balanceSats = this.sparkWallets.reduce((sum, w) => sum + (this.walletStore.getDisplayBalance(w.id).balance || 0), 0);
+      const copy = sparkRemovalCopy({
+        check: this.walletStore.sparkRemovalCheck(),
+        t: this.$t.bind(this),
+        formatAmount: this.formatSats,
+        balanceSats,
+        includesKioskWallet: this.walletStore.kioskEnabled && this.sparkWallets.some((w) => w.id === this.walletStore.kioskWalletId),
+      });
+      if (copy.blocked) {
+        this.showRemovalBlocked(copy, this.sparkWallets[0]?.id);
+        return;
+      }
+      this.askToRemove(copy, () => this.walletStore.removeSparkFromDevice(), () => this.confirmRemoveSpark());
+    },
 
-          });
-          this.showDangerConfirmDialog = false;
-        } else if (this.dangerConfirmAction === 'deleteSparkWallet') {
-          // removeWallet handles the entire wallet group, so one call is enough
-          const firstSpark = this.sparkWallets[0];
-          if (firstSpark) {
-            await this.removeWallet(firstSpark.id);
-          }
-          this.$q.notify({
-            type: 'positive',
-            message: this.$t('Spark wallets deleted'),
-          });
-          this.showDangerConfirmDialog = false;
-        } else if (this.dangerConfirmAction === 'deleteArkadeWallet') {
-          // Single Arkade wallet by design; removeWallet disconnects it and
-          // deletes its local databases (cache + pending-swap store).
-          const arkade = this.wallets.find(w => w.type === 'arkade');
-          if (arkade) {
-            await this.removeWallet(arkade.id);
-          }
-          this.$q.notify({
-            type: 'positive',
-            message: this.$t('Arkade wallet deleted'),
-          });
-          this.showDangerConfirmDialog = false;
-        } else if (this.dangerConfirmAction === 'removeWallet') {
-          await this.removeWallet(this.walletToRemove.id);
-          this.$q.notify({
-            type: 'positive',
-            message: this.$t('Wallet removed'),
+    /** Every connected wallet (NWC, LNbits): only connections leave. */
+    confirmDisconnectAll() {
+      const wallets = this.wallets.filter((w) => walletKind(w) === WALLET_KIND.CONNECTED);
+      if (!wallets.length) return;
+      const copy = disconnectAllCopy({
+        wallets,
+        t: this.$t.bind(this),
+        listNames: this.listNames,
+        includesKioskWallet: this.walletStore.kioskEnabled && wallets.some((w) => w.id === this.walletStore.kioskWalletId),
+      });
+      this.askToRemove(copy, () => this.walletStore.disconnectConnectedWallets());
+    },
 
-          });
-          this.showDangerConfirmDialog = false;
-          this.walletToRemove = null;
-        }
+    /**
+     * Ask the way the copy says: a plain alert, or the typed confirmation
+     * when a recovery phrase leaves this phone. `recheck` runs again when
+     * the store refuses because something changed since the check.
+     */
+    askToRemove(copy, remove, recheck = null) {
+      if (copy.typed) {
+        this.typedRemoval = { copy, remove, recheck };
+        this.typedRemovalInput = '';
+        this.showTypedRemoval = true;
+        return;
+      }
+      this.$q.dialog({
+        title: copy.title,
+        message: copy.message,
+        cancel: { label: this.$t('Cancel'), flat: true, noCaps: true },
+        ok: { label: copy.confirmLabel, color: 'negative', flat: true, noCaps: true },
+        class: this.$q.dark.isActive ? 'card_dark_style' : 'card_light_style',
+        dark: this.$q.dark.isActive,
+      }).onOk(() => this.runRemoval(copy, remove, recheck));
+    },
 
-        // Redirect to welcome page if no wallets remain after any deletion
-        if (this.wallets.length === 0) {
-          this.$router.push('/');
-        }
-      } catch (error) {
-        console.error('Danger action error:', error);
-        // Danger actions (delete wallets, disconnect NWC, etc.) don't
-        // fit any specific failure context — the user just needs to
-        // know the action didn't go through. Generic title + raw
-        // error in the technical pane is enough.
-        this.walletStore.showPaymentError(error, {
-          route: `Settings danger action: ${this.dangerConfirmAction}`,
-          t: this.$t.bind(this),
-        });
+    async confirmTypedRemoval() {
+      if (!this.typedRemoval || this.typedRemovalInput !== this.typedRemovalPhrase || this.isRemoving) return;
+      const { copy, remove, recheck } = this.typedRemoval;
+      this.isRemoving = true;
+      try {
+        await this.runRemoval(copy, remove, recheck);
       } finally {
-        this.isDangerActionLoading = false;
+        this.isRemoving = false;
+        this.showTypedRemoval = false;
+      }
+    },
+
+    async runRemoval(copy, remove, recheck) {
+      try {
+        await remove();
+        this.$q.notify({ type: 'positive', message: copy.doneMessage });
+        // Nothing left to manage: back to the start.
+        if (this.wallets.length === 0) this.$router.push('/');
+      } catch (error) {
+        if (error?.code === 'WALLET_REMOVAL_BLOCKED' && recheck) {
+          // The situation changed since the check (money arrived): explain it.
+          this.showTypedRemoval = false;
+          recheck();
+          return;
+        }
+        this.walletStore.showPaymentError(error, { route: 'Remove wallet', t: this.$t.bind(this) });
       }
     },
 
@@ -3909,198 +2111,71 @@ export default {
       return formatAmount(amount, this.useBip177Format);
     },
 
-    confirmRemoveWallet(walletId) {
-      const wallet = this.wallets.find(w => w.id === walletId)
-      if (!wallet) return
-
-      this.walletToRemove = wallet
-      this.dangerConfirmTitle = this.$t('Remove Wallet')
-      this.dangerConfirmMessage = this.$t('Are you sure you want to remove "{name}"? This action cannot be undone.', { name: wallet.name })
-      this.dangerConfirmButtonText = this.$t('Remove Wallet')
-      this.dangerConfirmInput = ''
-      this.dangerConfirmAction = 'removeWallet'
-      this.showDangerConfirmDialog = true
+    /** One wallet off this phone, from its details or the Danger Zone. */
+    async confirmRemoveWallet(walletId) {
+      const wallet = this.wallets.find((w) => w.id === walletId);
+      if (!wallet) return;
+      // Only a balance read just now can show a wallet is empty.
+      if (walletKind(wallet) === WALLET_KIND.ON_PHONE) {
+        await this.walletStore.refreshBalance(walletId).catch(() => {});
+      }
+      const copy = removalCopy({
+        check: this.walletStore.removalCheckFor(walletId),
+        wallet,
+        t: this.$t.bind(this),
+        formatAmount: this.formatSats,
+        balanceSats: this.walletStore.getDisplayBalance(walletId).balance,
+        // Turning kiosk off keeps its wallet for next time: only a kiosk that
+        // is on stops taking payments.
+        isKioskWallet: this.walletStore.kioskEnabled && this.walletStore.kioskWalletId === walletId,
+      });
+      if (copy.blocked) {
+        this.showRemovalBlocked(copy, walletId);
+        return;
+      }
+      this.askToRemove(copy, () => this.walletStore.removeWallet(walletId), () => this.confirmRemoveWallet(walletId));
     },
 
-    loadPinState() {
-      const pinState = localStorage.getItem('buhoGO_pin_state');
-      if (pinState) {
-        const {enabled, pin} = JSON.parse(pinState);
-        this.pinEnabled = enabled;
-        this.hasPin = !!pin;
-      }
+    /** The wallet's Auto-Transfer rule in a few words, for its details. */
+    autoTransferSummary(walletId) {
+      const rule = useAutoWithdrawStore().getConfig(walletId);
+      if (!rule) return '';
+      if (!rule.enabled) return this.$t('Paused');
+      return transferSummary(rule.destination, { wallets: this.wallets, t: this.$t.bind(this) });
     },
 
-    handlePinToggle(enabled) {
-      if (enabled && !this.hasPin) {
-        this.newPin = '';
-      } else if (!enabled) {
-        this.$q.dialog({
-          title: this.$t('Disable PIN Protection'),
-          message: this.$t('Are you sure you want to disable PIN protection?'),
-          cancel: true,
-          persistent: true
-        }).onOk(() => {
-          localStorage.removeItem('buhoGO_pin_state');
-          this.hasPin = false;
-          this.currentPin = '';
-          this.newPin = '';
-        }).onCancel(() => {
-          this.pinEnabled = true;
-        });
-      }
+    /** The wallet's rule, or the setup sheet for a new one. */
+    openAutoTransfer(walletId) {
+      this.showWalletsDialog = false;
+      this.$router.push(useAutoWithdrawStore().getConfig(walletId) ? `/auto-transfer/${walletId}` : { path: '/auto-transfer', query: { new: walletId } });
     },
 
-    savePin() {
-      if (!this.hasPin) {
-        localStorage.setItem('buhoGO_pin_state', JSON.stringify({
-          enabled: true,
-          pin: this.newPin
-        }));
-        this.hasPin = true;
-        this.newPin = '';
-        this.$q.notify({
-          type: 'positive',
-          message: this.$t('PIN saved'),
-
-        });
-      } else {
-        const pinState = JSON.parse(localStorage.getItem('buhoGO_pin_state'));
-        if (pinState.pin !== this.currentPin) {
-          this.$q.notify({
-            type: 'negative',
-            message: this.$t('Incorrect PIN'),
-
-          });
-          return;
-        }
-
-        localStorage.setItem('buhoGO_pin_state', JSON.stringify({
-          enabled: true,
-          pin: this.newPin
-        }));
-        this.currentPin = '';
-        this.newPin = '';
-        this.$q.notify({
-          type: 'positive',
-          message: this.$t('PIN updated'),
-
-        });
-      }
+    /** Security, opened on this wallet's recovery phrase. */
+    openPhraseBackup(walletId) {
+      this.showWalletsDialog = false;
+      this.$router.push({ path: '/security', query: { open: 'backup', wallet: walletId } });
     },
 
     loadMempoolSettings() {
       this.customMempoolUrl = fiatRatesService.customApiUrl;
-      this.resetMempoolEditorFromSavedUrl();
     },
 
-    /**
-     * Map the persisted `customMempoolUrl` back into the dialog's
-     * editing state (source + custom draft). Called on component load
-     * and every time the dialog opens. Centralised so the "saved URL →
-     * editor state" mapping lives in exactly one function.
-     */
-    resetMempoolEditorFromSavedUrl() {
-      const saved = this.customMempoolUrl;
-      if (!saved || saved === MEMPOOL_DEFAULT_URL) {
-        this.mempoolSelectedSource = 'default';
-        this.mempoolCustomDraft = '';
-      } else if (saved === MEMPOOL_BLOCKTRAINER_URL) {
-        this.mempoolSelectedSource = 'blocktrainer';
-        this.mempoolCustomDraft = '';
-      } else {
-        // Anything else, including legacy emzy.de URLs that predate the
-        // preset cull, lands on the custom row with the URL preserved
-        // so the user can keep using it or switch to a preset.
-        this.mempoolSelectedSource = 'custom';
-        this.mempoolCustomDraft = saved;
-      }
+    openExchangeRates() {
+      this.ratesLastUpdate = fiatRatesService.lastUpdate;
+      this.showMempoolDialog = true;
     },
 
-    /**
-     * "Use default" button: revert the editor to the built-in default.
-     * The custom draft is cleared so it doesn't linger silently and
-     * surprise the user next time they expand the custom row.
-     */
-    resetMempoolUrl() {
-      this.mempoolSelectedSource = 'default';
-      this.mempoolCustomDraft = '';
+    checkMempoolServer(url) {
+      return checkMempoolServer(url);
     },
 
-    /**
-     * Change which exchange-rate source is selected. When switching to
-     * 'custom', focus the input so the user can start typing without a
-     * second tap. Idempotent: re-selecting the active source is a no-op.
-     */
-    selectMempoolSource(source) {
-      if (this.mempoolSelectedSource === source) return;
-      this.mempoolSelectedSource = source;
-      if (source === 'custom') {
-        this.$nextTick(() => {
-          const ref = this.$refs.mempoolCustomInput;
-          if (ref && typeof ref.focus === 'function') ref.focus();
-        });
-      }
-    },
-
-    async saveMempoolUrl() {
-      this.isTestingUrl = true;
-
-      try {
-        // The computed already normalizes default preset and empty
-        // custom draft to null so the Settings row caption reflects
-        // "Default (mempool.space)" when that's effectively what's in
-        // use (rather than "Custom server").
-        const urlToTest = this.mempoolEffectiveUrl;
-
-        if (urlToTest) {
-          // Test the URL by making a request
-          const testUrl = urlToTest.endsWith('/') ? urlToTest + 'prices' : urlToTest + '/prices';
-          const response = await fetch(testUrl);
-
-          if (!response.ok) {
-            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-          }
-
-          const data = await response.json();
-          if (!data || !data.USD) {
-            throw new Error('Invalid response format');
-          }
-        }
-
-        // Save the URL
-        fiatRatesService.setCustomApiUrl(urlToTest);
-        this.customMempoolUrl = urlToTest;
-
-        // Force refresh rates so the app starts using the new source
-        // immediately instead of waiting for the next periodic tick.
-        await fiatRatesService.fetchLatestRates();
-
-        this.showMempoolDialog = false;
-
-        // Confirmation toast names the new source so the user can see
-        // exactly what changed. The label is computed off the just-
-        // updated `customMempoolUrl`, so it stays accurate for presets
-        // and custom URLs alike. Concatenated rather than interpolated
-        // because vue-i18n returns missing keys verbatim without
-        // running interpolation on the fallback.
-        this.$q.notify({
-          type: 'positive',
-          message: this.$t('Exchange rate source updated'),
-          caption: `${this.$t('Now using')} ${this.mempoolSourceLabel}`,
-          timeout: 2000,
-        });
-
-      } catch (error) {
-        console.error('Error testing Mempool URL:', error);
-        this.walletStore.showPaymentError(error, {
-          context: 'connect',
-          route: 'Mempool API test',
-          t: this.$t.bind(this),
-        });
-      } finally {
-        this.isTestingUrl = false;
-      }
+    /** The sheet checked the server already; switch to it and fetch prices from it now. */
+    async onRateServerChange(url) {
+      fiatRatesService.setCustomApiUrl(url);
+      this.customMempoolUrl = url;
+      await fiatRatesService.fetchLatestRates();
+      this.ratesLastUpdate = fiatRatesService.lastUpdate;
+      this.loadExchangeRates();
     },
 
     getCurrentLanguageLabel() {
@@ -4162,18 +2237,76 @@ export default {
     },
 
     getWalletTypeLabel(wallet) {
-      switch (wallet.type) {
-        case 'spark': return 'Spark';
-        case 'arkade': return 'Arkade';
-        case 'lnbits': return 'LNbits';
-        case 'nwc':
-        default: return 'NWC';
-      }
+      return walletTypeLabel(wallet);
     },
 
+    /** A wallet's row: its own page. */
     openWalletDetail(walletId) {
       this.detailWalletId = walletId;
-      this.showWalletDetail = true;
+      this.showWalletsDialog = true;
+    },
+
+    /** Back from a wallet's page: the sheet closes, focus returns to its row (onWalletDetailHidden). */
+    closeWalletDetail() {
+      this.showWalletsDialog = false;
+    },
+
+    onWalletDetailHidden() {
+      const walletId = this.lastDetailWalletId;
+      this.lastDetailWalletId = null;
+      if (!walletId) return;
+      // A wallet that just left this phone has no row: Add wallet takes the focus.
+      const row = document.querySelector(`.settings-content [data-wallet-id="${CSS.escape(walletId)}"]`);
+      (row || document.querySelector('.settings-content [data-audit="settings-add-wallet"]'))?.focus({ preventScroll: true });
+    },
+
+    /** A wallet row's caption starts with its kind ("NWC"); the group's footer says where each kind lives. */
+    walletRowKind(wallet) {
+      return this.getWalletTypeLabel(wallet);
+    },
+
+    openAddSparkWallet() {
+      this.showAddWalletDialog = false;
+      this.showAddSparkSheet = true;
+    },
+
+    /** The new wallet is the active one now: say so, by name. */
+    onSparkWalletCreated(wallet) {
+      this.$q.notify({ type: 'positive', message: this.$t('Switched to {name}', { name: wallet.name }), position: 'top' });
+    },
+
+    openMoveAddress(walletId) {
+      this.moveAddressWalletId = walletId;
+      this.showMoveAddressSheet = true;
+    },
+
+    onAddressMoved({ moved, target }) {
+      this.$q.notify({ type: 'positive', message: this.$t('{address} now receives into {name}', { address: moved, name: target.name }), position: 'top' });
+    },
+
+    /** Change the Lightning address of any Spark wallet, not only the active one. */
+    openLightningAddressSheet(walletId) {
+      this.lnAddressWalletId = walletId || this.activeWalletId;
+      this.showSparkLnAddressSheet = true;
+    },
+
+    /** A removal the rules refuse: say why, and offer the one step that unblocks it. */
+    showRemovalBlocked(copy, walletId) {
+      this.$q.dialog({
+        title: copy.title,
+        message: copy.message,
+        ok: copy.action ? { label: copy.actionLabel, flat: true, noCaps: true } : { label: this.$t('OK'), flat: true, noCaps: true },
+        cancel: copy.action ? { label: this.$t('Not now'), flat: true, noCaps: true } : false,
+        class: this.$q.dark.isActive ? 'card_dark_style' : 'card_light_style',
+        dark: this.$q.dark.isActive,
+      }).onOk(() => {
+        if (copy.action === 'backup') {
+          this.openPhraseBackup(walletId);
+        } else if (copy.action === 'move_funds') {
+          this.transferFromWalletId = walletId;
+          this.showTransferModal = true;
+        }
+      });
     },
 
     async refreshSparkLightningAddress() {
@@ -4205,16 +2338,21 @@ export default {
       }
     },
 
-    async copyArkadeAddress() {
-      await this.copyToClipboard(this.activeArkadeAddress, this.$t('Arkade address copied'));
+    /** An Arkade wallet's own ark1/tark1 address, whether or not it is the active wallet. */
+    arkadeAddressOf(wallet) {
+      return this.walletStore.walletInfos[wallet.id]?.arkadeAddress || wallet.metadata?.arkadeAddress || null;
     },
 
-    async shareArkadeAddress() {
-      if (!this.activeArkadeAddress) return;
+    async copyArkadeAddress(address) {
+      await this.copyToClipboard(address, this.$t('Arkade address copied'));
+    },
+
+    async shareArkadeAddress(address) {
+      if (!address) return;
 
       const result = await shareContent({
-        title: this.$t('Arkade Address'),
-        text: this.activeArkadeAddress
+        title: this.$t('Arkade address'),
+        text: address
       });
 
       if (result.success) {
@@ -4223,7 +2361,7 @@ export default {
         if (result.reason === 'error') {
           console.error('Failed to share Arkade address:', result.error);
         }
-        await this.copyArkadeAddress();
+        await this.copyArkadeAddress(address);
       }
     },
 
@@ -4231,9 +2369,6 @@ export default {
     // Recovery phrase (unified view + backup flow)
     // ==========================================
 
-    truncateAddress(address) {
-      return truncateAddress(address);
-    },
 
     navigateToCreateSpark() {
       this.showAddWalletDialog = false;
@@ -4245,14 +2380,9 @@ export default {
       this.$router.push('/spark-restore');
     },
 
-    navigateToLNBits() {
+    navigateToConnectWallet() {
       this.showAddWalletDialog = false;
-      this.$router.push('/lnbits-setup');
-    },
-
-    navigateToNWC() {
-      this.showAddWalletDialog = false;
-      this.$router.push('/nwc-setup');
+      this.$router.push('/connect-wallet');
     },
 
     navigateToCreateArkade() {
@@ -4265,96 +2395,6 @@ export default {
       this.$router.push('/arkade-restore');
     },
 
-    // Auto-withdraw methods
-    getAutoWithdrawConfig(walletId) {
-      if (!walletId) return null;
-      const store = useAutoWithdrawStore();
-      return store.getConfig(walletId);
-    },
-
-    truncateAutoWithdrawDest(walletId) {
-      const config = this.getAutoWithdrawConfig(walletId);
-      if (!config) return '';
-      let dest = '';
-      if (config.payoutType === 'spark') dest = config.sparkAddress;
-      else if (config.payoutType === 'onchain') dest = config.bitcoinAddress;
-      else if (config.payoutType === 'arkade') dest = config.arkadeAddress;
-      else dest = config.lightningAddress;
-      if (!dest) return '';
-      if (dest.includes('@')) return dest;
-      if (dest.length > 16) return `${dest.slice(0, 8)}...${dest.slice(-4)}`;
-      return dest;
-    },
-
-    openAutoWithdrawFromDialog(wallet, configKey, entryName) {
-      this.showAutoTransferDialog = false;
-      // Small delay to let the list dialog close before opening the config dialog
-      setTimeout(() => {
-        this.openAutoWithdrawConfig(wallet, configKey, entryName);
-      }, 200);
-    },
-
-    openAutoWithdrawConfig(wallet, configKey, entryName) {
-      this.awConfigWalletId = configKey || wallet.id;
-      this.awConfigWallet = wallet;
-      this.awConfigEntryName = entryName || wallet.name;
-      const existing = this.getAutoWithdrawConfig(this.awConfigWalletId);
-      if (existing) {
-        // A persisted Arkade+Lightning config predates the outage; steer it
-        // to the Arkade option so the sheet never shows a dead selection.
-        const existingPayoutType = (wallet.type === 'arkade' && (existing.payoutType || 'lightning') === 'lightning')
-          ? 'arkade'
-          : (existing.payoutType || 'lightning');
-        this.awConfigForm = {
-          enabled: existing.enabled,
-          thresholdSats: existing.thresholdSats,
-          payoutType: existingPayoutType,
-          lightningAddress: existing.lightningAddress || '',
-          bitcoinAddress: existing.bitcoinAddress || '',
-          sparkAddress: existing.sparkAddress || '',
-          arkadeAddress: existing.arkadeAddress || '',
-          feeSpeed: existing.feeSpeed || 'medium',
-        };
-      } else {
-        this.awConfigForm = {
-          enabled: false,
-          thresholdSats: 0,
-          // Arkade defaults to its instant, near-zero-fee native payout.
-          payoutType: wallet?.type === 'arkade' ? 'arkade' : 'lightning',
-          lightningAddress: '',
-          bitcoinAddress: '',
-          sparkAddress: '',
-          arkadeAddress: '',
-          feeSpeed: 'medium',
-        };
-      }
-      this.showAutoWithdrawDialog = true;
-    },
-
-    async saveAutoWithdrawConfig() {
-      const store = useAutoWithdrawStore();
-      await store.saveConfig(this.awConfigWalletId, this.awConfigForm);
-      this.showAutoWithdrawDialog = false;
-      this.$q.notify({
-        message: this.$t('Auto-transfer settings saved'),
-        color: 'positive',
-        position: 'top',
-        timeout: 2000,
-      });
-    },
-
-    async removeAutoWithdrawConfig() {
-      const store = useAutoWithdrawStore();
-      await store.removeConfig(this.awConfigWalletId);
-      this.showAutoWithdrawDialog = false;
-      this.$q.notify({
-        message: this.$t('Auto-transfer rule removed'),
-        color: 'info',
-        position: 'top',
-        timeout: 2000,
-      });
-    },
-
     /**
      * A wallet row's balance from the store's canonical state (#293): the
      * known value (stale ones are styled as such), or a dash while nothing
@@ -4362,19 +2402,21 @@ export default {
      */
     walletBalanceText(walletId) {
       const d = this.walletStore.getDisplayBalance(walletId)
-      return d.known ? this.formatBalance(d.balance) : '—'
+      // Callers show a placeholder for an unknown balance; never a dash.
+      return d.known ? this.formatBalance(d.balance) : ''
     },
 
     formatFiatValue(sats) {
-      const rate = this.exchangeRates[String(this.preferredFiatCurrency || 'USD').toLowerCase()];
-      if (!sats || !rate) return '';
-      return fiatRatesService.formatFiatAmount((sats / 100000000) * rate, this.preferredFiatCurrency || 'USD');
+      if (!sats) return '';
+      return this.walletStore.fiatValueOf(sats);
     }
   }
 }
 </script>
 
 <style scoped>
+/* Pay Links is off on this LNbits server: an amber dot before the caption. */
+
 .settings-page {
   min-height: 100vh;
   display: flex;
@@ -4509,118 +2551,62 @@ export default {
   color: var(--text-muted);
 }
 
-
-/* Compact layout helpers introduced by the refactor */
-.kiosk-tip-input-row {
-  display: flex;
-  gap: 8px;
-  padding: 12px 16px;
-}
-.kiosk-tip-input-row .kiosk-tip-input {
-  flex: 1;
-  min-width: 0;
-}
-
-.kiosk-activate-row {
-  padding: 12px 16px 14px;
-}
-
-
 .donation-portal-link .q-icon {
   color: #ff6b9d;
 }
 
-/* Danger Confirmation Dialog */
-.danger-confirm-card {
+/* Typed removal confirmation (a recovery phrase leaves this phone) */
+.typed-removal-card {
   width: 100%;
-  max-width: 340px;
+  max-width: 320px;
   border-radius: 16px;
 }
 
-.danger-header {
+.typed-removal-body {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  gap: 8px;
+  padding: 22px 20px 6px;
   text-align: center;
-  padding: 1.5rem 1.5rem 0.5rem;
-}
-
-.danger-icon-wrapper {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: rgba(239, 68, 68, 0.12);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 1rem;
-}
-
-.danger-icon {
-  color: #EF4444;
-}
-
-.danger-title {
   font-family: 'Manrope', sans-serif;
-  font-size: 18px;
+}
+
+.typed-removal-title {
+  font-size: 17px;
   font-weight: 700;
-  color: #EF4444;
-  margin-bottom: 0.5rem;
+  line-height: 1.3;
 }
 
-.danger-message {
-  font-family: 'Manrope', sans-serif;
+.typed-removal-message {
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.45;
+  color: var(--text-secondary);
 }
 
-.danger-content {
-  padding: 1rem 1.5rem;
+.typed-removal-input {
+  margin-top: 8px;
 }
 
-.confirm-instruction {
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  margin-bottom: 0.75rem;
-  text-align: center;
-}
-
-.confirm-phrase {
-  font-weight: 600;
-  color: #EF4444;
-}
-
-.confirm-input {
-  margin-bottom: 0;
-}
-
-.confirm-input :deep(.q-field__control) {
+.typed-removal-input :deep(.q-field__control) {
   border-radius: 10px;
 }
 
-.danger-actions {
-  padding: 0.5rem 1.5rem 1.5rem;
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
+.typed-removal-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 8px 12px 12px;
 }
 
-.cancel-btn {
+.typed-removal-cancel,
+.typed-removal-confirm {
   font-family: 'Manrope', sans-serif;
   font-weight: 600;
   border-radius: 10px;
 }
 
-.danger-action-btn {
-  font-family: 'Manrope', sans-serif;
-  font-weight: 600;
-  border-radius: 10px;
-  background: #EF4444 !important;
-  color: white !important;
-}
-
-.danger-action-btn:disabled {
-  opacity: 0.4;
+.typed-removal-confirm {
+  color: var(--color-negative, #B42332);
+  font-weight: 700;
 }
 
 .action-icon-dark {
@@ -4674,11 +2660,6 @@ export default {
 }
 
 .address-book-icon {
-  background: linear-gradient(135deg, #8B5CF6, #7C3AED);
-  color: white;
-}
-
-.mempool-icon {
   background: linear-gradient(135deg, #8B5CF6, #7C3AED);
   color: white;
 }
@@ -4939,7 +2920,7 @@ export default {
 
 /* ----------------------------------------------------------------
    Missing-language request popup — compact, friendly confirm-style
-   card (same shell shape as .danger-confirm-card, brand-green
+   card (same shell shape as .typed-removal-card, brand-green
    instead of alarm-red since this is an invitation, not a warning).
 ---------------------------------------------------------------- */
 .lang-request-card {
@@ -5150,10 +3131,7 @@ export default {
   flex: 1;
 }
 
-/* Info affordance next to the Merchant verification toggle (Advanced). */
-.branta-info {
-  color: var(--text-muted);
-}
+/* Info affordance next to a toggle (Advanced). */
 
 .currency-code,
 .language-name {
@@ -5186,64 +3164,14 @@ export default {
 }
 
 /* Wallet Statistics */
-/* Summary strip: three equal, centered columns on the same grouped
-   surface as the list below - a reading, not a bordered widget. */
-.wallet-stats {
-  display: flex;
-  align-items: center;
-  border-radius: 16px;
-  padding: 0.875rem 0.5rem;
-  margin-bottom: 0.75rem;
-}
-
-.stat-item {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  min-width: 0;
-}
-
-.wallet-stats .stat-value {
-  font-family: 'Manrope', sans-serif;
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1.2;
-  margin-bottom: 0.15rem;
-}
-
-.stat-value.online-value.online-light { color: #1A1A1A; }
-.stat-value.online-value.online-dark  { color: #15DE72; }
-
-.stat-label {
-  font-family: 'Manrope', sans-serif;
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: capitalize;
-  letter-spacing: 0.025em;
-  opacity: 0.55;
-}
-
-.stat-divider {
-  width: 1px;
-  height: 28px;
-  flex-shrink: 0;
-}
-
-.divider-dark {
-  background: rgba(128, 128, 128, 0.25);
-}
-
-.divider-light {
-  background: rgba(128, 128, 128, 0.22);
-}
 
 /* Wallets List */
 /* Wallets Dialog - Scrollable Layout */
 .wallets-dialog-card {
   width: 100%;
-  max-width: 100%;
+  /* A sheet, not a page: bounded on tablets and desktop, full width on phones. */
+  max-width: 560px;
+  margin: 0 auto;
   max-height: 92dvh;
   border-radius: 24px 24px 0 0;
   overflow: hidden;
@@ -5251,400 +3179,16 @@ export default {
   flex-direction: column;
 }
 
-.wallets-dialog-card .sheet-grabber {
-  display: flex;
-  justify-content: center;
-  padding: 10px 0 2px;
-  flex-shrink: 0;
-}
-
-.wallets-dialog-card .grabber-bar {
-  width: 36px;
-  height: 5px;
-  border-radius: 3px;
-  background: rgba(128, 128, 128, 0.35);
-}
-
-.wallets-dialog-header {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border-bottom: none;
-  padding-top: 0.25rem;
-  padding-bottom: 0.5rem;
-}
-
-.wallets-dialog-header .dialog-title {
-  flex: 1;
-  text-align: center;
-  font-size: 16px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Mirrors the back button so the title stays optically centered. */
-.wallets-header-spacer {
-  flex: 0 0 auto;
-  width: 40px;
-}
-
-/* Pinned footer + its one CTA: dark ink in light mode, the app's credit
-   green in dark mode. */
-.wallets-dialog-footer {
-  flex-shrink: 0;
-  padding: 0.75rem 1rem;
-  padding-bottom: max(0.875rem, var(--safe-bottom, 0px));
-  border-top: 1px solid rgba(128, 128, 128, 0.15);
-}
-
-.wallets-footer-dark { background: #171717; }
-.wallets-footer-light { background: var(--bg-primary); }
-
-.add-wallet-btn {
-  width: 100%;
-  min-height: 48px;
-  border-radius: 12px;
-  font-family: 'Manrope', sans-serif;
-  font-size: 14px;
-  font-weight: 600;
-  transition: all 0.15s ease;
-}
-
-.add-wallet-btn-dark {
-  color: #FFFFFF;
-  background: linear-gradient(135deg, #15DE72, #0DBB5F);
-}
-
-.add-wallet-btn-dark:hover {
-  filter: brightness(1.05);
-}
-
-.add-wallet-btn-light {
-  color: #FFFFFF;
-  background: #1A1A1A;
-}
-
-.add-wallet-btn-light:hover {
-  background: #2A2A2A;
-}
-
-.add-pocket-btn-dark {
-  color: #15DE72;
-  border: 1px dashed #2A342A;
-  background: transparent;
-  border-radius: 12px;
-}
-
-.add-pocket-btn-dark:hover {
-  border-color: #15DE72;
-  background: rgba(21, 222, 114, 0.1);
-}
-
-.add-pocket-btn-light {
-  color: #059573;
-  border: 1px dashed var(--border-card);
-  background: transparent;
-  border-radius: 12px;
-}
-
-.add-pocket-btn-light:hover {
-  border-color: #15DE72;
-  background: rgba(21, 222, 114, 0.08);
-}
-
-.wallets-dialog-content {
-  flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 1rem 1.5rem 1.5rem;
-  min-height: 0;
-  scrollbar-width: none;
-}
-
-.wallets-dialog-content::-webkit-scrollbar {
-  display: none;
-}
-
-.wallets-list-container {
-  margin-top: 0.25rem;
-}
-
-/* Inset grouped list: one rounded surface, hairline separators inset past
-   the leading mark - the same reading as the wallet switcher sheet. */
-.wallets-list-scroll {
-  display: flex;
-  flex-direction: column;
-  border-radius: 16px;
-  overflow: hidden;
-}
-
-.wallets-group-light { background: #FFFFFF; }
-.wallets-group-dark  { background: #2C2C2E; }
-
-/* Two-line disclosure row: identity left, value trailing, chevron as the
-   affordance. All management lives one tap deeper. */
-.wallet-card {
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.wallet-row-name {
-  font-family: 'Manrope', sans-serif;
-  font-size: 15px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.row-name-dark { color: #F6F6F6; }
-.row-name-light { color: #212121; }
-
-.wallet-row-sub {
+.wallet-row-fiat {
+  display: block;
+  margin-top: 2px;
   font-family: 'Manrope', sans-serif;
   font-size: 12px;
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.row-sub-dark { color: rgba(255, 255, 255, 0.5); }
-.row-sub-light { color: rgba(0, 0, 0, 0.45); }
-
-.row-sub-active.sub-active-light { color: #1A1A1A; font-weight: 600; }
-.row-sub-active.sub-active-dark { color: #15DE72; font-weight: 600; }
-
-.wallet-row-value {
-  font-family: var(--font-mono);
-  font-size: 13px;
   font-weight: 500;
-  flex-shrink: 0;
-  margin-left: auto;
-}
-
-.row-value-dark { color: rgba(255, 255, 255, 0.75); }
-.row-value-light { color: rgba(0, 0, 0, 0.65); }
-
-.wallet-row-chevron {
-  flex-shrink: 0;
-  opacity: 0.35;
-}
-
-/* ── Wallet detail sheet ── */
-.wallet-detail-card {
-  width: 100%;
-  max-width: 100%;
-  border-radius: 24px 24px 0 0;
-  overflow: hidden;
-}
-
-.wallet-detail-card .sheet-grabber {
-  display: flex;
-  justify-content: center;
-  padding: 10px 0 2px;
-}
-
-.wallet-detail-card .grabber-bar {
-  width: 36px;
-  height: 5px;
-  border-radius: 3px;
-  background: rgba(128, 128, 128, 0.35);
-}
-
-.wallet-detail-back {
-  position: absolute;
-  top: 14px;
-  left: 14px;
-  z-index: 2;
-}
-
-.wallet-detail-hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 0.5rem 1.5rem 0.75rem;
-  text-align: center;
-}
-
-.wallet-detail-avatar {
-  width: 56px;
-  height: 56px;
-}
-
-.wallet-detail-name {
-  width: min(280px, 100%);
-  margin-top: 0.25rem;
-}
-
-.wallet-detail-name :deep(.q-field__native) {
-  font-family: 'Manrope', sans-serif;
-  font-size: 17px;
-  font-weight: 600;
-  text-align: center;
-}
-
-.detail-name-dark :deep(.q-field__native) { color: #F6F6F6; }
-.detail-name-light :deep(.q-field__native) { color: #212121; }
-
-.wallet-detail-name-pen {
-  opacity: 0.4;
-}
-
-.wallet-detail-sub {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  margin-top: 2px;
-}
-
-.wallet-detail-balance {
-  font-family: var(--font-mono);
-  font-size: 22px;
-  font-weight: 600;
-  margin-top: 0.75rem;
-}
-
-.wallet-detail-actions {
-  padding: 0.25rem 1rem;
-  padding-bottom: max(1rem, var(--safe-bottom, 0px));
-}
-
-.wallet-detail-group {
-  border-radius: 16px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.wallet-detail-group:empty {
-  display: none;
-}
-
-.wallet-detail-danger-group {
-  margin-top: 0.75rem;
-}
-
-.wallet-detail-action {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 52px;
-  padding: 0 1rem;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  font-family: 'Manrope', sans-serif;
-  font-size: 15px;
-  font-weight: 500;
-  text-align: left;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.wallet-detail-action + .wallet-detail-action {
-  position: relative;
-}
-
-.wallet-detail-action + .wallet-detail-action::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 48px;
-  right: 0;
-  height: 1px;
-  background: rgba(128, 128, 128, 0.18);
-}
-
-.wallet-detail-action:disabled {
-  opacity: 0.5;
-}
-
-.detail-action-light { color: #1A1A1A; }
-.detail-action-light:hover { background: rgba(0, 0, 0, 0.045); }
-.detail-action-dark { color: #F6F6F6; }
-.detail-action-dark:hover { background: rgba(255, 255, 255, 0.06); }
-
-.wallet-detail-danger { color: #E5484D; }
-.wallet-detail-danger:hover { background: rgba(229, 72, 77, 0.08); }
-
-.no-wallets {
-  text-align: center;
-  padding: 2rem;
-}
-
-.no-wallets-icon {
-  margin-bottom: 1rem;
-}
-
-.no-wallets-hint {
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  margin-top: 0.5rem;
-  opacity: 0.5;
-}
-
-.no-wallets-text {
-  font-family: 'Manrope', sans-serif;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-/* Wallet row inside the grouped surface */
-.wallet-card-wrapper:not(:first-child) .wallet-card {
-  position: relative;
-}
-
-.wallet-card-wrapper:not(:first-child) .wallet-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 74px;
-  right: 0;
-  height: 1px;
-  background: rgba(128, 128, 128, 0.18);
-}
-
-.wallet-card {
-  display: flex;
-  align-items: center;
-  gap: 0.875rem;
-  padding: 0.875rem 1rem;
-  transition: background 0.12s ease;
-  overflow: hidden;
-  max-width: 100%;
-}
-
-.wallet-card-dark:hover {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.wallet-card-light:hover {
-  background: rgba(0, 0, 0, 0.045);
-}
-
-.wallet-card-disconnected {
-  opacity: 0.65;
+  opacity: 0.7;
 }
 
 /* Wallet Avatar */
-.wallet-avatar {
-  position: relative;
-  flex-shrink: 0;
-}
-
-.wallet-avatar-circle {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: white;
-}
 
 .wallet-green {
   background: linear-gradient(135deg, #15DE72, #059573);
@@ -5666,42 +3210,7 @@ export default {
   background: linear-gradient(135deg, #EF4444, #DC2626);
 }
 
-.wallet-avatar-black {
-  background: linear-gradient(135deg, #2A2A2A, #1A1A1A);
-}
-
-.wallet-status-dot {
-  position: absolute;
-  bottom: 0;
-  right: 0;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 2px solid;
-}
-
-.wallet-card-dark .wallet-status-dot {
-  border-color: #2C2C2E;
-}
-
-.wallet-card-light .wallet-status-dot {
-  border-color: #FFF;
-}
-
-.status-connected {
-  background: #15DE72;
-}
-
-.status-disconnected {
-  background: #EF4444;
-}
-
 /* Wallet Details */
-.wallet-details {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-}
 
 .wallet-error-msg {
   font-family: 'Manrope', sans-serif;
@@ -5712,7 +3221,6 @@ export default {
 }
 
 /* Wallet Card Actions */
-
 
 .connect-wallet-btn {
   width: 100%;
@@ -5791,28 +3299,8 @@ export default {
     padding: 1rem;
   }
 
-  .wallet-card {
-    padding: 0.75rem;
-    gap: 0.75rem;
-    border-radius: 10px;
-  }
-
   .app-title {
     font-size: 18px;
-  }
-
-  .wallet-avatar-circle {
-    width: 40px;
-    height: 40px;
-  }
-
-  .wallet-avatar-circle .q-icon {
-    font-size: 20px !important;
-  }
-
-  .wallet-status-dot {
-    width: 10px;
-    height: 10px;
   }
 
   .wallet-name-field :deep(.q-field__native) {
@@ -5843,40 +3331,13 @@ export default {
     max-height: 88vh;
   }
 
-  .add-wallet-btn {
-    height: 42px;
-    font-size: 13px;
-    margin-top: 0.75rem;
-  }
-
-  .wallets-dialog-content {
-    padding: 0.75rem 1rem 1rem;
-  }
-
-  .wallet-stats {
-    padding: 0.75rem;
-  }
-
-  .stat-value {
-    font-size: 14px;
-  }
-
-  .stat-label {
-    font-size: 9px;
-  }
-
   .dialog-actions {
     padding: 1rem 1.25rem 1.25rem;
   }
 }
 
-/* Exchange-rate-source (Mempool) Dialog
- * Shares .dialog-card base styles (overflow: hidden for rounded corners)
- * but lays its children out as a flex column so the middle section
- * scrolls internally when content exceeds the viewport. Without this,
- * expanding the custom-server panel clips the Save button off-screen
- * on short devices. */
-/* Auto-add Bitcoin deposits info popup — same shell as the mempool dialog. */
+/* Auto-add Bitcoin deposits info popup. A flex column, so the middle
+ * section scrolls when the content is taller than the viewport. */
 .info-dialog {
   width: 100%;
   max-width: 440px;
@@ -5912,281 +3373,10 @@ export default {
   margin-bottom: 0;
 }
 
-/* Sleek partner-branding line at the bottom of an info popup. The Branta
-   wordmark is a dark logo on white, so it sits on a small white chip to stay
-   legible in both light and dark mode. */
-.branta-footer {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border-card);
-}
-.branta-footer-label {
-  font-size: 10.5px;
+.settings-footer-link {
+  color: var(--brand-accent-text, var(--text-primary));
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-.branta-footer-logo {
-  height: 16px;
-  width: auto;
-  display: block;
-}
-
-.mempool-dialog {
-  width: 100%;
-  max-width: 440px;
-  max-height: min(92vh, 760px);
-  display: flex;
-  flex-direction: column;
-}
-
-.mempool-dialog .dialog-header {
-  flex: 0 0 auto;
-}
-
-.mempool-dialog .dialog-content {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  /* Fade the scroll edges into the card for a softer look when the
-     content overflows. Optional polish. */
-  scrollbar-width: thin;
-}
-
-.mempool-dialog .dialog-actions {
-  flex: 0 0 auto;
-  border-top: 1px solid var(--border-card);
-}
-
-/* Animated hero illustration. Served via <img> so the SVG's inline CSS
-   keyframes run in a self-contained sandbox. `min-height` reserves the
-   illustration's vertical footprint so the layout doesn't jump during
-   the one-tick unmount-remount that forces the animation to replay. */
-.mempool-hero {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 0 8px;
-  min-height: 220px;
-  /* Clip any skew that overshoots the hero frame during the animation
-     so it can't push the card wider mid-animation. */
-  overflow: hidden;
-}
-
-.mempool-hero-img {
-  width: 100%;
-  max-width: 220px;
-  height: auto;
-  user-select: none;
-  pointer-events: none;
-}
-
-@media (max-height: 720px) {
-  .mempool-hero {
-    min-height: 180px;
-  }
-  .mempool-hero-img {
-    max-width: 180px;
-  }
-}
-
-.mempool-intro-text {
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 0 auto 14px;
-  max-width: 340px;
-  text-align: center;
-}
-
-/* Green brand accent for the word "BuhoGO" in body copy. Keeps the
-   surrounding text translatable while letting the brand name pop. */
-.buhogo-brand {
-  font-weight: 700;
-  color: #15DE72;
-  background: linear-gradient(135deg, #059573, #15DE72);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  letter-spacing: 0.01em;
-}
-
-/* Exchange-rate source picker.
- * Single radio-style list: three rows with an inline custom-URL field
- * that appears when the "Your own server" row is the active selection.
- * No disclosure toggle — the selection itself drives visibility. */
-.source-list {
-  border-radius: 14px;
-  border: 1px solid;
-  overflow: hidden;
-  margin-bottom: 14px;
-}
-
-.source-list-dark {
-  background: var(--bg-secondary);
-  border-color: var(--border-card);
-}
-
-.source-list-light {
-  background: #ffffff;
-  border-color: #e2e8f0;
-}
-
-.source-row {
-  width: 100%;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  text-align: left;
-  transition: background 0.12s ease;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.source-row:active {
-  background: rgba(21, 222, 114, 0.06);
-}
-
-.source-radio {
-  flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: 2px solid var(--border-card);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-top: 2px;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.source-row-selected .source-radio {
-  border-color: #15DE72;
-  background: #15DE72;
-}
-
-.source-radio-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #ffffff;
-  transform: scale(0);
-  transition: transform 0.15s ease;
-}
-
-.source-row-selected .source-radio-dot {
-  transform: scale(1);
-}
-
-.source-body {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.source-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.source-name {
-  font-family: 'Manrope', sans-serif;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.source-desc {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text-muted);
-}
-
-.source-separator {
-  height: 1px;
-  background: var(--border-card);
-  margin-left: 48px; /* aligns with the body column, not the radio */
-}
-
-/* Inline custom input — part of the list, visually anchored to the
-   "Your own server" row but clearly its own editing surface. */
-.source-custom {
-  padding: 0 16px 16px 48px; /* left-inset matches source-body column */
-}
-
-.source-custom-input {
-  border-radius: 10px;
-  transition: border-color 0.15s ease;
-}
-
-.source-custom-input-dark {
-  background: var(--bg-input);
-  border: 1px solid var(--border-card);
-}
-
-.source-custom-input-light {
-  background: var(--bg-input);
-  border: 1px solid var(--border-card);
-}
-
-.source-custom-input-inner {
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.source-custom-help {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 10px 0 0;
-  font-family: 'Manrope', sans-serif;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.source-custom-help-icon {
-  flex: 0 0 auto;
-  opacity: 0.8;
-}
-
-.source-tag {
-  font-family: 'Manrope', sans-serif;
-  font-size: 10px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-}
-
-.tag-advanced {
-  background: rgba(148, 163, 184, 0.16);
-  color: #64748b;
-}
-
-/* Shared preset tags, used by .source-head badges. */
-.tag-default {
-  background: rgba(21, 222, 114, 0.12);
-  color: #15DE72;
-}
-
-.tag-community {
-  background: rgba(251, 191, 36, 0.12);
-  color: #F59E0B;
+  text-decoration: none;
 }
 
 /* Spark Wallet Section Styles */
@@ -6198,102 +3388,6 @@ export default {
 .seed-icon {
   background: linear-gradient(135deg, #8B5CF6, #7C3AED);
   color: white;
-}
-
-.pin-icon {
-  background: linear-gradient(135deg, #059573, #15DE72);
-  color: white;
-}
-
-/* PIN Dialog Styles */
-.pin-dialog {
-  max-width: 360px;
-  width: 100%;
-}
-
-.pin-inputs-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.pin-field-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.pin-field-label {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  font-weight: 500;
-  padding-left: 4px;
-}
-
-.pin-input-dark {
-  border-radius: 12px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-card);
-  color: #FFF;
-}
-
-.pin-input-dark .q-field__native,
-.pin-input-dark .q-field__input {
-  color: #FFF !important;
-}
-
-.pin-input-dark .q-field__native::placeholder {
-  color: #6B7280 !important;
-}
-
-.pin-input-light {
-  border-radius: 12px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-card);
-  color: var(--text-primary);
-}
-
-.pin-input-light .q-field__native,
-.pin-input-light .q-field__input {
-  color: var(--text-primary) !important;
-}
-
-.pin-input-light .q-field__native::placeholder {
-  color: var(--text-muted) !important;
-}
-
-.pin-input-dark:focus-within {
-  border-color: #059573;
-}
-
-.pin-input-light:focus-within {
-  border-color: #059573;
-}
-
-.pin-input-error {
-  border-color: #EF4444 !important;
-}
-
-.pin-input-field {
-  font-size: 18px;
-  letter-spacing: 0.3em;
-  font-weight: 500;
-  padding: 14px 16px;
-}
-
-.pin-format-hint {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  text-align: center;
-  margin-top: 8px;
-}
-
-.pin-hint {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  text-align: center;
-  line-height: 1.4;
-  margin-top: 12px;
 }
 
 .delete-icon {
@@ -6368,6 +3462,11 @@ export default {
   border: 1px solid transparent;
 }
 
+.option-disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
 .option-dark {
   background: var(--bg-secondary);
 }
@@ -6400,11 +3499,7 @@ export default {
   background: linear-gradient(135deg, #3A3A3A, #1A1A1A);
 }
 
-.lnbits-option-icon {
-  background: linear-gradient(135deg, #2A2A2A, #1A1A1A);
-}
-
-.nwc-option-icon {
+.connect-option-icon {
   background: linear-gradient(135deg, #2A2A2A, #1A1A1A);
 }
 
@@ -6498,43 +3593,6 @@ export default {
   border-color: #15DE72 !important;
 }
 
-/* Change PIN Dialog Intro */
-.pin-change-intro {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 1.25rem;
-  text-align: center;
-}
-
-.pin-change-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.pin-change-icon-dark {
-  background: rgba(21, 222, 114, 0.1);
-  color: #15DE72;
-}
-
-.pin-change-icon-light {
-  background: rgba(5, 149, 115, 0.08);
-  color: #059573;
-}
-
-.pin-change-desc {
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 0;
-  max-width: 280px;
-}
-
 /* Backup Status Badge */
 .backup-status-side {
   flex-direction: row !important;
@@ -6561,826 +3619,7 @@ export default {
   color: #F59E0B;
 }
 
-/* Accounts Dialog */
-.accounts-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.account-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.account-item-dark {
-  background: var(--bg-input);
-}
-
-.account-item-dark:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.account-item-light {
-  background: var(--bg-input);
-}
-
-.account-item-light:hover {
-  background: var(--border-card);
-}
-
-.account-item-active.account-item-dark {
-  background: rgba(21, 222, 114, 0.08);
-  border: 1px solid rgba(21, 222, 114, 0.2);
-}
-
-.account-item-active.account-item-light {
-  background: rgba(5, 149, 115, 0.06);
-  border: 1px solid rgba(5, 149, 115, 0.15);
-}
-
-.account-active-indicator {
-  flex-shrink: 0;
-  color: #15DE72;
-  display: flex;
-  align-items: center;
-}
-
-.account-inactive-indicator {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  opacity: 0.4;
-}
-
-.account-item-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.account-item-actions {
-  display: flex;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
-.account-edit-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.account-name-input {
-  flex: 1;
-}
-
-.account-item-name {
-  font-family: 'Manrope', sans-serif;
-  font-size: 14px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.account-primary-badge {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(21, 222, 114, 0.12);
-  color: #15DE72;
-}
-
-.account-item-address {
-  font-size: 11px;
-  margin-top: 2px;
-}
-
-/* Accounts dialog subtitle */
-.accounts-dialog-subtitle {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  margin-top: 2px;
-}
-
-/* Pockets compact info banner */
-.pockets-compact-info {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-family: 'Manrope', sans-serif;
-  font-size: 11.5px;
-  padding: 8px 12px;
-  border-radius: 10px;
-}
-
-.pockets-compact-info-dark {
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.pockets-compact-info-light {
-  background: rgba(0, 0, 0, 0.02);
-}
-
-.pockets-max-info {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  text-align: center;
-  padding: 4px 0;
-}
-
-/* Pockets visual explainer */
-.pockets-explainer {
-  border-radius: 14px;
-  padding: 16px 12px 14px;
-}
-
-.pockets-explainer-dark {
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.pockets-explainer-light {
-  background: rgba(0, 0, 0, 0.02);
-}
-
-.pockets-illustration {
-  width: 100%;
-  height: auto;
-  margin-bottom: 14px;
-}
-
-.pockets-explainer-features {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.pockets-feature-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-family: 'Manrope', sans-serif;
-  font-size: 12.5px;
-  line-height: 1.4;
-}
-
-.pockets-feature-row svg {
-  flex-shrink: 0;
-}
-
-/* Account balance in dialog */
-.account-item-balance {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  margin-top: 2px;
-}
-
-/* Add Account confirm dialog */
-.add-account-confirm-section {
-  text-align: center;
-  padding-bottom: 8px !important;
-}
-
-.add-account-confirm-icon-wrap {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  background: rgba(21, 222, 114, 0.1);
-  color: #15DE72;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 auto 16px;
-}
-
-.add-account-confirm-text {
-  font-family: 'Manrope', sans-serif;
-  font-size: 14px;
-  line-height: 1.6;
-  margin-bottom: 14px;
-}
-
-.add-account-confirm-info {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 12px;
-  border-radius: 10px;
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  line-height: 1.5;
-  text-align: left;
-}
-
-.add-account-confirm-info-icon {
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-
-.add-account-confirm-info-dark {
-  background: rgba(21, 222, 114, 0.06);
-  color: rgba(21, 222, 114, 0.8);
-}
-
-.add-account-confirm-info-light {
-  background: rgba(5, 149, 115, 0.06);
-  color: rgba(5, 149, 115, 0.8);
-}
-
-/* Wallet tag for accounts badge in Manage Wallets */
-.tag-accounts {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(59, 130, 246, 0.12);
-  color: #3B82F6;
-}
-
-/* Manage Wallets — Account rows under Spark wallets */
-.manage-wallet-accounts {
-  padding: 4px 8px 0 52px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.manage-account-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  cursor: pointer;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  transition: all 0.15s ease;
-  border-radius: 8px;
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-}
-
-.manage-account-row-dark {
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.manage-account-row-dark:hover {
-  background: rgba(255, 255, 255, 0.07);
-}
-
-.manage-account-row-light {
-  background: rgba(0, 0, 0, 0.02);
-}
-
-.manage-account-row-light:hover {
-  background: rgba(0, 0, 0, 0.05);
-}
-
-.manage-account-row-active.manage-account-row-dark {
-  background: rgba(21, 222, 114, 0.06);
-  border-color: rgba(21, 222, 114, 0.15);
-}
-
-.manage-account-row-active.manage-account-row-light {
-  background: rgba(5, 149, 115, 0.04);
-  border-color: rgba(5, 149, 115, 0.12);
-}
-
-.manage-account-check {
-  color: #15DE72;
-  flex-shrink: 0;
-}
-
-.manage-account-info {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.manage-account-name {
-  font-weight: 500;
-}
-
-.manage-account-balance {
-  font-size: 12px;
-  flex-shrink: 0;
-}
-
 /* Backup Dialog */
-/* ==========================================
-   Auto-Withdraw — Neobank Style
-   ========================================== */
-
-/* Empty state */
-.aw-empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 32px 16px;
-  margin: 0 16px 12px;
-  border-radius: 14px;
-}
-.aw-empty-dark {
-  background: rgba(255, 255, 255, 0.03);
-}
-.aw-empty-light {
-  background: rgba(0, 0, 0, 0.02);
-  border: 1px solid rgba(0, 0, 0, 0.06);
-}
-.aw-empty-icon {
-  color: rgba(128, 128, 128, 0.4);
-}
-.aw-empty-illustration {
-  width: 100%;
-  max-width: 160px;
-  height: auto;
-  margin-bottom: 8px;
-  user-select: none;
-  pointer-events: none;
-}
-.aw-empty-text {
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  color: rgba(128, 128, 128, 0.5);
-  text-align: center;
-}
-
-/* Wallet list */
-.aw-wallet-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 0 16px;
-  margin-bottom: 12px;
-}
-
-.aw-wallet-card {
-  display: flex;
-  flex-direction: column;
-  padding: 14px 16px;
-  border-radius: 14px;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-.aw-card-dark {
-  background: var(--bg-card);
-  border: 1px solid var(--border-card);
-}
-.aw-card-dark:active {
-  background: rgba(255, 255, 255, 0.08);
-}
-.aw-card-light {
-  background: var(--bg-card);
-  border: 1px solid var(--border-card);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-}
-.aw-card-light:active {
-  background: rgba(0, 0, 0, 0.02);
-}
-
-.aw-wallet-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.aw-wallet-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.aw-avatar-spark {
-  background: linear-gradient(135deg, #2A2A2A, #1A1A1A);
-}
-.aw-avatar-lnbits {
-  background: linear-gradient(135deg, #FF1FE1, #C919B0);
-}
-.aw-avatar-nwc {
-  background: linear-gradient(135deg, #FFCA4A, #F7931A);
-}
-.aw-avatar-arkade {
-  background: linear-gradient(135deg, #F14317, #C0360F);
-}
-
-.aw-wallet-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.aw-wallet-name {
-  font-family: 'Manrope', sans-serif;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.3;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.aw-name-dark { color: rgba(255, 255, 255, 0.9); }
-.aw-name-light { color: rgba(0, 0, 0, 0.85); }
-
-.aw-pocket-label {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 4px;
-}
-.aw-pocket-label-dark {
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.4);
-}
-.aw-pocket-label-light {
-  background: rgba(0, 0, 0, 0.04);
-  color: rgba(0, 0, 0, 0.35);
-}
-
-.aw-pocket-card {
-  margin-left: 12px;
-}
-
-.aw-wallet-summary {
-  font-family: 'Manrope', sans-serif;
-  font-size: 11px;
-  line-height: 1.3;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.aw-summary-dark { color: rgba(255, 255, 255, 0.4); }
-.aw-summary-light { color: rgba(0, 0, 0, 0.4); }
-
-.aw-wallet-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.aw-status-pill {
-  font-family: 'Manrope', sans-serif;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 3px 10px;
-  border-radius: 20px;
-  letter-spacing: 0.01em;
-}
-.aw-pill-active {
-  background: rgba(16, 185, 129, 0.12);
-  color: #10B981;
-}
-.aw-pill-inactive {
-  background: rgba(128, 128, 128, 0.1);
-  color: rgba(128, 128, 128, 0.6);
-}
-
-/* One-line explainer under a dialog title. Calmer than the body
-   text so it reads as guidance, not content. Used by Auto-Transfer
-   for now; reusable for any dialog that needs a quick "what this
-   is for" line above the main content. */
-.dialog-explainer {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12.5px;
-  line-height: 1.45;
-  padding: 0 24px 14px;
-  margin-top: -6px;
-  letter-spacing: -0.005em;
-}
-.dialog-explainer-dark  { color: var(--text-muted); }
-.dialog-explainer-light { color: var(--text-muted); }
-
-/* Auto-Transfer dialog list */
-.aw-dialog-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.aw-dialog-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-.aw-dialog-item-dark {
-  background: rgba(255, 255, 255, 0.03);
-}
-.aw-dialog-item-dark:active {
-  background: rgba(255, 255, 255, 0.06);
-}
-.aw-dialog-item-light {
-  background: rgba(0, 0, 0, 0.02);
-}
-.aw-dialog-item-light:active {
-  background: rgba(0, 0, 0, 0.05);
-}
-.aw-dialog-item-info {
-  flex: 1;
-  min-width: 0;
-}
-.aw-dialog-item-name {
-  font-family: 'Manrope', sans-serif;
-  font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.aw-dialog-item-summary {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.aw-dialog-item-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-/* Config dialog */
-.aw-config-dialog {
-  width: 100%;
-  max-width: 420px;
-  border-radius: 20px 20px 0 0 !important;
-}
-
-.aw-dialog-header {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 24px 20px 12px;
-  text-align: center;
-}
-
-.aw-dialog-icon-wrap {
-  width: 52px;
-  height: 52px;
-  border-radius: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 4px;
-}
-/* Dialog icon wrap — per wallet type */
-.aw-icon-wrap-spark {
-  background: rgba(30, 30, 30, 0.1);
-  color: #3A3A3A;
-}
-.aw-icon-wrap-lnbits {
-  background: rgba(255, 31, 225, 0.1);
-  color: #FF1FE1;
-}
-.aw-icon-wrap-nwc {
-  background: rgba(247, 147, 26, 0.1);
-  color: #F7931A;
-}
-.aw-icon-wrap-arkade {
-  background: rgba(241, 67, 23, 0.1);
-  color: #F14317;
-}
-
-.aw-dialog-title {
-  font-family: 'Manrope', sans-serif;
-  font-size: 18px;
-  font-weight: 700;
-}
-
-.aw-dialog-entry-name {
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-
-.aw-dialog-subtitle {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  line-height: 1.4;
-  max-width: 280px;
-}
-.aw-subtitle-dark { color: rgba(255, 255, 255, 0.4); }
-.aw-subtitle-light { color: rgba(0, 0, 0, 0.45); }
-
-.aw-dialog-body {
-  padding: 8px 20px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-/* Toggle row */
-.aw-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  border-radius: 12px;
-}
-.aw-toggle-dark { background: rgba(255, 255, 255, 0.04); }
-.aw-toggle-light { background: rgba(0, 0, 0, 0.02); }
-
-.aw-toggle-text {
-  font-family: 'Manrope', sans-serif;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-/* Field groups */
-.aw-field-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.aw-field-label {
-  font-family: 'Manrope', sans-serif;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.aw-label-dark { color: rgba(255, 255, 255, 0.35); }
-.aw-label-light { color: rgba(0, 0, 0, 0.4); }
-
-.aw-input {
-  border-radius: 10px;
-  padding: 2px 12px;
-  font-family: 'Manrope', sans-serif;
-  font-size: 14px;
-}
-.aw-input-dark { background: var(--bg-input); }
-.aw-input-light { background: var(--bg-input); border: 1px solid var(--border-card); }
-
-.aw-input-suffix {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  font-weight: 600;
-}
-.aw-suffix-dark { color: rgba(255, 255, 255, 0.3); }
-.aw-suffix-light { color: rgba(0, 0, 0, 0.3); }
-
-.aw-fiat-hint {
-  font-family: 'Manrope', sans-serif;
-  font-size: 11px;
-  padding-left: 12px;
-}
-.aw-spark-hint {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-family: 'Manrope', sans-serif;
-  font-size: 11px;
-  margin-top: 6px;
-}
-.aw-hint-dark { color: rgba(255, 255, 255, 0.3); }
-.aw-hint-light { color: rgba(0, 0, 0, 0.35); }
-
-/* Payout type pills */
-.aw-payout-pills {
-  display: flex;
-  gap: 8px;
-}
-
-.aw-pill-option {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 10px;
-  border-radius: 10px;
-  cursor: pointer;
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  font-weight: 600;
-  transition: all 0.15s ease;
-}
-.aw-pill-dark {
-  background: rgba(255, 255, 255, 0.04);
-  color: rgba(255, 255, 255, 0.5);
-}
-.aw-pill-light {
-  background: rgba(0, 0, 0, 0.03);
-  color: rgba(0, 0, 0, 0.4);
-  border: 1px solid rgba(0, 0, 0, 0.06);
-}
-/* Pill selected — per wallet type */
-.aw-pill-sel-spark.aw-pill-dark { background: rgba(60, 60, 60, 0.3); color: #fff; }
-.aw-pill-sel-spark.aw-pill-light { background: rgba(30, 30, 30, 0.08); color: #1A1A1A; border-color: rgba(30, 30, 30, 0.2); }
-.aw-pill-sel-lnbits.aw-pill-dark { background: rgba(255, 31, 225, 0.15); color: #FF5AEA; }
-.aw-pill-sel-lnbits.aw-pill-light { background: rgba(255, 31, 225, 0.08); color: #C919B0; border-color: rgba(255, 31, 225, 0.25); }
-.aw-pill-sel-nwc.aw-pill-dark { background: rgba(247, 147, 26, 0.15); color: #FFCA4A; }
-.aw-pill-sel-nwc.aw-pill-light { background: rgba(247, 147, 26, 0.1); color: #D97706; border-color: rgba(247, 147, 26, 0.3); }
-.aw-pill-disabled {
-  opacity: 0.4;
-  pointer-events: none;
-}
-
-/* Fee speed cards */
-.aw-fee-cards {
-  display: flex;
-  gap: 8px;
-}
-
-.aw-fee-card {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 12px 8px;
-  border-radius: 12px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.aw-fee-dark {
-  background: rgba(255, 255, 255, 0.04);
-  color: rgba(255, 255, 255, 0.5);
-}
-.aw-fee-light {
-  background: rgba(0, 0, 0, 0.03);
-  color: rgba(0, 0, 0, 0.4);
-  border: 1px solid rgba(0, 0, 0, 0.06);
-}
-/* Fee selected — per wallet type (only Spark has on-chain) */
-.aw-fee-sel-spark.aw-fee-dark { background: rgba(60, 60, 60, 0.3); color: #fff; }
-.aw-fee-sel-spark.aw-fee-light { background: rgba(30, 30, 30, 0.08); color: #1A1A1A; border-color: rgba(30, 30, 30, 0.2); }
-
-.aw-fee-label {
-  font-family: 'Manrope', sans-serif;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.aw-fee-desc {
-  font-family: 'Manrope', sans-serif;
-  font-size: 10px;
-}
-
-/* Last transfer */
-.aw-last-transfer {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-family: 'Manrope', sans-serif;
-  font-size: 11px;
-  padding-top: 4px;
-}
-
-/* Dialog actions */
-.aw-dialog-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 20px 20px;
-}
-
-.aw-save-btn {
-  width: 100%;
-  font-family: 'Manrope', sans-serif;
-  font-size: 15px;
-  font-weight: 600;
-  padding: 12px;
-  border-radius: 12px;
-}
-/* Save button — per wallet type */
-.aw-save-spark { background: rgba(30, 30, 30, 0.9); color: #fff; }
-.aw-save-spark:hover { background: rgba(30, 30, 30, 1); }
-.aw-save-lnbits { background: rgba(255, 31, 225, 0.15); color: #FF1FE1; }
-.aw-save-lnbits:hover { background: rgba(255, 31, 225, 0.25); }
-.aw-save-nwc { background: rgba(247, 147, 26, 0.15); color: #D97706; }
-.aw-save-nwc:hover { background: rgba(247, 147, 26, 0.25); }
-.aw-save-arkade { background: rgba(241, 67, 23, 0.15); color: #F14317; }
-.aw-save-arkade:hover { background: rgba(241, 67, 23, 0.25); }
-
-.aw-remove-btn {
-  width: 100%;
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  color: rgba(239, 68, 68, 0.7);
-}
-
 /* NWC Method Chips */
 .nwc-methods-row {
   display: flex;
@@ -7408,178 +3647,64 @@ export default {
   color: rgba(0, 0, 0, 0.5);
 }
 
-/* Kiosk Setup Dialog */
-.kiosk-setup-dialog {
-  width: 90vw; max-width: 420px;
-  border-radius: var(--radius-lg);
-  padding: 20px 24px 28px;
-  display: flex; flex-direction: column; align-items: center;
-  text-align: center;
-}
 
-/* Animated hero illustration for the intro step.
-   The SVG carries its own CSS keyframes inside a <style> block and is
-   served via <img> so the animation plays in a self-contained sandbox
-   and auto-replays whenever the dialog remounts. */
-.kiosk-setup-hero {
-  width: 100%;
-  display: flex;
-  justify-content: center;
-  margin-bottom: 8px;
-  /* Clip any drawing that overflows the intended frame so the skew on
-     the QR-code animation can't push beyond the dialog edge. */
-  overflow: hidden;
-}
-
-.kiosk-setup-illustration {
-  width: 100%;
-  max-width: 340px;
-  height: auto;
-  user-select: none;
-  pointer-events: none;
-}
-
-.kiosk-setup-title {
+/* ─── Grouped list (Settings root) ─────────────────────────────
+   One large title that hands over to the bar once scrolled, then the
+   groups. Wallet rows carry their own logo tiles (WalletLogoTile). */
+.settings-large-title {
+  margin: 4px 4px 14px;
   font-family: 'Manrope', sans-serif;
-  font-size: 1.25rem; font-weight: 800;
-  margin: 0 0 8px; color: var(--text-primary);
-}
-
-.kiosk-setup-desc {
-  font-family: 'Manrope', sans-serif;
-  font-size: 0.875rem; line-height: 1.5;
-  color: var(--text-secondary);
-  margin: 0 0 20px; max-width: 300px;
-}
-
-.kiosk-setup-features {
-  width: 100%; display: flex; flex-direction: column; gap: 8px;
-  margin-bottom: 24px;
-}
-
-.kiosk-setup-feature {
-  display: flex; align-items: center; gap: 12px;
-  padding: 12px 16px; border-radius: var(--radius-sm);
-  background: var(--bg-input); text-align: left;
-  font-family: 'Manrope', sans-serif; font-size: 0.875rem; font-weight: 500;
-  color: var(--text-secondary);
-}
-
-.kiosk-feature-icon {
-  width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--bg-secondary); color: var(--text-muted);
-}
-
-/* PIN-setup intro CTA — tinted green, matches .kiosk-start-btn. */
-.kiosk-setup-primary {
-  width: 100%;
-  height: 50px;
-  border: none;
-  border-radius: 16px;
-  background: rgba(21, 222, 114, 0.14);
-  color: #15DE72;
-  box-shadow: inset 0 0 0 1px rgba(21, 222, 114, 0.22);
-  font-family: 'Manrope', sans-serif;
-  font-size: 0.9375rem;
-  font-weight: 600;
-  letter-spacing: -0.005em;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition:
-    filter 0.18s ease,
-    transform 0.18s cubic-bezier(0.4, 0, 0.2, 1);
-}
-.kiosk-setup-primary:hover { filter: brightness(1.06); }
-.kiosk-setup-primary:active { transform: scale(0.98); filter: brightness(0.94); }
-
-body.body--light .kiosk-setup-primary {
-  /* Same neutral primary-action pill as .kiosk-start-btn-light and
-     .create-invoice-btn-light. One visual weight for every CTA on
-     cream. */
-  background: var(--btn-neutral-bg);
-  color: var(--btn-neutral-fg);
-  box-shadow: none;
-}
-
-.kiosk-setup-secondary {
-  background: none; border: none;
-  color: var(--text-muted);
-  font-family: 'Manrope', sans-serif; font-size: 0.875rem; font-weight: 500;
-  cursor: pointer; padding: 12px 16px; margin-top: 4px;
-  -webkit-tap-highlight-color: transparent;
-}
-.kiosk-setup-secondary:active { opacity: 0.6; }
-
-/* Wizard wallet picker — mirrors the .kiosk-setup-feature card style but
-   is interactive: each row is a button with a left-side radio dot, and
-   the selected row uses the app-wide tinted-green selection grammar. */
-.kiosk-wallet-list {
-  width: 100%; display: flex; flex-direction: column; gap: 8px;
-  margin-bottom: 20px;
-}
-
-.kiosk-wallet-row {
-  display: flex; align-items: center; gap: 12px;
-  padding: 12px 14px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
-  border: 1px solid transparent;
-  text-align: left;
-  font-family: 'Manrope', sans-serif;
-  color: var(--text-secondary);
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.08s ease;
-}
-.kiosk-wallet-row:active { transform: scale(0.99); }
-
-.kiosk-wallet-row-active {
-  background: rgba(21, 222, 114, 0.14);
-  box-shadow: inset 0 0 0 1px rgba(21, 222, 114, 0.22);
-}
-body.body--light .kiosk-wallet-row-active {
-  background: rgba(5, 149, 115, 0.10);
-  box-shadow: inset 0 0 0 1px rgba(5, 149, 115, 0.20);
-}
-
-.kiosk-wallet-row-radio {
-  width: 20px; height: 20px; flex-shrink: 0;
-  border-radius: 50%;
-  border: 1.5px solid var(--text-muted);
-  display: flex; align-items: center; justify-content: center;
-  transition: border-color 0.15s ease;
-}
-.kiosk-wallet-row-active .kiosk-wallet-row-radio { border-color: #15DE72; }
-body.body--light .kiosk-wallet-row-active .kiosk-wallet-row-radio { border-color: #059573; }
-
-.kiosk-wallet-row-dot {
-  width: 10px; height: 10px; border-radius: 50%;
-  background: #15DE72;
-}
-body.body--light .kiosk-wallet-row-dot { background: #059573; }
-
-.kiosk-wallet-row-info {
-  flex: 1; min-width: 0;
-  display: flex; flex-direction: column; gap: 2px;
-}
-
-.kiosk-wallet-row-name {
-  font-size: 0.9375rem; font-weight: 600;
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
   color: var(--text-primary);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-.kiosk-wallet-row-type {
-  font-size: 0.75rem; font-weight: 500;
-  color: var(--text-muted);
+/* Balance on the right of a wallet row: the figure, fiat under it. */
+.wallet-row-amount {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  max-width: 46vw;
+  font-family: 'Manrope', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  text-align: right;
+  white-space: nowrap;
 }
+.wallet-row-amount--total { font-size: 15px; font-weight: 700; }
+.wallet-row-amount .wallet-row-fiat { color: var(--text-secondary); opacity: 1; }
+.wallets-total-row :deep(.settings-row-label) { font-weight: 700; }
 
-.kiosk-wallet-row-icon {
-  flex-shrink: 0;
-  width: 28px; height: 28px;
-  display: flex; align-items: center; justify-content: center;
-  color: var(--text-muted);
+/* After the kind on a wallet row: Active, what came in, or why it is quiet. */
+.wallet-row-state--active { color: var(--brand-accent-text); font-weight: 600; }
+.wallet-row-state--unseen { color: var(--brand-accent-text); font-weight: 600; }
+.wallet-row-state--off { color: var(--text-secondary); }
+
+/* A slot icon lives in this page's scope, so the chevron is styled here. */
+/* A wallet's name is typed by its owner and can be one long word: the
+   balance moves under it early, and only such a word breaks. */
+.wallet-list-row :deep(.settings-row-body) { flex: 1 1 8rem; min-width: 0; }
+.wallet-list-row :deep(.settings-row-label) { overflow-wrap: anywhere; }
+
+.settings-row-chevron { flex-shrink: 0; color: var(--text-muted); opacity: 0.7; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+/* Advanced: a form sheet ending on Done, like Notifications. */
+.settings-sheet-card {
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  max-height: min(90dvh, calc(100dvh - var(--safe-top, 0px) - 8px));
+  overflow-y: auto;
+  border-radius: 24px 24px 0 0;
+  padding-bottom: max(20px, var(--safe-bottom, 0px));
 }
-
+.settings-sheet-body { padding: 4px 16px 0; }
+.settings-sheet-done { justify-self: end; font-weight: 600; }
 </style>

@@ -90,3 +90,39 @@ export function roundUpTargetSats({ amountSats, isFiat = false, rate = 0 } = {})
   // same: half-steps below 10 000, then 1 000, 5 000, 10 000, 50 000.
   return nextStepAbove(sats, 1000);
 }
+
+/**
+ * Three amounts a bill could be rounded up to, each strictly above the one
+ * before and each a step further out: what a customer might name at the till
+ * ("make it 19", "make it 20", "make it 25" on a bill of 18.40). The steps
+ * widen with the bill, so the three stay apart whatever its size.
+ *
+ *          bill      offered
+ *          4.20      4.50    5.00    5.50
+ *         18.40     19.00   20.00   25.00
+ *         20.00     25.00   30.00   40.00
+ *        120.00    130.00  150.00  200.00
+ *
+ * In the smallest unit: cents, with 100 to the whole unit, or sats, with
+ * 1000 standing in for it. Integers throughout.
+ *
+ * @param {number} amount the bill, in the smallest unit
+ * @param {number} one    how many of that unit make one whole unit
+ * @returns {number[]} ascending; empty when there is no bill
+ */
+export function roundUpTargets(amount, one) {
+  const bill = Math.round(Number(amount));
+  if (!Number.isFinite(bill) || bill <= 0 || !(one > 0)) return [];
+  const steps = (bill < 5 * one ? [0.5, 0.5, 0.5]
+    : bill < 20 * one ? [1, 5, 5]
+      : bill < 100 * one ? [5, 5, 10]
+        : bill < 250 * one ? [10, 25, 50]
+          : [25, 50, 100]).map((step) => Math.round(step * one));
+  const targets = [];
+  let above = bill;
+  for (const step of steps) {
+    above = Math.ceil((above + 1) / step) * step;
+    targets.push(above);
+  }
+  return targets;
+}

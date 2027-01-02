@@ -33,11 +33,18 @@ import {
   publishToRelaysEager,
 } from '../utils/nostrRelays.js';
 import { compareEventFreshness } from '../utils/nostrFetch.js';
+import { plainProofs } from '../utils/cashuProofs.js';
 
 export const DEFAULT_NIP60_TIMEOUT_MS = 4000;
 
 function toHex(bytes) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** One token event, with its proofs made plain (utils/cashuProofs). */
+function readTokenEvent(event, secretKey) {
+  const token = parseTokenEvent(event, secretKey);
+  return { ...token, proofs: plainProofs(token.proofs) };
 }
 
 function normalizeRelays(relays) {
@@ -160,7 +167,7 @@ export async function fetchNip60WalletState({
     if (!validOwnedEvent(event, pubkey, TOKEN_KIND) || seenTokenIds.has(event.id)) continue;
     seenTokenIds.add(event.id);
     try {
-      const token = parseTokenEvent(event, secretKey);
+      const token = readTokenEvent(event, secretKey);
       parsedTokens.push({ event, token });
       for (const id of token.del || []) removedIds.add(id);
     } catch (err) {
@@ -180,6 +187,9 @@ export async function fetchNip60WalletState({
   return {
     wallet,
     walletEvent,
+    // A wallet event exists that this key cannot read (another app's
+    // format): never publish over it, its key would be lost.
+    walletUnreadable: validWallets.length > 0 && !wallet,
     tokensByMint: [...byMint.values()],
     removedEventIds: [...removedIds],
   };
@@ -234,6 +244,12 @@ export async function publishNip60WalletState({
   if (!pool || typeof pool.ensureRelay !== 'function') {
     throw new TypeError('pool must implement ensureRelay');
   }
+  // NIP-60 amounts are numbers; a cashu-ts Amount would be written as text.
+  // A snapshot replaces every earlier one, so it never leaves a proof out.
+  const tokenProofs = plainProofs(proofs);
+  if (tokenProofs.length !== proofs.length) {
+    throw new TypeError('every proof needs an id, a secret, a C and a whole-number amount');
+  }
 
   const urls = normalizeRelays(relays);
   const nextWallet = normalizedWallet(wallet, mint);
@@ -243,10 +259,10 @@ export async function publishNip60WalletState({
 
   let tokenEvent = null;
   let tokenAccepted = null;
-  if (proofs.length) {
+  if (tokenProofs.length) {
     tokenEvent = createTokenEvent({
       mint,
-      proofs,
+      proofs: tokenProofs,
       unit: 'sat',
       del: oldIds.length ? oldIds : undefined,
     }, secretKey);
@@ -286,7 +302,7 @@ export async function publishNip60WalletState({
     void firstRelayAccept(pool, urls, historyEvent, timeoutMs);
   }
 
-  const stateAccepted = proofs.length ? Boolean(tokenAccepted) : deletionAccepted;
+  const stateAccepted = tokenProofs.length ? Boolean(tokenAccepted) : deletionAccepted;
   return {
     ok: stateAccepted && walletAccepted,
     stateAccepted,

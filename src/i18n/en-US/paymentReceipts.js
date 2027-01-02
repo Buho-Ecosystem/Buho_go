@@ -1,0 +1,20 @@
+export default {
+  "Payment skipped": "Payment skipped",
+  "Transfer not confirmed": "Transfer not confirmed",
+  "Not confirmed": "Not confirmed",
+  "Auto-Transfer · {amount} not confirmed": "Auto-Transfer · {amount} not confirmed",
+  "The money may have moved. Check History before sending it yourself. This rule will wait for confirmation.": "The money may have moved. Check History before sending it yourself. This rule will wait for confirmation.",
+  "View transfer": "View transfer",
+  "Review payment": "Review payment",
+  "Send another {amount}?": "Send another {amount}?",
+  "New payment": "New payment",
+  "Total for this payment": "Total for this payment",
+  "Send another {amount}": "Send another {amount}",
+  "Check History": "Check History",
+  "Review another payment": "Review another payment",
+  "Transfer sent": "Transfer sent",
+  "Your wallet confirmed the payment went through.": "Your wallet confirmed the payment went through.",
+  "Your wallet confirmed the payment didn’t go through.": "Your wallet confirmed the payment didn’t go through.",
+  "This payment may have gone through. If you send again, the recipient could get both payments.": "This payment may have gone through. If you send again, the recipient could get both payments.",
+  "Your first payment of {first} may have gone through. If both go through, the recipient gets {total}.": "Your first payment of {first} may have gone through. If both go through, the recipient gets {total}."
+};

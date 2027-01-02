@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="864" height="608" viewBox="0 0 864 608" font-family="Arial, Helvetica, sans-serif" role="img" aria-labelledby="heading description">
+<title id="heading">Activity · UI illustration</title><desc id="description">Use readable titles in the list. Keep the comparison in the summary.</desc>
+<rect x="0" y="0" width="864" height="608" rx="20" fill="#EDF2EF"/>
+<rect x="22" y="18" width="42" height="31" rx="11" fill="#194A3E"/>
+<text x="43" y="40" font-size="16" fill="#fff" font-weight="700" text-anchor="middle">03</text>
+<text x="77" y="42" font-size="25" fill="#172F29" font-weight="700">Activity</text>
+<text x="840" y="39" font-size="15" fill="#46615A" font-weight="700" text-anchor="end">BuhoGO    /    UI illustration</text>
+<text x="23" y="75" font-size="17" fill="#3D554E">Use readable titles in the list. Keep the comparison in the summary.</text>
+<text x="25" y="113" font-size="13" fill="#50615B" font-weight="700">BEFORE</text>
+<text x="108" y="113" font-size="15" fill="#223E35" font-weight="700">Transactions</text>
+<g transform="translate(22 123) scale(1)">
+<rect x="0" y="0" width="400" height="210" rx="20" fill="#FFFDF8" stroke="#D6E0DB"/>
+<text x="22" y="37" font-size="21" fill="#1A1A1C" font-weight="700">Transactions</text>
+<circle cx="42" cy="84" r="19" fill="#F3EFE7"/>
+<g transform="translate(42 84) scale(1)">
+<path d="M-6 6L6 -6M-4 -6H6V4" stroke="#1A1A1C" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="74" y="82" font-size="16" fill="#1A1A1C" font-weight="700">spark1demo…xxxx</text>
+<text x="74" y="103" font-size="14" fill="#606466">5 minutes ago</text>
+<text x="378" y="89" font-size="15" fill="#1A1A1C" font-weight="700" text-anchor="end">−2,400 sats</text>
+<circle cx="42" cy="158" r="19" fill="#F3EFE7"/>
+<g transform="translate(42 158) scale(1)">
+<path d="M-6 6L6 -6M-4 -6H6V4" stroke="#1A1A1C" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="74" y="156" font-size="16" fill="#1A1A1C" font-weight="700">Maya Lee</text>
+<text x="74" y="177" font-size="14" fill="#606466">4 hours ago</text>
+<text x="378" y="163" font-size="15" fill="#1A1A1C" font-weight="700" text-anchor="end">−500 sats</text>
+<rect x="22" y="121" width="356" height="1" rx="0" fill="#E6E3DC"/>
+</g>
+<text x="445" y="113" font-size="13" fill="#08644A" font-weight="700">AFTER</text>
+<text x="528" y="113" font-size="15" fill="#223E35" font-weight="700">Transactions</text>
+<g transform="translate(442 123) scale(1)">
+<rect x="0" y="0" width="400" height="210" rx="20" fill="#FFFDF8" stroke="#D6E0DB"/>
+<text x="22" y="37" font-size="21" fill="#1A1A1C" font-weight="700">Transactions</text>
+<circle cx="42" cy="84" r="19" fill="#F3EFE7"/>
+<g transform="translate(42 84) scale(1)">
+<path d="M-6 6L6 -6M-4 -6H6V4" stroke="#1A1A1C" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="74" y="82" font-size="16" fill="#1A1A1C" font-weight="700">Bitcoin sent</text>
+<text x="74" y="103" font-size="14" fill="#606466">5 minutes ago</text>
+<text x="378" y="89" font-size="15" fill="#1A1A1C" font-weight="700" text-anchor="end">−2,400 sats</text>
+<circle cx="42" cy="158" r="19" fill="#F3EFE7"/>
+<g transform="translate(42 158) scale(1)">
+<path d="M-6 6L6 -6M-4 -6H6V4" stroke="#1A1A1C" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="74" y="156" font-size="16" fill="#1A1A1C" font-weight="700">Maya Lee</text>
+<text x="74" y="177" font-size="14" fill="#606466">4 hours ago</text>
+<text x="378" y="163" font-size="15" fill="#1A1A1C" font-weight="700" text-anchor="end">−500 sats</text>
+<rect x="22" y="121" width="356" height="1" rx="0" fill="#E6E3DC"/>
+</g>
+<text x="25" y="354" font-size="13" fill="#50615B" font-weight="700">BEFORE</text>
+<text x="108" y="354" font-size="15" fill="#223E35" font-weight="700">Recipient summary</text>
+<g transform="translate(22 364) scale(1)">
+<rect x="0" y="0" width="400" height="210" rx="20" fill="#151515" stroke="#D6E0DB"/>
+<rect x="178" y="10" width="44" height="4" rx="2" fill="#393939"/>
+<text x="21" y="46" font-size="19" fill="#F4F4F4" font-weight="700">spark1demo…xxxx</text>
+<text x="378" y="46" font-size="15" fill="#15DE72" font-weight="700" text-anchor="end">Done</text>
+<rect x="22" y="96" width="172" height="88" rx="16" fill="#242424"/>
+<text x="38" y="133" font-size="21" fill="#F4F4F4" font-weight="700">10,200 sats</text>
+<text x="38" y="160" font-size="15" fill="#B4B6B7">Sent in total</text>
+<rect x="206" y="96" width="172" height="88" rx="16" fill="#242424"/>
+<text x="222" y="133" font-size="21" fill="#F4F4F4" font-weight="700">3</text>
+<text x="222" y="160" font-size="15" fill="#B4B6B7">Payments</text>
+</g>
+<text x="445" y="354" font-size="13" fill="#08644A" font-weight="700">AFTER</text>
+<text x="528" y="354" font-size="15" fill="#223E35" font-weight="700">Recipient summary</text>
+<g transform="translate(442 364) scale(1)">
+<rect x="0" y="0" width="400" height="210" rx="20" fill="#151515" stroke="#D6E0DB"/>
+<rect x="178" y="10" width="44" height="4" rx="2" fill="#393939"/>
+<text x="21" y="46" font-size="19" fill="#F4F4F4" font-weight="700">Payments to this address</text>
+<text x="378" y="46" font-size="15" fill="#15DE72" font-weight="700" text-anchor="end">Done</text>
+<text x="22" y="74" font-size="14" fill="#15DE72" font-weight="700">Check address · spark1de…xxxxxx</text>
+<g transform="translate(270 69) scale(0.88)">
+<path d="M-2 -5L3 0L-2 5" stroke="#15DE72" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<rect x="22" y="96" width="172" height="88" rx="16" fill="#242424"/>
+<text x="38" y="133" font-size="21" fill="#F4F4F4" font-weight="700">10,200 sats</text>
+<text x="38" y="160" font-size="15" fill="#B4B6B7">Sent in total</text>
+<rect x="206" y="96" width="172" height="88" rx="16" fill="#242424"/>
+<text x="222" y="133" font-size="21" fill="#F4F4F4" font-weight="700">3</text>
+<text x="222" y="160" font-size="15" fill="#B4B6B7">Payments</text>
+</g>
+</svg>

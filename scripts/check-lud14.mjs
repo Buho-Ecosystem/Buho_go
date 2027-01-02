@@ -1,4 +1,4 @@
-/** Controlled UI regression check for LUD-14 vouchers. Start `pnpm dev --port 9003` first.
+/** Controlled UI regression check for LUD-14 vouchers. Start `npx quasar dev --port 9003` first.
  * External requests are blocked; no wallet keys, invoices, or payments are used. */
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
@@ -99,12 +99,12 @@ try {
   });
   await page.waitForTimeout(500);
 
-  // 1. Home: only a dot. Receive: one summary line.
-  assert.equal(await page.locator('.action-btn-receive .action-dot').count(), 1);
-  assert.equal(await page.locator('.action-btn-receive').getAttribute('aria-label'), 'Receive payment, vouchers saved');
-  await page.screenshot({ path: `${output}/home-dot-light.png` });
+  // 1. Home: one written line says what waits. Receive: one summary line.
+  await page.locator('[data-audit="waiting-line"]', { hasText: '2 vouchers' }).waitFor();
+  assert.equal(await page.locator('.action-btn-receive').getAttribute('aria-label'), 'Receive payment');
+  await page.screenshot({ path: `${output}/home-line-light.png` });
   await openReceive();
-  await page.getByText('2 vouchers', { exact: true }).waitFor();
+  await page.locator('.voucher-summary-title', { hasText: '2 vouchers' }).waitFor();
   await page.locator('.voucher-summary', { hasText: 'left' }).waitFor();
   assert.ok((await heights('.voucher-summary'))[0] >= 44);
   assert.equal(requests.length, 0, 'opening Receive never calls a service');
@@ -151,9 +151,22 @@ try {
   state = await store();
   assert.equal(state.count, 2, 'a sweep on a rotating service does not duplicate the voucher');
   assert.equal(state.active.find(v => v.id === 'v-atm').balanceCheck, 'https://cash.example/balance/abc3');
+  const typedInReceive = await page.evaluate(() => window.__walletPage.$refs.receiveModal.intendedReceiveSats);
+  assert.ok(typedInReceive > 0);
+  assert.equal(await page.evaluate(() => window.__walletPage.pendingPayment.receiveAmount), typedInReceive, 'Receive carries its amount');
   await page.locator('.sheet-card--redeem .top-btn').click();
   await page.locator('.sheet-card--redeem').waitFor({ state: 'detached' });
   console.log('✓ a row tap sweeps through the same review as a scanned code, with one fetch and no invoice');
+
+  // 3b. Redeem from Home's line starts fresh: the amount left in the closed Receive is not carried.
+  await page.locator('[data-audit="waiting-line"]').click();
+  await page.getByRole('region', { name: 'Waiting for you' }).getByRole('listitem')
+    .filter({ hasText: 'ATM voucher' }).getByRole('button', { name: 'Redeem', exact: true }).click();
+  await page.locator('.sheet-card--redeem').waitFor();
+  assert.equal(await page.evaluate(() => window.__walletPage.pendingPayment.receiveAmount), null, 'no amount from Receive');
+  await page.locator('.sheet-card--redeem .top-btn').click();
+  await page.locator('.sheet-card--redeem').waitFor({ state: 'detached' });
+  console.log('✓ Redeem from Home does not carry an amount left in Receive');
 
   // 4. Edit → Remove asks first; Cancel keeps, Remove forgets. Empty state reads as such.
   await openReceive();
@@ -180,7 +193,7 @@ try {
   });
   await page.getByText('No vouchers saved.', { exact: true }).waitFor();
   await closeAll();
-  assert.equal(await page.locator('.action-dot').count(), 0);
+  assert.equal(await page.locator('[data-audit="waiting-line"]').count(), 0);
   await page.evaluate(() => { window.__walletPage.showReceiveModal = true; });
   await page.waitForTimeout(400);
   assert.equal(await page.locator('.voucher-summary').count(), 0);

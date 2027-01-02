@@ -120,7 +120,7 @@ registerRoute(
 
 // --- Breez Spark engine: cached on first connect, never precached ---
 
-// The ~12.5 MB Spark engine is kept out of the precache in quasar.config.js
+// The ~12.8 MB Spark engine is kept out of the precache in quasar.config.js
 // (pwa.extendInjectManifestOptions): pushing it to every visitor at install
 // time would cost people without a Spark wallet a download they never use.
 // It is fetched the first time a Spark wallet connects and kept from then on,

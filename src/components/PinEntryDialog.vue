@@ -95,7 +95,7 @@
 
             <q-spinner-dots size="40px" color="brand-green" />
             <div class="unlock-loading-text" :class="$q.dark.isActive ? 'view_title_dark' : 'view_title'">
-              {{ loadingText || $t('Unlocking your wallet...') }}
+              {{ loadingText || $t('Unlocking your wallet…') }}
             </div>
           </div>
 
@@ -180,6 +180,8 @@
 </template>
 
 <script>
+import { haptics } from '../utils/haptics.js';
+
 export default {
   name: 'PinEntryDialog',
   props: {
@@ -322,6 +324,7 @@ export default {
     errorMessage(newVal) {
       if (newVal) {
         this.hasError = true;
+        haptics.error();
         this.shakeAndClear();
       }
     }
@@ -347,7 +350,6 @@ export default {
       }
       this.pressedKey = null;
       this.handleKeyPress(key);
-      this.haptic();
     },
 
     onTouchCancel() {
@@ -361,12 +363,6 @@ export default {
         return;
       }
       this.handleKeyPress(key);
-    },
-
-    haptic() {
-      if (navigator.vibrate) {
-        navigator.vibrate(8);
-      }
     },
 
     handleKeyPress(key) {

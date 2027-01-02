@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M2.1 7.248V4.08Q2.1 2.1 4.08 2.1h3.168M16.752 2.1h3.168Q21.9 2.1 21.9 4.08v3.168M21.9 16.752v3.168Q21.9 21.9 19.92 21.9h-3.168M7.248 21.9H4.08Q2.1 21.9 2.1 19.92v-3.168"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.35"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <group android:translateX="6.6" android:translateY="6.25"
+        android:scaleX="0.36" android:scaleY="0.36">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M0 13.4423C0 6.01833 6.01833 0 13.4423 0V18.5577C13.4423 25.9817 7.42399 32 0 32V13.4423Z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M15.3906 7.30444C15.3906 3.27031 18.6609 0 22.6951 0C26.7292 0 29.9995 3.27031 29.9995 7.30444V7.72091C29.9995 11.755 26.7292 15.0253 22.6951 15.0253C18.6609 15.0253 15.3906 11.755 15.3906 7.72091V7.30444Z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M15.3906 24.281C15.3906 20.2469 18.6609 16.9766 22.6951 16.9766C26.7292 16.9766 29.9995 20.2469 29.9995 24.281V24.6975C29.9995 28.7316 26.7292 32.0019 22.6951 32.0019C18.6609 32.0019 15.3906 28.7316 15.3906 24.6975V24.281Z" />
+    </group>
+</vector>

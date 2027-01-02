@@ -85,6 +85,61 @@ export function parsePayRequestMetadata(metadata) {
   return out;
 }
 
+/**
+ * LNURL descriptions that identify nobody.
+ *
+ * LUD-06 says `text/plain` is what the payer is shown about this payment. A
+ * few providers send one fixed sentence to every payer of every one of their
+ * users, so it carries no information and simply occupies the line where the
+ * recipient's name belongs. npub.cash is the one that matters here, because
+ * it is the address BuhoGO hands to every new identity: without this filter a
+ * BuhoGO user paying another BuhoGO user reads "A cashu lightning address...
+ * Neat!" under the recipient's own name.
+ *
+ * Matched case-insensitively after trimming. Keep this list to descriptions
+ * that are genuinely constant per provider; anything that names the person,
+ * the shop or the item is real content and must survive.
+ */
+const GENERIC_LNURL_DESCRIPTIONS = new Set([
+  'a cashu lightning address... neat!',
+  'lnurl payment',
+  'lightning address',
+  'lightning payment',
+  'payment',
+  'invoice',
+]);
+
+/** True when a provider description tells the payer nothing about the payee. */
+export function isGenericLnurlDescription(text) {
+  const value = String(text || '').trim().toLowerCase();
+  if (!value) return true;
+  return GENERIC_LNURL_DESCRIPTIONS.has(value);
+}
+
+/** How the metadata opens, whole or cut short by an invoice's length limit. */
+const METADATA_JSON = /^\s*\[\s*\[\s*"(?:text|image)\//;
+
+/**
+ * True when a text is the metadata itself. Some services put it in the
+ * invoice's description, where it reads as code.
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isPayRequestMetadata(value) {
+  return typeof value === 'string' && METADATA_JSON.test(value);
+}
+
+/**
+ * What a payment is for, in the service's own words, or '' when the metadata
+ * says nothing a payer can use.
+ * @param {string|Array|null|undefined} metadata  the payRequest `metadata` field
+ * @returns {string}
+ */
+export function payRequestDescription(metadata) {
+  const { description } = parsePayRequestMetadata(metadata);
+  return isGenericLnurlDescription(description) ? '' : description;
+}
+
 /** One identity policy for manual contact saving and payment receipts. */
 export function serviceIdentity(payLink, metadata) {
   const identifier = typeof metadata?.identifier === 'string'

@@ -81,10 +81,14 @@ export class WalletProvider {
    * Pay a Lightning invoice
    * @param {Object} params
    * @param {string} params.invoice - Lightning invoice (BOLT11)
-   * @param {number} [params.maxFee] - Maximum fee in sats
    * @returns {Promise<{preimage: string, fee?: number, status: string}>}
+   *
+   * A fee limit is no part of this contract: only a wallet the app itself
+   * can hold to one takes it, as its own parameters (Spark's `maxFee` and
+   * `feeLimitSats`). Who holds a payment to a limit, per wallet type, is
+   * said in utils/payingWallets.js (feeLimitHolder).
    */
-  async payInvoice({ invoice, maxFee }) {
+  async payInvoice({ invoice }) {
     throw new Error('payInvoice() must be implemented by subclass');
   }
 
@@ -107,6 +111,15 @@ export class WalletProvider {
   async getTransactions({ limit, offset } = {}) {
     throw new Error('getTransactions() must be implemented by subclass');
   }
+
+  // Incoming payments (services/walletWatch, for wallets the Spark lifecycle
+  // does not own) also use, where a backend has them:
+  //   watchPayments(onActivity) -> Promise<{ stop, revive? }>  a live "look now"
+  //     channel; its messages are hints, never proof of a payment
+  //   listPayments({ limit, offset })  like getTransactions, but throws on a
+  //     failed read instead of returning an empty list (LNbits)
+  //   getPayment(paymentHash) -> one row or null, for a hint the pages miss
+  // services/walletWatch PAYMENTS maps each wallet type to these.
 
   // ==========================================
   // Spark-specific methods (optional for NWC)
@@ -131,7 +144,7 @@ export class WalletProvider {
   /**
    * Transfer to Spark address (Spark wallets only)
    * @param {Object} params
-   * @param {string} params.sparkAddress - Recipient Spark address (sp1... or tsp1...)
+   * @param {string} params.sparkAddress - Recipient Spark address (spark1… or a legacy sp1…)
    * @param {number} params.amount - Amount in sats
    * @returns {Promise<{id: string, status: string}>}
    */
@@ -141,7 +154,7 @@ export class WalletProvider {
 
   /**
    * Check if a string is a valid Spark address
-   * Supports both legacy (sp1, tsp1) and new (spark1, sparkrt1, etc.) formats
+   * Supports both legacy (sp1, sprt1, etc.) and new (spark1, sparkrt1, etc.) formats
    * @param {string} address
    * @returns {boolean}
    */

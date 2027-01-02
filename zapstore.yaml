@@ -1,6 +1,6 @@
 # Zapstore publish config (zsp schema) - https://zapstore.dev/docs/publish
 # Publish with:  SIGN_WITH=<nsec|bunker> zsp publish zapstore.yaml
-# The app id (mybuho.buhogo) and version (1.10.0) are read from the APK below.
+# The app id (mybuho.buhogo) and version (1.11.0) are read from the APK below.
 
 # Source code repository (shown in the app store)
 repository: https://github.com/Buho-Ecosystem/Buho_go
@@ -11,7 +11,7 @@ pubkey: npub12p5c90ekq4w5mxt52hcm38p6wjjacm8ufq9axsskp0cttw5dmx5s0y335h
 
 # Where to fetch the APK. A local path lets us ship the local icon and
 # screenshots below. Bump this filename on each release.
-release_source: ./output/BuhoGO_v1_10_0.apk
+release_source: ./output/BuhoGO_v1_11_0.apk
 
 # Release notes: zsp takes this version's "## [x.y.z]" section.
 release_notes: ./CHANGELOG.md
@@ -25,24 +25,25 @@ summary: The friendly Bitcoin and Lightning wallet
 description: |
   BuhoGO is a friendly, open-source Bitcoin and Lightning wallet. Hold your own keys, pay anyone, and spend anywhere, all from one clean app.
 
-  Bring the wallets you already use through Nostr Wallet Connect (NWC) or LNbits, or create a self-custodial Spark wallet right inside BuhoGO. Switch between your Wallets with a tap.
+  Create self-custodial Spark wallets (up to six from one recovery phrase) or an Arkade wallet right inside BuhoGO, or bring the wallets you already use through Nostr Wallet Connect (NWC) or LNbits. Switch between them with a tap.
 
   ## What you can do
-  - Pay Lightning invoices, Lightning addresses, LNURL, and Spark addresses
-  - Send to a Nostr profile or a NIP-05 name
-  - Scan any QR, including LNbits and Bitcoin ATM withdraw codes
-  - Tap-toPay NFC 
-  - Receive over Lightning, on-chain, and with Spark address QR codes
-  - Discover Bitcoin-friendly places near you on the built-in map
-  - Buy eSIMs and VPNs, and browse Vouchers without leaving the app
-  - Pay many contacts at once with batch payments
-  - Move funds automatically with Auto-Transfer, over Lightning or on-chain
-  - Keep an address book for faster repeat payments
-  - Follow your history with reports. PDF, xml, CSV
-  - Switch between a polished dark and light theme, in your language
+  - Pay Lightning invoices, Lightning addresses, LNURL, Spark addresses and Bitcoin addresses
+  - Send to a Nostr profile, a NIP-05 name or a phone number
+  - Choose which of your wallets pays, right on the payment sheet
+  - Ask friends for money, split the bill and chat in private, end-to-end encrypted
+  - Receive with one QR code that works for every kind of payment
+  - Tap to pay with NFC and Bolt Cards
+  - Run a shop with Kiosk mode: tips, round-up and card payments
+  - Move money on its own with Auto-Transfer, in sats or your currency
+  - Discover Bitcoin-friendly places on the built-in map
+  - Buy eSIMs, VPNs and gift cards without leaving the app
+  - Learn Bitcoin in short lessons and earn real sats
+  - Export your history as PDF, CSV or XML
+  - Dark and light theme, in English, German and Spanish
 
   ## Why BuhoGO?
-  Most wallets lock you into one provider. BuhoGO works with the setup you already have, or lets you start fresh with Spark in minutes. It is built for clarity, speed, and self-custody, without the jargon.
+  Most wallets lock you into one provider. BuhoGO works with the setup you already have, or lets you start fresh in minutes. It is built for clarity, speed and self-custody, without the jargon.
 
 # SPDX license identifier (the repo ships the GNU AGPL v3)
 license: AGPL-3.0-only
@@ -77,16 +78,17 @@ tags:
 icon: ./public/Buho_logo__Sharp_grey.jpg
 
 images:
-  - ./public/Playstore/Playstore1.png    # Clean home, Business and Personal
-  - ./public/Playstore/Playstore2.png    # Wallet overview
-  - ./public/Playstore/Playstore2_1.png  # Wallet transactions
-  - ./public/Playstore/Playstore2_2.png  # Wallet Reports
-  - ./public/Playstore/Playstore3.png    # Discover Bitcoin-friendly places (map)
-  - ./public/Playstore/Playstore3_1.png  # Send to anyone over Lightning
-  - ./public/Playstore/Playstore4.png    # Clean Auto-Transfer
-  - ./public/Playstore/Playstore5.png    # Batch payments
-  - ./public/Playstore/Playstore6.png    # Auto-Transfer
-  - ./public/Playstore/Playstore7.png    # Dark mode
+  - ./store/zapstore/01-everyday.png       # Bitcoin for every day: balance and payments
+  - ./store/zapstore/02-send.png           # Send in a few taps
+  - ./store/zapstore/03-wallets.png        # All your wallets in one place
+  - ./store/zapstore/04-spend-map.png      # Put your bitcoin to use: the Bitcoin map
+  - ./store/zapstore/05-receive.png        # One QR, ready to receive
+  - ./store/zapstore/06-chat.png           # A conversation and a payment
+  - ./store/zapstore/07-shared-bills.png   # Split the cost, see who has paid
+  - ./store/zapstore/08-spend.png          # Places, gift cards and mobile data
+  - ./store/zapstore/09-kiosk.png          # Your phone, your checkout
+  - ./store/zapstore/10-auto-transfer.png  # Set a rule, money moves on its own
+  - ./store/zapstore/11-dark.png           # Dark mode
 
 # ---------------------------------------------------------------------------
 # Enrichment (YAML values above always take priority)

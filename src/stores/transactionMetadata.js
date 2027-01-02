@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { useAddressBookStore } from './addressBook.js'
 import { useServiceImagesStore } from './serviceImages.js'
 import { fiatRatesService } from '../utils/fiatRates.js'
+import { payAgainProof, payAgainRecord, provesPayment } from '../utils/payAgain.js'
 
 // A receive is only stamped with "today's rate" when it is genuinely fresh —
 // this is the whole guardrail against ever backfilling a historical
@@ -30,6 +31,9 @@ const MAX_PENDING_LINKS = 200
 // Spark settlement can lag, so 5 minutes catches everything in practice
 // without being so wide it can swallow an unrelated next send.
 const PENDING_LINK_TIME_WINDOW_MS = 5 * 60 * 1000
+// A link with a Pay again record waits this long for the payment its proof
+// names (a wallet may list it late) before the time match may claim it.
+const PAY_AGAIN_PROOF_WAIT_MS = 10 * 60 * 1000
 
 // ---------------------------------------------------------------------------
 // Storage key — wallet-scoped metadata
@@ -98,6 +102,30 @@ function _resolveMetadata(state, txId, walletId) {
   return state.metadata[txId] || null
 }
 
+/**
+ * Read one of the collections this store saves. This store only writes
+ * JSON it built, so a value that is not JSON was written elsewhere: it is
+ * kept under its own key (`<key>_unreadable_<time>`), never deleted, and
+ * the collection starts empty. Throws when it cannot be kept, or nothing
+ * can be read: the store then stays unloaded and saves nothing over it.
+ *
+ * @param {string} key
+ * @returns {*} the saved value, or null when nothing is saved
+ */
+function _readSaved(key) {
+  const raw = localStorage.getItem(key)
+  if (!raw) return null
+  try {
+    return JSON.parse(raw)
+  } catch {
+    const aside = `${key}_unreadable_${Date.now()}`
+    localStorage.setItem(aside, raw)
+    localStorage.removeItem(key)
+    console.warn(`[txMetadata] ${key} could not be read; kept as ${aside}`)
+    return null
+  }
+}
+
 export const useTransactionMetadataStore = defineStore('transactionMetadata', {
   state: () => ({
     // Map of storage key (`${walletId}::${txId}`, or a legacy bare
@@ -110,13 +138,11 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
     // returns only `preimage`, Spark returns a payment id that isn't
     // the transfer id, etc.).
     pendingContactLinks: [],
-    // True once initialize() has loaded (or attempted to load) both
-    // localStorage-backed collections. Callers that can run before the
-    // normal boot path (kiosk in particular boots on a separate path
-    // that may bypass the usual store init) must lazily initialize
-    // before touching pendingContactLinks — otherwise an early caller's
-    // empty in-memory queue would get persisted over, and silently
-    // clobber, whatever was already on disk.
+    // True once initialize() has read both saved collections into memory
+    // (or found nothing saved); a failed read leaves it false. Each is
+    // saved whole, so nothing is written before this (persistMetadata and
+    // persistPendingLinks refuse), and every action that changes either
+    // loads them first (_ensureLoaded).
     initialized: false
   }),
 
@@ -182,6 +208,18 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
     getNoteForTransaction: (state) => (txId, walletId) => {
       const metadata = _resolveMetadata(state, txId, walletId)
       return metadata?.customNote || ''
+    },
+
+    /**
+     * What the payment link said this payment is for, kept at send time
+     * (setDescriptionForTransaction), scoped to `walletId`. '' when unset.
+     * @param {string} txId
+     * @param {string} [walletId]
+     * @returns {string}
+     */
+    getDescriptionForTransaction: (state) => (txId, walletId) => {
+      const metadata = _resolveMetadata(state, txId, walletId)
+      return metadata?.description || ''
     },
 
     /**
@@ -309,8 +347,10 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      * @returns {object|null}
      */
     getMerchantVerificationForTransaction: (state) => (txId, walletId) => {
-      const metadata = _resolveMetadata(state, txId, walletId)
-      return metadata?.merchantVerification || null
+      // Verification is never inferred from legacy unscoped metadata: two
+      // wallets can share a transaction ID on opposite sides of a payment.
+      if (!txId || !walletId) return null
+      return state.metadata[_key(txId, walletId)]?.merchantVerification || null
     },
 
     /**
@@ -326,6 +366,18 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
     getSaleBreakdownForTransaction: (state) => (txId, walletId) => {
       const metadata = _resolveMetadata(state, txId, walletId)
       return metadata?.saleBreakdown || null
+    },
+
+    /**
+     * The address a payment shared for a refund (LUD-18 `identifier`), as it
+     * went with the payment, scoped to `walletId`. null when none went.
+     * @param {string} txId
+     * @param {string} [walletId]
+     * @returns {string|null}
+     */
+    getRefundAddressForTransaction: (state) => (txId, walletId) => {
+      const metadata = _resolveMetadata(state, txId, walletId)
+      return typeof metadata?.refundAddress === 'string' ? metadata.refundAddress : null
     },
 
     /**
@@ -375,32 +427,39 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
     // Initialize store from localStorage. Agnostic to whether keys in the
     // persisted blob are legacy bare txIds or wallet-scoped composite
     // keys — it's just a JSON blob either way, so both shapes load as-is.
+    // Screens call it again to re-read. The store counts as loaded only
+    // when both collections were read (see _readSaved).
     async initialize() {
       try {
-        const savedMetadata = localStorage.getItem('buhoGO_transaction_metadata')
-        if (savedMetadata) {
-          this.metadata = JSON.parse(savedMetadata)
-        }
-      } catch (error) {
-        console.error('Error loading transaction metadata:', error)
-        this.metadata = {}
-      }
-      try {
-        const savedPending = localStorage.getItem('buhoGO_pending_contact_links')
+        const savedMetadata = _readSaved('buhoGO_transaction_metadata')
+        const savedPending = _readSaved('buhoGO_pending_contact_links')
+        if (savedMetadata) this.metadata = savedMetadata
         if (savedPending) {
-          const parsed = JSON.parse(savedPending)
           // Drop stale entries on load so a crash mid-send can't leave
           // a zombie link hanging around forever.
           const now = Date.now()
-          this.pendingContactLinks = Array.isArray(parsed)
-            ? parsed.filter((link) => now - (link?.sentAt || 0) < PENDING_LINK_TTL_MS)
+          this.pendingContactLinks = Array.isArray(savedPending)
+            ? savedPending.filter((link) => now - (link?.sentAt || 0) < PENDING_LINK_TTL_MS)
             : []
         }
+        this.initialized = true
       } catch (error) {
-        console.error('Error loading pending contact links:', error)
-        this.pendingContactLinks = []
+        console.error('Error loading transaction metadata:', error)
+        this.initialized = false
       }
-      this.initialized = true
+    },
+
+    /**
+     * Every action that changes the metadata or the pending links starts
+     * here, before it reads either. Both are saved whole, so a change made
+     * before the saved ones are in memory would replace them all on disk.
+     * Callers need not load first: auto-withdraw tags its payout from the
+     * first balance after a start, before any screen has loaded this store,
+     * and the kiosk never loads it. When they cannot be loaded, the change
+     * is not saved (persistMetadata and persistPendingLinks refuse).
+     */
+    async _ensureLoaded() {
+      if (!this.initialized) await this.initialize()
     },
 
     /**
@@ -434,12 +493,12 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      * picture instead of a generic icon. Per-payment like label/source (see
      * below) — never merged into an existing link.
      *
-     * `merchantVerification` ({ name, logoUrl, logoLightUrl, verifyUrl })
-     * carries the Branta-verified merchant identity behind the send (see
-     * runBrantaVerification/lookupBrantaVerification in Wallet.vue), so Tx
-     * Details can show "you paid a verified merchant" on the receipt, not
-     * only on the confirm screen before sending. Per-payment like
-     * counterpartyAvatar above — never merged into an existing link.
+     * `merchantVerification` ({ name, logoUrl, logoLightUrl, description,
+     * verifyUrl }) carries the Branta-verified business behind the send
+     * (the review's receipt, services/brantaVerification.js), so History and Transaction Details name it
+     * after sending. It has no address to prove its payment, so it needs a
+     * matching amount. Per-payment like counterpartyAvatar above — never
+     * merged into an existing link.
      *
      * `saleBreakdown` (subtotal/tip/round-up/discount/item-count/total)
      * carries the curated point-of-sale breakdown a kiosk sale captured at
@@ -448,6 +507,12 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      * a payment settles, so the kiosk snapshots a plain object up front
      * instead of recomputing one here). Per-payment like label/source/
      * counterpartyAvatar above — never merged into an existing link.
+     *
+     * `payAgain` (utils/payAgain) is what the user chose to pay, with `proof`,
+     * the ids the send returned; it is stamped only on a payment carrying one.
+     *
+     * `refundAddress` is the Lightning address the payment shared for a
+     * refund (LUD-18), as it was sent. Per-payment like merchantVerification.
      *
      * `perPayment` opts an otherwise plain address/contact link out of
      * de-duplication. Interactive contact sends use it because two valid
@@ -473,23 +538,32 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
       source = null,
       counterpartyAvatar = null,
       merchantVerification = null,
+      merchantProof = [],
       saleBreakdown = null,
+      payAgain = null,
+      refundAddress = null,
       perPayment = false,
       direction = 'outgoing',
       walletId = null,
       transactionId = null,
     }) {
-      // A caller may run before the normal boot path initializes this store
-      // (kiosk in particular). Load whatever is already on disk first so we
-      // never overwrite it with an empty in-memory queue.
-      if (!this.initialized) await this.initialize()
+      await this._ensureLoaded()
+      const payAgainProofIds = payAgainProof(payAgain?.proof)
+      const merchantProofIds = payAgainProof([...(Array.isArray(merchantProof) ? merchantProof : []), transactionId, ...payAgainProofIds])
+      // Merchant branding is a historical claim, never a time/amount guess.
+      if (!walletId || direction === 'incoming' || !merchantProofIds.length) merchantVerification = null
+      const payAgainLink = payAgainProofIds.length ? payAgainRecord(payAgain) : null
 
       // Queue when there's anything to stamp once the tx surfaces: a recipient
       // address (for live contact resolution), a LUD-09 successAction (the
       // recipient's post-payment message), a LUD-21 verify URL (so Tx Details
       // can re-confirm fiat delivery later), a label/source (batch, internal
       // transfer, kiosk), and/or a kiosk saleBreakdown.
-      if (!recipientAddress && !successAction && !verifyUrl && !payLink && !label && !source && !counterpartyAvatar && !merchantVerification && !saleBreakdown) return
+      // An address-less per-payment link that names its contact is queued too
+      // (a paid invoice carries no address; the amount is its proof).
+      const isContactOnlyLink = !!contactId && !!perPayment && Number(amountSats) > 0
+      const refund = typeof refundAddress === 'string' && refundAddress.trim() ? refundAddress.trim() : null
+      if (!recipientAddress && !successAction && !verifyUrl && !payLink && !label && !source && !counterpartyAvatar && !merchantVerification && !saleBreakdown && !payAgainLink && !refund && !isContactOnlyLink) return
       const now = Date.now()
       const normalisedAddress = recipientAddress
         ? String(recipientAddress).toLowerCase().trim()
@@ -510,7 +584,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
       // merchant, or POS breakdown), so it must never be merged or collapsed.
       // This matters especially for batch/kiosk, where two unrelated payments
       // can easily share the same recipient + amount.
-      const isPerPayment = !!transactionId || !!perPayment || !!successAction || !!verifyUrl || !!payLink || !!label || !!source || !!counterpartyAvatar || !!merchantVerification || !!saleBreakdown
+      const isPerPayment = !!transactionId || !!perPayment || !!successAction || !!verifyUrl || !!payLink || !!label || !!source || !!counterpartyAvatar || !!merchantVerification || !!saleBreakdown || !!payAgainLink || !!refund
       if (!isPerPayment) {
         // A plain link (recipient address, maybe a contactId) is either a
         // double-submit or a post-save "add the contactId" upgrade. Merge it
@@ -543,8 +617,12 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
         label: label || null,
         source: source || null,
         counterpartyAvatar: counterpartyAvatar || null,
-        merchantVerification: merchantVerification || null,
+        merchantVerification: merchantVerification ? JSON.parse(JSON.stringify(merchantVerification)) : null,
+        merchantProof: merchantVerification ? merchantProofIds : [],
         saleBreakdown: saleBreakdown || null,
+        payAgain: payAgainLink,
+        payAgainProof: payAgainLink ? payAgainProofIds : [],
+        refundAddress: refund,
         perPayment: !!perPayment,
         direction: normalisedDirection,
         walletId: normalisedWalletId,
@@ -601,10 +679,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      * @returns {Promise<number>} count of links consumed
      */
     async consumePendingContactLinks(transactions, walletId) {
-      // Same lazy-init guard as enqueue: a caller on a separate boot path
-      // (kiosk) must load the persisted queue before it can safely read or
-      // rewrite it.
-      if (!this.initialized) await this.initialize()
+      await this._ensureLoaded()
 
       if (!Array.isArray(transactions) || transactions.length === 0) return 0
       if (!this.pendingContactLinks || this.pendingContactLinks.length === 0) return 0
@@ -616,15 +691,26 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
 
       let matched = 0
       let mutated = remaining.length !== this.pendingContactLinks.length
+      // Pre-upgrade pending links may have carried branding with only time
+      // or amount evidence. Drop that claim while retaining ordinary contact
+      // metadata and its existing matching behavior.
+      for (const link of remaining) {
+        if (link.merchantVerification && (!link.walletId || !Array.isArray(link.merchantProof) || !link.merchantProof.length || link.direction === 'incoming')) {
+          link.merchantVerification = null
+          link.merchantProof = []
+          mutated = true
+        }
+      }
 
       // A tx is "stamped" once it has a contactId, a recipientAddress, a
-      // successAction, a label, or a source, so a later link can't re-claim
+      // successAction, a label, a source, a verified business or a refund
+      // address, so a later link can't re-claim
       // a tx an earlier link already resolved. Scoped to `walletId` so a
       // record belonging to a DIFFERENT wallet that happens to share this
       // tx id is never consulted.
       const isStamped = (tx) => {
         const m = _resolveMetadata(this, tx.id, walletId)
-        return !!(m?.contactId || m?.recipientAddress || m?.successAction || m?.payLink || m?.label || m?.source)
+        return !!(m?.contactId || m?.recipientAddress || m?.successAction || m?.payLink || m?.label || m?.source || m?.merchantVerification || m?.payAgain || m?.refundAddress)
       }
 
       const isOutgoingTx = (tx) => {
@@ -669,6 +755,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
         // In-window candidates that nobody else has claimed yet.
         const eligible = pool.filter(({ tx, timeMs }) => {
           if (claimed.has(tx.id)) return false
+          if (link.merchantVerification && link.walletId === walletId && provesPayment(tx, link.merchantProof)) return true
           if (link.transactionId) return tx.id === link.transactionId
           if (!timeMs) return true
           return Math.abs(timeMs - linkSentAt) <= PENDING_LINK_TIME_WINDOW_MS
@@ -701,11 +788,32 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
         // stamp) gets the same treatment as label/source — the amount is the
         // only evidence tying it to a tx, and a mis-stamped reusable link
         // would offer "Pay again" for a service the user never paid.
-        const needsAmountProof = !link.recipientAddress && (link.label || link.source || link.payLink)
+        // So does a verified business (an invoice or on-chain send has no
+        // address form to stamp): it must never name an unrelated payment.
+        const needsAmountProof = !link.recipientAddress && (link.label || link.source || link.payLink || link.contactId || link.merchantVerification || link.refundAddress)
         const exact = eligible.find(amountMatches)
-        if (!link.transactionId && needsAmountProof && !exact) continue
+        // A send that carries a Pay again record names its payment's ids:
+        // that payment is the match, before any amount or time heuristic.
+        const proven = link.payAgain ? eligible.find(({ tx }) => provesPayment(tx, link.payAgainProof)) : null
+        const merchantProven = link.merchantVerification && link.walletId === walletId
+          ? eligible.find(({ tx }) => provesPayment(tx, link.merchantProof)) : null
+        if (!link.transactionId && needsAmountProof && !exact && !proven && !merchantProven) continue
+        if (link.payAgain && !proven && now - linkSentAt < PAY_AGAIN_PROOF_WAIT_MS) continue
 
-        const pick = exact || eligible[0]
+        // A verified business is named only on the payment its ids prove.
+        // Give that payment a while to show up; after that the claim is
+        // dropped and everything else the link carries (contact, address,
+        // label, refund address) is stamped the way it always was. Losing
+        // the seal must never cost the payment its contact.
+        if (link.merchantVerification && !merchantProven) {
+          if (now - linkSentAt < PAY_AGAIN_PROOF_WAIT_MS) continue
+          // A link that carries nothing but the claim has nothing else to
+          // stamp: it keeps waiting for its payment and never takes another's.
+          const carriesMore = link.recipientAddress || link.contactId || link.successAction || link.verifyUrl || link.payLink
+            || link.label || link.source || link.counterpartyAvatar || link.saleBreakdown || link.refundAddress || link.payAgain
+          if (!carriesMore) continue
+        }
+        const pick = merchantProven || proven || exact || eligible[0]
 
         try {
           // Always stamp the durable recipient address; stamp the
@@ -737,11 +845,22 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
           if (link.counterpartyAvatar) {
             await this.setCounterpartyAvatarForTransaction(pick.tx.id, walletId, link.counterpartyAvatar)
           }
-          if (link.merchantVerification) {
+          if (link.merchantVerification && merchantProven) {
             await this.setMerchantVerificationForTransaction(pick.tx.id, walletId, link.merchantVerification)
           }
           if (link.saleBreakdown) {
             await this.setSaleBreakdownForTransaction(pick.tx.id, walletId, link.saleBreakdown)
+          }
+          // Where a refund goes is said only on a payment the link can name
+          // for sure (its amount, its id): a till code's address alone would
+          // let it land on another send made in the same minutes.
+          if (link.refundAddress && (link.transactionId || proven || exact)) {
+            await this.setRefundAddressForTransaction(pick.tx.id, walletId, link.refundAddress)
+          }
+          // Pay again pays this recipient again, so its record goes only on
+          // the payment its ids name; matched any other way, none is offered.
+          if (proven) {
+            await this.setPayAgainForTransaction(pick.tx.id, walletId, link.payAgain)
           }
           claimed.add(pick.tx.id)
           remaining = remaining.filter((l) => l !== link)
@@ -782,8 +901,11 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
       return Number.isFinite(t) ? t : 0
     },
 
+    // Saves the whole queue, so it is refused until the saved one is in
+    // memory (see _ensureLoaded).
     async persistPendingLinks() {
       try {
+        if (!this.initialized) throw new Error('Pending contact links are not loaded; nothing was saved')
         localStorage.setItem(
           'buhoGO_pending_contact_links',
           JSON.stringify(this.pendingContactLinks),
@@ -806,6 +928,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setContactForTransaction(txId, walletId, contactId) {
       try {
+        await this._ensureLoaded()
         if (!txId) {
           throw new Error('Transaction ID is required')
         }
@@ -855,6 +978,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setRecipientAddressForTransaction(txId, walletId, address) {
       try {
+        await this._ensureLoaded()
         if (!txId || !address) return null
         if (!walletId) {
           console.warn('[txMetadata] setRecipientAddressForTransaction: missing walletId, skipping write', { txId })
@@ -894,6 +1018,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setLabelForTransaction(txId, walletId, label) {
       try {
+        await this._ensureLoaded()
         if (!txId || !label) return null
         if (!walletId) {
           console.warn('[txMetadata] setLabelForTransaction: missing walletId, skipping write', { txId })
@@ -933,6 +1058,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setSourceForTransaction(txId, walletId, source) {
       try {
+        await this._ensureLoaded()
         if (!txId || !source) return null
         if (!walletId) {
           console.warn('[txMetadata] setSourceForTransaction: missing walletId, skipping write', { txId })
@@ -974,6 +1100,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setCounterpartyAvatarForTransaction(txId, walletId, avatar) {
       try {
+        await this._ensureLoaded()
         if (!txId || !avatar) return null
         if (!walletId) {
           console.warn('[txMetadata] setCounterpartyAvatarForTransaction: missing walletId, skipping write', { txId })
@@ -1014,6 +1141,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setMerchantVerificationForTransaction(txId, walletId, verification) {
       try {
+        await this._ensureLoaded()
         if (!txId || !verification) return null
         if (!walletId) {
           console.warn('[txMetadata] setMerchantVerificationForTransaction: missing walletId, skipping write', { txId })
@@ -1029,12 +1157,87 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
           }
         }
         if (this.metadata[key].merchantVerification) return this.metadata[key]
-        this.metadata[key].merchantVerification = verification
+        this.metadata[key].merchantVerification = JSON.parse(JSON.stringify(verification))
         this.metadata[key].updatedAt = Date.now()
         await this.persistMetadata()
         return this.metadata[key]
       } catch (error) {
         console.error('Error setting merchantVerification for transaction:', error)
+        return null
+      }
+    },
+
+    /**
+     * Stamp the address a payment shared for a refund (LUD-18) on a
+     * transaction, scoped to `walletId`. The first stamp wins. Requires a
+     * walletId: a missing one warns and no-ops.
+     *
+     * @param {string} txId
+     * @param {string} walletId
+     * @param {string} address
+     * @returns {Promise<object|null>}
+     */
+    async setRefundAddressForTransaction(txId, walletId, address) {
+      try {
+        await this._ensureLoaded()
+        if (!txId || typeof address !== 'string' || !address.trim()) return null
+        if (!walletId) {
+          console.warn('[txMetadata] setRefundAddressForTransaction: missing walletId, skipping write', { txId })
+          return null
+        }
+        const key = _key(txId, walletId)
+        if (!this.metadata[key]) {
+          this.metadata[key] = {
+            contactId: null,
+            customNote: '',
+            tags: [],
+            updatedAt: Date.now(),
+          }
+        }
+        // What went with the payment never changes: the first stamp wins.
+        if (this.metadata[key].refundAddress) return this.metadata[key]
+        this.metadata[key].refundAddress = address.trim()
+        this.metadata[key].updatedAt = Date.now()
+        await this.persistMetadata()
+        return this.metadata[key]
+      } catch (error) {
+        console.error('Error setting refundAddress for transaction:', error)
+        return null
+      }
+    },
+
+    /**
+     * Keep what the payment link said a payment is for, scoped to
+     * `walletId`. An invoice may carry only a hash of it, so once the
+     * payment is made nothing else can tell. `txId` is the id the wallet
+     * lists the payment under (paymentFollowup), never a guess by time or
+     * amount. The first stamp wins. Requires a walletId: a missing one
+     * warns and no-ops.
+     *
+     * @param {string} txId
+     * @param {string} walletId
+     * @param {string} description
+     * @returns {Promise<object|null>}
+     */
+    async setDescriptionForTransaction(txId, walletId, description) {
+      try {
+        await this._ensureLoaded()
+        if (!txId || typeof description !== 'string' || !description.trim()) return null
+        if (!walletId) {
+          console.warn('[txMetadata] setDescriptionForTransaction: missing walletId, skipping write', { txId })
+          return null
+        }
+        const key = _key(txId, walletId)
+        if (!this.metadata[key]) {
+          this.metadata[key] = { contactId: null, customNote: '', tags: [], updatedAt: Date.now() }
+        }
+        if (this.metadata[key].description) return this.metadata[key]
+        this.metadata[key].description = description.trim()
+        this.metadata[key].updatedAt = Date.now()
+        await this.persistMetadata()
+        return this.metadata[key]
+      } catch (error) {
+        console.error('Error setting description for transaction:', error)
         return null
       }
     },
@@ -1054,6 +1257,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setSaleBreakdownForTransaction(txId, walletId, breakdown) {
       try {
+        await this._ensureLoaded()
         if (!txId || !breakdown) return null
         if (!walletId) {
           console.warn('[txMetadata] setSaleBreakdownForTransaction: missing walletId, skipping write', { txId })
@@ -1092,6 +1296,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async clearContactForTransaction(txId, walletId) {
       try {
+        await this._ensureLoaded()
         if (!txId) return null
         if (!walletId) {
           console.warn('[txMetadata] clearContactForTransaction: missing walletId, skipping write', { txId })
@@ -1129,6 +1334,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setNoteForTransaction(txId, walletId, note) {
       try {
+        await this._ensureLoaded()
         if (!txId) {
           throw new Error('Transaction ID is required')
         }
@@ -1176,6 +1382,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setSuccessActionForTransaction(txId, walletId, successAction) {
       try {
+        await this._ensureLoaded()
         if (!txId) throw new Error('Transaction ID is required')
         if (!successAction) return _resolveMetadata(this, txId, walletId)
         if (!walletId) {
@@ -1217,6 +1424,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setVerifyUrlForTransaction(txId, walletId, verifyUrl) {
       try {
+        await this._ensureLoaded()
         if (!txId) throw new Error('Transaction ID is required')
         if (!verifyUrl) return _resolveMetadata(this, txId, walletId)
         if (!walletId) {
@@ -1253,6 +1461,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setPayLinkForTransaction(txId, walletId, payLink) {
       try {
+        await this._ensureLoaded()
         if (!txId) throw new Error('Transaction ID is required')
         if (!payLink) return _resolveMetadata(this, txId, walletId)
         if (!walletId) {
@@ -1274,6 +1483,29 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
     },
 
     /**
+     * Persist what Pay again may pay for a transaction, scoped to `walletId`.
+     * Only consumePendingContactLinks writes it, and only on proof.
+     *
+     * @param {string} txId
+     * @param {string} walletId
+     * @param {object} record
+     * @returns {Promise<object|null>}
+     */
+    async setPayAgainForTransaction(txId, walletId, record) {
+      await this._ensureLoaded()
+      const payAgain = payAgainRecord(record)
+      if (!txId || !walletId || !payAgain) return _resolveMetadata(this, txId, walletId)
+      const key = _key(txId, walletId)
+      if (!this.metadata[key]) {
+        this.metadata[key] = { contactId: null, customNote: '', tags: [], updatedAt: Date.now() }
+      }
+      this.metadata[key].payAgain = payAgain
+      this.metadata[key].updatedAt = Date.now()
+      await this.persistMetadata()
+      return this.metadata[key]
+    },
+
+    /**
      * Cache a confirmed LUD-21 delivery status (receipt + recipient),
      * scoped to `walletId`, so later Tx Details views render instantly and
      * offline without re-polling. Requires a walletId — a missing one
@@ -1286,6 +1518,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setDeliveryStatusForTransaction(txId, walletId, deliveryStatus) {
       try {
+        await this._ensureLoaded()
         if (!txId) throw new Error('Transaction ID is required')
         if (!deliveryStatus) return _resolveMetadata(this, txId, walletId)
         if (!walletId) {
@@ -1320,6 +1553,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setFiatAtSettlementForTransaction(txId, walletId, snapshot) {
       try {
+        await this._ensureLoaded()
         if (!txId || !snapshot) return null
         if (!walletId) {
           console.warn('[txMetadata] setFiatAtSettlementForTransaction: missing walletId, skipping write', { txId })
@@ -1357,10 +1591,12 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      * @returns {Promise<number>} count of transactions stamped
      */
     async stampFreshTransactions(transactions, walletId, currency) {
+      await this._ensureLoaded()
       if (!Array.isArray(transactions) || transactions.length === 0) return 0
       const cur = String(currency || 'USD').toUpperCase()
-      if (!fiatRatesService.ratesAvailable) return 0
-      const rate = fiatRatesService.rates[cur]
+      // The value at settlement is stamped only at a current rate: an old
+      // one would be kept as that payment's value for good.
+      const rate = fiatRatesService.freshRate(cur)
       if (!rate) return 0
 
       const now = Date.now()
@@ -1399,6 +1635,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async setTagsForTransaction(txId, walletId, tags) {
       try {
+        await this._ensureLoaded()
         if (!txId) {
           throw new Error('Transaction ID is required')
         }
@@ -1443,6 +1680,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async addTagToTransaction(txId, walletId, tag) {
       try {
+        await this._ensureLoaded()
         const currentTags = this.getTagsForTransaction(txId, walletId)
 
         // Don't add if already exists
@@ -1473,6 +1711,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async removeTagFromTransaction(txId, walletId, tag) {
       try {
+        await this._ensureLoaded()
         const currentTags = this.getTagsForTransaction(txId, walletId)
         const newTags = currentTags.filter(t => t !== tag)
         return await this.setTagsForTransaction(txId, walletId, newTags)
@@ -1494,6 +1733,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async updateTransactionMetadata(txId, walletId, metadata) {
       try {
+        await this._ensureLoaded()
         if (!txId) {
           throw new Error('Transaction ID is required')
         }
@@ -1546,8 +1786,30 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      * @param {string} walletId
      * @returns {Promise<void>}
      */
+    /**
+     * A payment that is listed under a new id: what is kept about it moves
+     * from the old id, once. A record already under the new id stays (it
+     * was written later). An Arkade deposit, keyed by its commitment
+     * transaction in earlier versions and by its on-chain transaction now,
+     * is the one case today.
+     *
+     * @returns {Promise<boolean>} true when a record moved
+     */
+    async adoptTransactionId(walletId, oldId, newId) {
+      await this._ensureLoaded()
+      if (!walletId || !oldId || !newId || oldId === newId) return false
+      const from = _key(oldId, walletId)
+      const to = _key(newId, walletId)
+      if (!this.metadata[from] || this.metadata[to]) return false
+      this.metadata[to] = this.metadata[from]
+      delete this.metadata[from]
+      await this.persistMetadata()
+      return true
+    },
+
     async clearMetadataForTransaction(txId, walletId) {
       try {
+        await this._ensureLoaded()
         if (!txId) {
           throw new Error('Transaction ID is required')
         }
@@ -1576,6 +1838,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
      */
     async clearMetadataForContact(contactId) {
       try {
+        await this._ensureLoaded()
         let changed = false
         Object.keys(this.metadata).forEach(key => {
           if (this.metadata[key].contactId === contactId) {
@@ -1594,9 +1857,11 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
       }
     },
 
-    // Persist metadata to localStorage
+    // Persist metadata to localStorage. A save replaces every saved entry,
+    // so it is refused until they are in memory (see _ensureLoaded).
     async persistMetadata() {
       try {
+        if (!this.initialized) throw new Error('Transaction metadata is not loaded; nothing was saved')
         localStorage.setItem('buhoGO_transaction_metadata', JSON.stringify(this.metadata))
       } catch (error) {
         console.error('Error saving transaction metadata:', error)
@@ -1613,6 +1878,7 @@ export const useTransactionMetadataStore = defineStore('transactionMetadata', {
     // Import metadata from backup
     async importMetadata(metadataObject) {
       try {
+        await this._ensureLoaded()
         if (typeof metadataObject !== 'object') {
           throw new Error('Invalid metadata format')
         }

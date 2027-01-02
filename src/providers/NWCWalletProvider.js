@@ -5,36 +5,23 @@
  * Maintains backward compatibility with existing NWC functionality.
  *
  * Features:
- * - Real-time payment notifications via subscribeNotifications (Alby SDK v7)
+ * - Real-time payment notifications via subscribeNotifications
  * - Polling fallback for wallets that don't support notifications
  * - Comprehensive payment status detection
  */
 
 import { WalletProvider } from './WalletProvider';
-import { NostrWebLNProvider, NWCClient } from '@getalby/sdk';
+import { createNwcProvider } from '../services/nwcClient.js';
+import { listNwcPayments } from '../services/nwcReceive.js';
+import { nwcPaymentHash } from '../utils/nwcWallet.js';
 
-/**
- * The settlement state of one NIP-47 transaction record.
- *
- * NIP-47 reports `state`: settled | pending | failed | accepted. "accepted"
- * means a hold invoice the recipient has taken but not settled, so the money
- * has not moved and it is not completed. A service that predates `state` is
- * read from `settled_at` instead, which is set only once it has.
- */
-function resolveNwcStatus(tx) {
-  const state = String(tx?.state || '').toLowerCase();
-  if (state === 'settled') return 'completed';
-  if (state === 'failed') return 'failed';
-  if (state) return 'pending';
-  return tx?.settled_at || tx?.settledAt ? 'completed' : 'pending';
-}
 
 export class NWCWalletProvider extends WalletProvider {
   constructor(walletId, walletData) {
     super(walletId, walletData);
 
     this.nwc = null;
-    this.nwcClient = null; // For notification subscriptions
+    this.nwcClient = null; // the provider's own NIP-47 client (notifications, get_info)
     this.nwcUrl = walletData.nwcUrl;
     this.metadata = walletData.metadata || {};
   }
@@ -53,41 +40,15 @@ export class NWCWalletProvider extends WalletProvider {
     }
 
     try {
-      this.nwc = new NostrWebLNProvider({
-        nostrWalletConnectUrl: this.nwcUrl,
-      });
+      this.nwc = createNwcProvider(this.nwcUrl);
+      // Only marks the provider enabled; nothing goes over the network, so
+      // there is nothing to retry. A wallet that does not answer shows up on
+      // the first real request instead.
+      await this.nwc.enable();
 
-      // Enable with retry logic
-      let retries = 3;
-      let lastError = null;
-
-      while (retries > 0) {
-        try {
-          await this.nwc.enable();
-          break;
-        } catch (error) {
-          lastError = error;
-          retries--;
-          if (retries > 0) {
-            await new Promise(resolve => setTimeout(resolve, 2000));
-          }
-        }
-      }
-
-      if (retries === 0 && lastError) {
-        throw lastError;
-      }
-
-      // Also create NWCClient for notification subscriptions (Alby SDK v7)
-      try {
-        this.nwcClient = new NWCClient({
-          nostrWalletConnectUrl: this.nwcUrl
-        });
-      } catch (e) {
-        // NWCClient is optional - notifications won't work but polling will
-        console.warn('NWCClient creation failed (notifications unavailable):', e.message);
-        this.nwcClient = null;
-      }
+      // The provider already holds a NIP-47 client on the same relay
+      // connection; notifications use it rather than opening a second one.
+      this.nwcClient = this.nwc.client;
 
       this.isConnected = true;
       this.clearError();
@@ -110,16 +71,7 @@ export class NWCWalletProvider extends WalletProvider {
       }
     }
 
-    if (this.nwcClient) {
-      try {
-        if (typeof this.nwcClient.close === 'function') {
-          this.nwcClient.close();
-        }
-      } catch (error) {
-        console.warn('Error closing NWCClient:', error);
-      }
-    }
-
+    // nwcClient is this.nwc's own client: closing the provider closed it.
     this.nwc = null;
     this.nwcClient = null;
     this.isConnected = false;
@@ -205,7 +157,7 @@ export class NWCWalletProvider extends WalletProvider {
 
       return {
         paymentRequest: paymentRequest,
-        paymentHash: invoice.payment_hash || invoice.paymentHash,
+        paymentHash: nwcPaymentHash({ ...invoice, invoice: paymentRequest }),
         expiresAt: invoice.expires_at || invoice.expiresAt
       };
     } catch (error) {
@@ -214,7 +166,12 @@ export class NWCWalletProvider extends WalletProvider {
     }
   }
 
-  async payInvoice({ invoice, maxFee }) {
+  /**
+   * Pay an invoice. There is no fee limit to pass: a NIP-47 pay request has
+   * no field for one, so the wallet behind the connection alone decides
+   * what the route may cost (utils/payingWallets.js feeLimitHolder).
+   */
+  async payInvoice({ invoice }) {
     this._ensureConnected();
 
     try {
@@ -247,7 +204,7 @@ export class NWCWalletProvider extends WalletProvider {
   _checkIfPaid(record) {
     if (!record) return false;
 
-    // Alby SDK v7 uses 'state' field with lowercase values
+    // NIP-47 transactions carry a lowercase 'state'
     if (record.state === 'settled') return true;
     if (record.state === 'SETTLED') return true;
 
@@ -305,10 +262,8 @@ export class NWCWalletProvider extends WalletProvider {
         });
 
         if (txResponse?.transactions) {
-          const found = txResponse.transactions.find(tx =>
-            tx.payment_hash === paymentHash ||
-            tx.paymentHash === paymentHash
-          );
+          const wanted = String(paymentHash || '').toLowerCase();
+          const found = txResponse.transactions.find((tx) => nwcPaymentHash(tx) === wanted);
 
           if (found) {
             return {
@@ -336,53 +291,9 @@ export class NWCWalletProvider extends WalletProvider {
     this._ensureConnected();
 
     try {
-      // `from`/`until` are NIP-47 unix TIMESTAMPS bounding when a payment
-      // happened, not a row window. Passing the paging offset into them asked
-      // a spec-compliant service for the hundred seconds after 1 January 1970
-      // and got an empty list back, while `offset` was never sent at all.
-      const transactions = await this.nwc.listTransactions({
-        limit,
-        offset,
-        unpaid: false
-      });
-
-      if (!transactions || !Array.isArray(transactions.transactions)) {
-        return [];
-      }
-
-      // `this.nwc` is `NostrWebLNProvider`, whose `listTransactions`
-      // already converts msats→sats internally via the SDK's
-      // `mapNip47TransactionToTransaction` helper before handing
-      // results to us. Values arrive in sats — no further unit
-      // conversion needed here.
-      //
-      // Spread the raw NIP-47 record first so nothing it carries (e.g. a
-      // description_hash, or a field a future SDK version adds) is lost,
-      // then layer the canonical names on top.
-      return transactions.transactions.map(tx => ({
-        ...tx,
-        id: tx.payment_hash || tx.paymentHash || tx.id,
-        // NIP-47 states the direction itself, and its `amount` is UNSIGNED.
-        // Falling back to `amount > 0` therefore matched every row, including
-        // sends, and reported a spent bitcoin as income.
-        type: tx.type === 'outgoing' ? 'send' : 'receive',
-        amount: Math.abs(tx.amount || 0),
-        timestamp: tx.settled_at || tx.settledAt || tx.created_at || tx.createdAt || null,
-        created_at: tx.created_at || tx.createdAt || null,
-        settled_at: tx.settled_at || tx.settledAt || null,
-        description: tx.description || tx.memo || '',
-        // NIP-47 reports `state`, one of settled | pending | failed | accepted.
-        // There is no `settled` boolean on the record (see the SDK's
-        // Nip47Transaction type), so reading one marked every payment pending
-        // and the report then dropped all of them as unsettled. `settled_at`
-        // is the fallback for a service that omits `state`.
-        status: resolveNwcStatus(tx),
-        fee: tx.fees_paid || tx.feesPaid || 0,
-        paymentHash: tx.payment_hash || tx.paymentHash || null,
-        preimage: tx.preimage || null,
-        bolt11: tx.invoice || tx.bolt11 || tx.payment_request || null,
-        descriptionHash: tx.description_hash || tx.descriptionHash || null
-      }));
+      // Paged with limit and offset: `from`/`until` are NIP-47 unix
+      // TIMESTAMPS bounding when a payment happened, not a row window.
+      return await listNwcPayments(this.nwc, { limit, offset });
     } catch (error) {
       // Many NWC wallets don't support listTransactions
       console.warn('listTransactions not supported or failed:', error);
@@ -396,7 +307,7 @@ export class NWCWalletProvider extends WalletProvider {
 
   /**
    * Subscribe to payment notifications (real-time, no polling needed)
-   * Uses Alby SDK v7 built-in subscribeNotifications
+   * Uses the SDK's subscribeNotifications on the provider's client
    *
    * @param {Function} callback - Called with payment info: { paymentHash, amount, preimage, state, settledAt }
    * @returns {Promise<Function>} Unsubscribe function
@@ -413,7 +324,7 @@ export class NWCWalletProvider extends WalletProvider {
         if (notification.notification_type === 'payment_received') {
           const tx = notification.notification;
           callback({
-            paymentHash: tx.payment_hash,
+            paymentHash: nwcPaymentHash(tx),
             amount: tx.amount,
             settledAt: tx.settled_at,
             preimage: tx.preimage,

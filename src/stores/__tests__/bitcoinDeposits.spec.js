@@ -13,6 +13,7 @@ const deferred = () => {
 function harness() {
   const claimed = new Set(), inFlight = new Set(), signals = [];
   const prefs = { autoAddIncomingBitcoin: true };
+  const returns = new Set();
   const deposit = { txId: 'deposit', outputIndex: 1, amount: 66610, confirmed: true };
   let quotes = 0, claims = 0;
   const classify = (fee = 396) => ({
@@ -33,14 +34,14 @@ function harness() {
     isDepositClaimInFlight: (id, vout) => inFlight.has(k(id, vout)), markDepositClaimInFlight: (id, vout) => inFlight.add(k(id, vout)),
     clearDepositClaimInFlight: (id, vout) => inFlight.delete(k(id, vout)), signalDepositsRefresh: id => signals.push(id),
   };
-  const deps = { pinia: { defineStore: (_, options) => options }, './wallet': { useWalletStore: () => wallet },
+  const deps = { pinia: { defineStore: (_, options) => options }, './wallet': { useWalletStore: () => wallet }, './movedFunds': { useMovedFundsStore: () => ({ isReturn: (_, txId) => returns.has(txId) }) },
     './bitcoinPreferences': { useBitcoinPreferencesStore: () => prefs, BITCOIN_DEPOSIT_POLL_MS, CLASSIFICATION_FRESHNESS_MS: 30000, AUTO_CLAIM_THRESHOLDS }, '../utils/breezPayments.js': { classifyFromMatureQuote }, '../utils/telemetry': { track() {} } };
   const { code } = transformSync(readFileSync(new URL('../bitcoinDeposits.js', import.meta.url), 'utf8'), { format: 'cjs' });
   const module = { exports: {} };
   new Function('require', 'module', 'exports', code)(name => deps[name], module, module.exports);
   const options = module.exports.useBitcoinDepositsStore;
   const store = { ...options.state(), ...options.actions };
-  return { store, wallet, prefs, provider, deposit, classify, claimed, inFlight, signals, counts: () => ({ quotes, claims }),
+  return { store, wallet, prefs, returns, provider, deposit, classify, claimed, inFlight, signals, counts: () => ({ quotes, claims }),
     run: () => store.processDeposits([deposit], 'A') };
 }
 
@@ -197,4 +198,15 @@ test('a manual review returns to automatic handling when its fresh fee falls ins
   // Allow the controlled provider microtasks to complete.
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(h.counts().claims, 1);
+});
+
+test('the wallet\'s own money coming back is added even when deposits wait for the person, still within the fee limits', async () => {
+  const h = harness(); h.prefs.autoAddIncomingBitcoin = false; h.returns.add(h.deposit.txId);
+  await h.run();
+  assert.equal(h.counts().claims, 1);
+  const costly = harness(); costly.prefs.autoAddIncomingBitcoin = false; costly.returns.add(costly.deposit.txId);
+  costly.provider.classifyConfirmedDeposit = async () => costly.classify(3_001);
+  await costly.run();
+  assert.equal(costly.counts().claims, 0);
+  assert.equal(costly.store.needsManual(costly.deposit), true);
 });

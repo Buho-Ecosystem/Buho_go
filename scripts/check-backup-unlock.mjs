@@ -16,6 +16,8 @@ import assert from 'node:assert/strict';
 const base = process.env.BACKUP_UNLOCK_BASE_URL || 'http://localhost:9014';
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const DEVICE_AUTH = `
+export const devicePromptActive = () => false;
+export const verifyDevice = reason => authenticate({ reason });
 export async function isBiometricAvailable() {
   return { available: true, biometryType: 'fingerprint', deviceIsSecure: true };
 }
@@ -83,9 +85,9 @@ try {
   }));
 
   // Lock on: Next asks for the lock first, then the words.
-  await page.evaluate(() => { window.__wallet.biometricsEnabled = true; });
+  await page.evaluate(() => { window.__wallet.walletProtection = { opening: true, sending: false }; });
   await open();
-  await page.getByText('after verifying your biometric data', { exact: false }).waitFor();
+  await page.getByText('Confirm it’s you', { exact: false }).waitFor();
   await confirmAndNext();
   await page.locator('.recovery-word-tile').first().waitFor();
   let now = await state();
@@ -96,7 +98,7 @@ try {
   await close();
 
   // Lock on, unlock cancelled: nothing is read, no word shown, the intro stays.
-  await page.evaluate(() => { window.__unlockAnswer = false; window.__unlockRequests = []; window.__phraseReads = 0; });
+  await page.evaluate(() => { window.__wallet.walletProtection = { opening: false, sending: true }; window.__unlockAnswer = false; window.__unlockRequests = []; window.__phraseReads = 0; });
   await open();
   await confirmAndNext();
   await page.locator('.recovery-error').waitFor();
@@ -106,7 +108,7 @@ try {
   await close();
 
   // Lock off: no unlock request, the words follow Next directly.
-  await page.evaluate(() => { window.__wallet.biometricsEnabled = false; window.__unlockAnswer = true; window.__unlockRequests = []; window.__phraseReads = 0; });
+  await page.evaluate(() => { window.__wallet.walletProtection = { opening: false, sending: false }; window.__unlockAnswer = true; window.__unlockRequests = []; window.__phraseReads = 0; });
   await open();
   await page.getByText('On the next page, your recovery phrase will be displayed.', { exact: true }).waitFor();
   await confirmAndNext();

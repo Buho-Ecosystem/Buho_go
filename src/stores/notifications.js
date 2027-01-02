@@ -24,14 +24,29 @@ import {
  * `prompted` remembers that we already asked in the wizard, because the system
  * dialog is a one-shot on Android: asking again does nothing, and asking a
  * second time in our own UI would be nagging.
+ *
+ * `enabled` is the master switch. Under it each kind has its own switch,
+ * `paymentsEnabled` (money received) and `messagesEnabled` (the contact chat:
+ * requests and messages). They only narrow the master switch (see
+ * `canNotifyPayments`, `canNotifyMessages`): either can be silenced while the
+ * other keeps coming, but neither gets through while notifications as a whole
+ * are off or not permitted.
  */
 
 const STORAGE_KEY = 'buhoGO_notifications'
 
 export const useNotificationsStore = defineStore('notifications', {
   state: () => ({
-    /** The user's switch inside the app. */
+    /** The user's switch inside the app: notifications at all. */
     enabled: false,
+    /**
+     * The user's switch for received payments, on top of `enabled`. On by
+     * default: turning notifications on means payments too until they say
+     * otherwise.
+     */
+    paymentsEnabled: true,
+    /** The same for the contact chat (requests and messages). */
+    messagesEnabled: true,
     /** 'granted' | 'denied' | 'prompt' | 'unsupported' — the OS's answer. */
     permission: 'prompt',
     /** Have we already shown the system dialog once (wizard or settings)? */
@@ -43,8 +58,18 @@ export const useNotificationsStore = defineStore('notifications', {
     /** Is this even a place where notifications exist? */
     supported: () => isSupported(),
 
-    /** The only question the rest of the app asks. */
+    /** Notifications at all: the master switch and the OS permission. */
     canNotify: (state) => isSupported() && state.enabled && state.permission === 'granted',
+
+    /** The question for a received payment: `canNotify` and the payments switch. */
+    canNotifyPayments() {
+      return this.canNotify && this.paymentsEnabled
+    },
+
+    /** The same for a chat request or message, with the chat's switch. */
+    canNotifyMessages() {
+      return this.canNotify && this.messagesEnabled
+    },
 
     /**
      * Is the question still open — somewhere we can post, not asked before,
@@ -73,10 +98,17 @@ export const useNotificationsStore = defineStore('notifications', {
         const parsed = saved ? JSON.parse(saved) : null
         this.enabled = parsed?.enabled === true
         this.prompted = parsed?.prompted === true
+        // Saved before a kind had its own switch there is no such field:
+        // that means "on", the default. Only an explicit `false` is the
+        // user's answer.
+        this.paymentsEnabled = parsed?.paymentsEnabled !== false
+        this.messagesEnabled = parsed?.messagesEnabled !== false
       } catch {
         // A fresh, quiet default is the right fallback.
         this.enabled = false
         this.prompted = false
+        this.paymentsEnabled = true
+        this.messagesEnabled = true
       }
       this.initialized = true
       await this.syncPermission()
@@ -87,6 +119,8 @@ export const useNotificationsStore = defineStore('notifications', {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
           enabled: this.enabled,
           prompted: this.prompted,
+          paymentsEnabled: this.paymentsEnabled,
+          messagesEnabled: this.messagesEnabled,
         }))
       } catch (error) {
         console.warn('[notifications] could not persist:', error)
@@ -139,17 +173,48 @@ export const useNotificationsStore = defineStore('notifications', {
     },
 
     /**
+     * The payments switch in Settings. The master switch and the OS
+     * permission are left alone; this only decides whether received payments
+     * are announced once those allow notifications at all.
+     */
+    setPaymentsEnabled(value) {
+      this.paymentsEnabled = Boolean(value)
+      this.persist()
+    },
+
+    /** The same for the contact chat's requests and messages. */
+    setMessagesEnabled(value) {
+      this.messagesEnabled = Boolean(value)
+      this.persist()
+    },
+
+    /**
      * Post a notification if the user asked for them. Copy comes in already
      * translated — this store decides *whether*, never *what*.
+     *
+     * The message goes to `notify` as it is, so every option the service
+     * knows (`force`, `channel`, `channelName`, `id`, `group`, `route`) works
+     * from here. `force` posts even while the app is visible; the receipt
+     * ledger uses it for a payment that settled while the app was hidden and
+     * was only caught up after the user returned (services/paymentReceipts.js).
+     *
+     * Payments come through here, so the payments switch applies. A chat
+     * message goes through `notifyMessageIfEnabled` instead.
      */
+    async notifyIfEnabled(message) {
+      if (!this.canNotifyPayments) return false
+      return notify(message)
+    },
+
     /**
-     * `force` posts even while the app is visible; the receipt ledger uses
-     * it for a payment that settled while the app was hidden and was only
-     * caught up after the user returned (services/paymentReceipts.js).
+     * The same for a chat message: posted only when notifications are on and
+     * the chat's own switch is on, always on the `messages` channel. Pass the
+     * channel's translated name as `channelName`, and for one entry per chat
+     * an `id` from `stableNotificationId` with a `group` and a `route`.
      */
-    async notifyIfEnabled({ title, body, force = false }) {
-      if (!this.canNotify) return false
-      return notify({ title, body, force })
+    async notifyMessageIfEnabled(message) {
+      if (!this.canNotifyMessages) return false
+      return notify({ ...message, channel: 'messages' })
     },
   },
 })

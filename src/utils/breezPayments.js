@@ -111,16 +111,20 @@ export function mapBreezPaymentToTx(payment) {
     preimage: preimageOf(payment),
     bolt11,
     onchainTxId: (d?.type === 'deposit' || d?.type === 'withdraw') ? d.txId : null,
+    // Where an on-chain payment went, as the person entered it. For a silent
+    // payment address the transaction itself shows another one.
+    destinationAddress: (d?.type === 'withdraw' && d.destinationAddress) || null,
   };
 }
 
 /**
  * Map a Breez on-chain SendOnchainFeeQuote onto BuhoGO's withdrawal
  * fee-tier shape: per speed `userFeeSat` is the service fee and
- * `l1BroadcastFeeSat` the network fee.
+ * `l1BroadcastFeeSat` the network fee. The quote says nothing about how
+ * long a speed takes, so a tier carries no time: the cards name the speed.
  */
 export function mapWithdrawFeeQuoteToTiers(feeQuote) {
-  const tier = (speedQuote, timeEstimate) => {
+  const tier = (speedQuote) => {
     const serviceFee = Number(speedQuote?.userFeeSat || 0);
     const networkFee = Number(speedQuote?.l1BroadcastFeeSat || 0);
     return {
@@ -128,14 +132,15 @@ export function mapWithdrawFeeQuoteToTiers(feeQuote) {
       networkFee,
       totalFee: serviceFee + networkFee,
       feeQuoteId: feeQuote.id,
-      timeEstimate,
     };
   };
   return {
-    slow: tier(feeQuote.speedSlow, '~1 hour'),
-    medium: tier(feeQuote.speedMedium, '~30 min'),
-    fast: tier(feeQuote.speedFast, 'Next block'),
+    slow: tier(feeQuote.speedSlow),
+    medium: tier(feeQuote.speedMedium),
+    fast: tier(feeQuote.speedFast),
     expiresAt: Number(feeQuote.expiresAt || 0),
+    // The wallet's own word that these fees are an estimate, not a quote.
+    isEstimate: feeQuote.isEstimate === true,
   };
 }
 
@@ -152,7 +157,25 @@ export function pickBolt11Route({ sparkTransferFeeSats, lightningFeeSats, prefer
 }
 
 /**
- * Triage a claimDeposit error message.
+ * The most a deposit may cost to claim, as the SDK takes it: exactly `sats`.
+ * Its other two parts (a share of the amount, a sum on top) stay unset, so
+ * nothing is added to the fee the person was shown.
+ */
+export function depositFeeLimit(sats) {
+  return { onchain: { type: 'fixed', amount: sats } };
+}
+
+/** What the SDK's own name for an error says about a claim (`error.kind`). */
+const CLAIM_ERROR_BY_KIND = Object.freeze({
+  depositClaimInProgress: 'in_progress',
+  depositTooSmall: 'too_small',
+  maxDepositClaimFeeExceeded: 'fee_changed',
+});
+
+/**
+ * Triage a claimDeposit error: by the kind the SDK gives it, else by its text
+ * (the service's own refusals arrive as text only).
+ * @param {Error & { kind?: string }} error
  * @returns {'in_progress'|'processing'|'too_small'|'confirmations'|'fee_changed'|null}
  *   'in_progress' — another attempt holds the SDK's claim lock, usually its
  *   own background sync, whose auto-claim BuhoGO caps at 0 sats and which
@@ -161,8 +184,10 @@ export function pickBolt11Route({ sparkTransferFeeSats, lightningFeeSats, prefer
  *   'processing' — the claim is already done; callers must treat it as
  *   success and record the txid as claimed.
  */
-export function claimErrorKind(message) {
-  const msg = String(message || '').toLowerCase();
+export function claimErrorKind(error) {
+  const known = CLAIM_ERROR_BY_KIND[error?.kind];
+  if (known) return known;
+  const msg = String(error?.message || '').toLowerCase();
   if (msg.includes('claim already in progress')) {
     return 'in_progress';
   }
@@ -187,7 +212,7 @@ export function claimErrorKind(message) {
 }
 
 /**
- * What an SDK `claimDeposit` call did (SDK >= 0.26). The SDK resolves with
+ * What an SDK `claimDeposit` call did. The SDK resolves with
  * one of three outcomes and throws only on errors:
  *   'settled'   — claimed at maturity; the payment rides along.
  *   'submitted' — claimed ahead of maturity; it settles asynchronously.
@@ -234,8 +259,15 @@ export function waitQuoteFromMature(mature) {
     creditAmountSats: Number(mature.creditAmountSats || 0),
     feeSats: Number(mature.feeSats || 0),
     isEstimate: mature.isEstimate === true,
-    confirmationsRequired: Number(mature.confirmationsRequired || 0),
+    confirmationsRequired: mature.confirmationsRequired,
   };
+}
+
+/** Display-only wait for a quoted claim depth; unknown never means ready. */
+export function remainingDepositConfirmations(required, current) {
+  if (!Number.isInteger(required) || required < 0
+    || !Number.isInteger(current) || current < 0) return null;
+  return Math.max(0, required - current);
 }
 
 /**
@@ -364,4 +396,15 @@ export function mergePendingDeposits({ chain, sdkRows, requiredConfirmations }) 
 export function sdkProvesUnclaimed(deposit) {
   const sdk = deposit?.sdk;
   return !!sdk && sdk.isMature && !sdk.claimed && !sdk.refunding && !!sdk.claimError;
+}
+
+/**
+ * The `bolt11Invoice` receive method for `sdk.receivePayment`. `expirySecs` is
+ * sent only for a positive integer, so without one the SDK applies its own
+ * default.
+ */
+export function bolt11ReceiveMethod({ description, amountSats, expiry }) {
+  const method = { type: 'bolt11Invoice', description: { type: 'memo', memo: description }, amountSats };
+  if (Number.isInteger(expiry) && expiry > 0) method.expirySecs = expiry;
+  return method;
 }

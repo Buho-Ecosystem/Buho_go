@@ -1,5 +1,6 @@
 <script setup>
 import { computed, getCurrentInstance } from 'vue'
+import { formatNumber } from '../../utils/amountFormatting.js'
 import { Icon } from '@iconify/vue'
 import { storeToRefs } from 'pinia'
 import { useMapPlacesStore } from '../../stores/mapPlaces.js'
@@ -175,7 +176,7 @@ function bucketLabel(key) {
                 <Icon v-if="enabled[s]" icon="tabler:check" width="13" height="13" />
               </span>
               <span class="filters-row-label">{{ SOURCE_LABEL[s] }}</span>
-              <span class="filters-row-count">{{ counts[s].toLocaleString() }}</span>
+              <span class="filters-row-count">{{ formatNumber(counts[s]) }}</span>
             </button>
           </div>
         </section>

@@ -1,10 +1,9 @@
 /**
  * NWC (Nostr Wallet Connect / NIP-47) connection string parser.
  *
- * The same connection string can land in our hands from three places:
+ * The same connection string can land in our hands from two places:
  *   1. The NWC setup page (manual paste or QR scan).
- *   2. The legacy IndexPage NWC scanner.
- *   3. The Settings.vue add-wallet form.
+ *   2. A backup restore, through store.addWallet.
  *
  * Before this module existed, each call site used a bare
  * `startsWith('nostr+walletconnect://')` check. That had three problems:
@@ -26,8 +25,11 @@
  * @property {true}   ok
  * @property {string} normalized   Canonical `nostr+walletconnect://…` form.
  * @property {string} pubkey       Wallet pubkey (64-char hex, lowercased).
- * @property {string} relay        Raw relay URL (case preserved).
- * @property {string} secret       Secret hex (case preserved).
+ * @property {string} relay        First relay URL (case preserved).
+ * @property {string[]} relays     Every relay, in order. NIP-47 lets a
+ *                                 connection name several; the extra ones
+ *                                 are backups and must survive parsing.
+ * @property {string} secret       Secret hex, lowercased (the SDK refuses upper case).
  * @property {?string} lud16       Optional lightning address; null if absent.
  *
  * @typedef {object} NwcParseFailure
@@ -175,13 +177,16 @@ export function parseNwcConnection(raw) {
   if (!pubkey) return { ok: false, reason: NwcParseReason.MissingPubkey };
   if (!HEX_64_RE.test(pubkey)) return { ok: false, reason: NwcParseReason.InvalidPubkey };
 
-  const relay = url.searchParams.get('relay');
-  if (!relay) return { ok: false, reason: NwcParseReason.MissingRelay };
-  if (!RELAY_RE.test(relay)) return { ok: false, reason: NwcParseReason.InvalidRelay };
+  const relays = url.searchParams.getAll('relay').filter(Boolean);
+  if (!relays.length) return { ok: false, reason: NwcParseReason.MissingRelay };
+  if (!relays.every((r) => RELAY_RE.test(r))) return { ok: false, reason: NwcParseReason.InvalidRelay };
+  const relay = relays[0];
 
-  const secret = url.searchParams.get('secret');
-  if (!secret) return { ok: false, reason: NwcParseReason.MissingSecret };
-  if (!HEX_64_RE.test(secret)) return { ok: false, reason: NwcParseReason.InvalidSecret };
+  const rawSecret = url.searchParams.get('secret');
+  if (!rawSecret) return { ok: false, reason: NwcParseReason.MissingSecret };
+  if (!HEX_64_RE.test(rawSecret)) return { ok: false, reason: NwcParseReason.InvalidSecret };
+  // Hex in lower case, the only form the SDK accepts. The key is the same.
+  const secret = rawSecret.toLowerCase();
 
   // Some older NWC servers emit `lud16=null` as a literal string when
   // no lightning address is configured. Treat that as absent so we
@@ -189,9 +194,10 @@ export function parseNwcConnection(raw) {
   const rawLud16 = url.searchParams.get('lud16');
   const lud16 = (rawLud16 && rawLud16 !== 'null') ? rawLud16 : null;
 
-  // Rebuild the canonical form. URLSearchParams handles encoding for us.
+  // Rebuild the canonical form, every relay kept. URLSearchParams handles
+  // encoding for us.
   const params = new URLSearchParams();
-  params.set('relay', relay);
+  for (const r of relays) params.append('relay', r);
   params.set('secret', secret);
   if (lud16) params.set('lud16', lud16);
 
@@ -200,9 +206,20 @@ export function parseNwcConnection(raw) {
     normalized: `${CANONICAL_SCHEME}${pubkey.toLowerCase()}?${params.toString()}`,
     pubkey: pubkey.toLowerCase(),
     relay,
+    relays,
     secret,
     lud16,
   };
+}
+
+/**
+ * True when text is meant as an NWC connection: its scheme says so (any of
+ * the variants normaliseInput accepts), whether the rest is valid or not.
+ * Such text belongs in the connect flow, which can say what is wrong with
+ * it, never on the payment rails.
+ */
+export function looksLikeNwcConnection(raw) {
+  return normaliseInput(raw).startsWith(CANONICAL_SCHEME);
 }
 
 /**

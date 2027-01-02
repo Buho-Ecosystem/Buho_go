@@ -1,4 +1,5 @@
 import { boot } from 'quasar/wrappers'
+import { watch } from 'vue'
 import { createI18n } from 'vue-i18n'
 import messages from 'src/i18n'
 import { DEFAULT_LOCALE, getSavedLocale } from 'src/i18n/locales'
@@ -18,4 +19,9 @@ export const i18n = createI18n({
 
 export default boot(({ app }) => {
   app.use(i18n)
+  // The page says which language its text is in: a screen reader then reads
+  // it in that language, and a long word can break at a syllable.
+  if (typeof document !== 'undefined') {
+    watch(() => i18n.global.locale, (locale) => { document.documentElement.lang = String(locale?.value ?? locale) }, { immediate: true })
+  }
 })

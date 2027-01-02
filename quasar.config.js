@@ -21,18 +21,34 @@ export default defineConfig((ctx) => {
       // 'theme' runs first so the persisted light/dark choice is applied
       // before any component renders — avoids a flash of the wrong theme.
       'theme',
-      'axios',
+      // 'launch' lets the launch frame and Android's splash go once the first
+      // screen has painted, unless home takes the launch over itself.
+      'launch',
+      // 'support-log' starts the log a person can hand to support, early, so
+      // what goes wrong in the boots below is already in it.
+      'support-log',
       'i18n',
       'toasts',
       'iconify',
       'safe-area',
+      // 'wallet-store' loads the saved wallets and settings before anything
+      // reads them (the kiosk guard, screen privacy, the boot tasks below, the
+      // first screen); until it has, the store refuses to save.
+      'wallet-store',
+      // 'support-log-wallets' adds the wallets' connections and the payments'
+      // ends to the support log.
+      'support-log-wallets',
       'kiosk',
+      'kiosk-payments',
       // 'secure-screen' reconciles the Pinia screen-privacy field
       // with the native SharedPreferences value applied by
       // MainActivity.onCreate, and installs the router-meta
-      // forceSecure override guard. Safe to load everywhere — the
-      // util layer no-ops on web.
+      // forceSecure override guard. Safe to load everywhere: on web
+      // it returns at once.
       'secure-screen',
+      // 'signer-approval' offers a remote signer's approval page as a toast.
+      // Before the boots below, whose first requests may already need it.
+      'signer-approval',
       // Durable profile recovery, username activation and publication.
       'profile-sync',
       // 'payment-address' gives every identity a payment address it did not
@@ -42,9 +58,19 @@ export default defineConfig((ctx) => {
       // username resolves to a profile with nothing to pay. Best-effort and
       // idempotent. Profile synchronization publishes the resulting edits.
       'payment-address',
+      // 'dm-inbox' runs the contact chat's lifecycle (docs/CONTACT_CHAT.md):
+      // one runtime per identity, started once the app is unlocked, its key
+      // wiped on lock and after ten minutes in the background. It reads the
+      // identity and the profile address, so it comes after the two boots that
+      // settle them. Does nothing on a kiosk device.
+      'dm-inbox',
       // 'emergency-exit' resumes any exit in progress: chain checks and the
       // next package broadcasts, independent of Spark being reachable.
       'emergency-exit',
+      // 'open-sends' finds out how a payment ended whose answer never came
+      // (the app went to the background or was closed mid-send). It only
+      // asks the wallets; it never sends.
+      'open-sends',
       ctx.mode.capacitor ? 'deep-links' : '',
       ctx.mode.capacitor ? 'nfc' : '',
       ctx.dev ? 'audit' : ''
@@ -110,6 +136,17 @@ export default defineConfig((ctx) => {
         viteConf.optimizeDeps.exclude = viteConf.optimizeDeps.exclude || []
         viteConf.optimizeDeps.exclude.push('@breeztech/breez-sdk-spark')
 
+        // Every icon ships inside the app (boot/iconify.js). The offline build
+        // of @iconify/vue has no code that downloads icons, so icons show
+        // without internet and no import can bring the downloader back; it
+        // would insert another server's markup into this page.
+        // Quasar hands its aliases over as an object; the exact-match rule
+        // needs Vite's list form.
+        viteConf.resolve.alias = [
+          { find: /^@iconify\/vue$/, replacement: '@iconify/vue/offline' },
+          ...Object.entries(viteConf.resolve.alias).map(([find, replacement]) => ({ find, replacement }))
+        ]
+
         // The Arkade SDK's descriptor dependency writes through a bare `global`
         // identifier. That used to be patched here with an optimizeDeps define
         // (global -> globalThis), which only ever covered the dev pre-bundle and
@@ -145,6 +182,18 @@ export default defineConfig((ctx) => {
     framework: {
       config: {
         dark: false,
+        // The app pads for the system bars itself (--safe-top / --safe-bottom
+        // in app.css, env() on iOS). Since 2.32 Quasar's padding classes
+        // (q-safe-area-padding on Android, q-ios-padding on iOS) replace
+        // every bottom sheet's own bottom padding, and pad maximized dialogs
+        // that already pad with --safe-top a second time (#452, #457). Both
+        // platforms keep only the app's padding, as Safari and the PWA on
+        // iPhone always have. Both are named so neither falls back to the
+        // default.
+        capacitor: {
+          iosStatusBarPadding: false,
+          androidStatusBarPadding: false,
+        },
         notify: {
           position: 'bottom',
           timeout: 2500,
@@ -250,12 +299,12 @@ export default defineConfig((ctx) => {
           '*.svg',
           'manifest.json',
         ]
-        // The ~12.5 MB Breez SDK wasm lives under assets/ and sits just under
-        // the size cap below, so without this it would be precached and
-        // pushed to every visitor at install time, wallet or no wallet. It is
-        // cached on the first Spark connect instead (see the worker's
-        // breez-wasm route), so only devices actually running a Spark wallet
-        // pay for it once, and those stay offline-capable afterwards.
+        // The Breez SDK wasm (~12.8 MB) lives under assets/ too and must stay
+        // out: precached, it would be pushed to every visitor at install time,
+        // wallet or no wallet. It is cached on the first Spark connect instead
+        // (see the worker's breez-wasm route), so only devices actually running
+        // a Spark wallet pay for it once, and those stay offline-capable
+        // afterwards.
         cfg.globIgnores = [...(cfg.globIgnores || []), '**/breez_sdk_spark_wasm_bg*.wasm']
         // Everything in assets/ is content-hashed, so the URL itself is the
         // version; skip the revision query parameter on those fetches.

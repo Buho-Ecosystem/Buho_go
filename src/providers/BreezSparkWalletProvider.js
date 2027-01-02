@@ -31,24 +31,24 @@
 import { WalletProvider } from './WalletProvider.js';
 import { AUTO_CLAIM_THRESHOLDS } from '../stores/bitcoinPreferences.js';
 import { Invoice } from '@getalby/lightning-tools';
-import { parseSuccessAction } from '../utils/successAction.js';
-import { validateVerifyUrl } from '../utils/lnurlVerify.js';
-import { lnurlGetJson } from '../utils/lnurlHttp.js';
-import { buildLnurlPayCallbackUrl } from '../utils/lnurlPay.js';
+import { fetchAddressPayRequest, lightningAddressUrl, requestPayInvoice } from '../utils/lnurlPay.js';
 import { fiatRatesService } from '../utils/fiatRates.js';
-import { isBitcoinAddress } from '../utils/addressUtils.js';
-import { identityPublicKeyFromSparkAddress } from '../utils/sparkPayment.js';
+import { isBitcoinAddress, payableSilentPaymentAddress } from '../utils/addressUtils.js';
+import { invoiceSats } from '../utils/lightningInvoice.js';
+import { decodeSparkDestination, identityPublicKeyFromSparkAddress } from '../utils/sparkPayment.js';
 import { registerRandomLightningAddress } from '../utils/lightningAddressNames.js';
 import * as breezSdk from '../services/breezSdk.js';
 import {
   BREEZ_PAYMENT_STATUS as PAYMENT_STATUS,
   detailsArm,
   paymentHashOf,
+  bolt11ReceiveMethod,
   preimageOf,
   mapBreezPaymentsToTxList,
   mapWithdrawFeeQuoteToTiers,
   pickBolt11Route,
   claimErrorKind,
+  depositFeeLimit,
   classifyFromMatureQuote,
   withdrawalStatusFromPayment,
   claimDepositOutcome,
@@ -57,7 +57,13 @@ import {
   mergePendingDeposits,
   waitQuoteFromMature,
 } from '../utils/breezPayments.js';
-import { sparkHealth } from '../utils/sparkHealth.js';
+import { exitBuildFrom, exitQuoteFrom, movedFundsQuoteFrom, movedLeafIds, ownExitLeafIds } from '../utils/breezExit.js';
+import { reportSparkAttempt } from '../services/sparkReachabilityCheck.js';
+import { classifyTransportFailure } from '../utils/userErrors.js';
+import { FEE_RESERVE_MIN_SATS, unquotedFeeLimitSats } from '../utils/payingWallets.js';
+import { readInvoice } from '../utils/nwcWallet.js';
+import { assertMaySend } from '../utils/sendingHold.js';
+import { PAYMENT_BALANCE_NOT_READY, PAYMENT_COMPLETION_TIMEOUT_MS, PAYMENT_FAILED, assertOnline, beforePaymentLeaves, isUnconfirmedPayment, unconfirmedPayment, withinPaymentDeadline } from '../utils/paymentOutcome.js';
 
 /**
  * One fresh synchronization per SDK instance at a time. Keyed by the SDK
@@ -69,6 +75,98 @@ const freshSyncs = new WeakMap();
 const lastNetworkSync = new Map();
 
 export const FRESH_SYNC_TIMEOUT_MS = 20000;
+
+/** SDK events after which a saved exit kit may be out of date. */
+const EXIT_DATA_EVENTS = new Set(['unilateralExitStateChanged', 'recoverableFunds', 'paymentSucceeded', 'claimedDeposits']);
+
+/**
+ * The destination the SDK actually prepared, not merely the input: callers
+ * that showed the person a recipient compare it before the send.
+ */
+function preparedRouteOf(method, input, useSpark = false) {
+  const value = method?.type === 'bolt11Invoice' ? method.invoiceDetails?.invoice?.bolt11
+    : method?.type === 'sparkAddress' ? method.address
+      : method?.type === 'sparkInvoice' ? method.sparkInvoiceDetails?.invoice : null;
+  const exposed = typeof value === 'string' && !!value;
+  return {
+    kind: useSpark ? 'optimizedSpark' : !exposed ? 'unknown'
+      : method.type === 'bolt11Invoice' ? 'lightning' : method.type,
+    value: exposed ? value : input,
+  };
+}
+
+// Breez returns the parsed Spark invoice and the final amount separately, both
+// amounts as bigint; an invoice that names none has no amount of its own.
+// This wallet only reviews sats. A token amount must never be treated as sats,
+// even if the request text happens to match a verified merchant.
+function assertSparkInvoicePreparation(prep, invoice, expectedSats) {
+  const method = prep?.paymentMethod;
+  const details = method?.sparkInvoiceDetails;
+  const amount = prep?.amount;
+  const matches = method?.type === 'sparkInvoice'
+    && typeof details?.invoice === 'string' && details.invoice.toLowerCase() === invoice.toLowerCase()
+    && !prep.tokenIdentifier && !method.tokenIdentifier && !details.tokenIdentifier && !prep.conversionEstimate
+    && method.fee === 0n
+    && Number.isSafeInteger(expectedSats) && expectedSats > 0
+    && amount === BigInt(expectedSats)
+    && (details.amount == null || details.amount === 0n || details.amount === BigInt(expectedSats));
+  if (!matches) {
+    throw Object.assign(new Error('Review the payment request again'), {
+      code: 'PAYMENT_REVIEW_REQUIRED', reason: 'spark_request',
+    });
+  }
+}
+
+/** A deposit worth no more than claiming it costs. It stays claimable once fees fall. */
+const tooSmallToClaim = (cause) => Object.assign(
+  new Error('Deposit too small to claim: the fee would exceed the amount.'),
+  { kind: 'depositTooSmall', cause },
+);
+
+/** The SDK's word that Spark could not be reached: it says nothing about a payment. */
+const isUnreachableSpark = (error) => error?.kind === 'networkError';
+
+/**
+ * True when the SDK stopped a send before anything left the wallet: it
+ * holds too little for it, or it will not take the input. Every other
+ * error from a send says nothing about the payment (a dropped connection,
+ * a service error after the request went out), so it is never a failure.
+ */
+export function sparkRefusedPayment(error) {
+  if (isUnreachableSpark(error)) return false;
+  const message = String(error?.message || error || '');
+  return /\binsufficient funds\b/i.test(message) || /\binvalid (input|uuid)\b/i.test(message);
+}
+
+/**
+ * The same for a send to a Bitcoin address, where the service also turns a
+ * request down over the wallet's balance or a fee quote it no longer
+ * honours. Nothing was taken on in either case.
+ */
+function sparkRefusedWithdrawal(error) {
+  if (isUnreachableSpark(error)) return false;
+  const message = String(error?.message || error || '').toLowerCase();
+  return sparkRefusedPayment(error) || message.includes('insufficient') || message.includes('balance') || message.includes('quote');
+}
+
+/**
+ * True when Spark could not put the amount together. It pays with whole
+ * pieces of the balance and exchanges them in the background for sizes that
+ * fit. An exchange cut short, as when the app is closed right after a
+ * payment, keeps its pieces for up to five minutes. The SDK chooses the
+ * pieces before it sends, so the payment has not left.
+ */
+const isBalanceNotReady = (error) => /\bfailed to select leaves\b/i.test(String(error?.message || error || ''));
+
+const balanceNotReady = (cause) => Object.assign(
+  new Error(String(cause?.message || cause)),
+  { code: PAYMENT_BALANCE_NOT_READY, neverSent: true, cause },
+);
+
+/** A new key for one payment, where the platform can make one. */
+function newIdempotencyKey() {
+  return (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : undefined;
+}
 
 function syncError(message, code) {
   const err = new Error(message);
@@ -96,6 +194,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
 
     this._identityPubkey = null;
     this._lightningAddress = null;
+    this._hasLightningAddressSnapshot = false;
     this._cachedL1Address = null;
     this._eventUnsubscribers = new Set();
     // invoice -> { prepareResponse, at } (fee estimate reused by the send)
@@ -149,6 +248,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
   }
 
   static isTransientTransportError(err) {
+    if (isUnreachableSpark(err)) return true;
     const msg = String(err?.message || err || '');
     return /Transport error|Load failed|Failed to fetch|NetworkError|fetch failed|ECONNRESET|ETIMEDOUT/i.test(msg);
   }
@@ -175,8 +275,8 @@ export class BreezSparkWalletProvider extends WalletProvider {
   static decodeInvoiceAmount(invoice) {
     try {
       const cleanInvoice = invoice.replace(/^lightning:/i, '');
-      const decoded = new Invoice({ pr: cleanInvoice });
-      const amount = decoded.satoshi || 0;
+      // The whole figure the review shows (utils/lightningInvoice.js).
+      const amount = invoiceSats(new Invoice({ pr: cleanInvoice }));
       return {
         amount: amount > 0 ? amount : null,
         isZeroAmount: amount === 0
@@ -310,8 +410,12 @@ export class BreezSparkWalletProvider extends WalletProvider {
    *   wallet is known to have held (user@domain or bare username)
    * @returns {Promise<string>} the wallet's address (kept, reclaimed, or new)
    */
-  async ensureLightningAddress({ previousAddress = null } = {}) {
+  async ensureLightningAddress({ previousAddress = null, beforeRegister = async () => {} } = {}) {
     this._ensureConnected();
+    if (this._hasLightningAddressSnapshot) {
+      if (this._lightningAddress) return this._lightningAddress;
+      return registerRandomLightningAddress(this, { beforeRegister });
+    }
 
     let info;
     try {
@@ -328,18 +432,19 @@ export class BreezSparkWalletProvider extends WalletProvider {
       ? String(previousAddress).trim().split('@')[0]
       : '';
     if (previousUsername) {
-      try {
-        const reclaimed = await this.sdk.registerLightningAddress({ username: previousUsername });
+      // Only a confirmed collision justifies abandoning the remembered name.
+      // Network errors and rate limits must not consume another reservation.
+      if (await this.checkLightningAddressAvailable(previousUsername)) {
+        await beforeRegister(previousUsername);
+        const reclaimed = await this.registerLightningAddress(previousUsername);
         if (reclaimed?.lightningAddress) {
           this._lightningAddress = reclaimed.lightningAddress;
           return reclaimed.lightningAddress;
         }
-      } catch (err) {
-        console.warn('Could not reclaim the previous Lightning address:', err?.message || err);
       }
     }
 
-    return registerRandomLightningAddress(this);
+    return registerRandomLightningAddress(this, { beforeRegister });
   }
 
   async connect() {
@@ -366,6 +471,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
     this._lightningAddress = null;
     this._cachedL1Address = null;
     this.isConnected = false;
+    this._hasLightningAddressSnapshot = false;
   }
 
   enablePrivacyMode() {
@@ -462,9 +568,11 @@ export class BreezSparkWalletProvider extends WalletProvider {
    * - Concurrent callers on the same SDK instance share one sync.
    * - A sync that outlives its instance (rebuild, removal) rejects with
    *   BREEZ_SYNC_OBSOLETE instead of reporting success for the new one.
-   * - Spark health is recorded from this outcome only: a completed sync is
-   *   success; a failure while the phone is online is failure. A local
-   *   cache read never touches health.
+   * - Each attempt reports one outcome to the Spark reachability check
+   *   (#381), once, when it settles: Spark answered, or it did not. A
+   *   failure alone never marks Spark as down; the check then proves the
+   *   internet works and the operators fail before it does. Callers that
+   *   time out only ask for that check. A local cache read reports nothing.
    *
    * @returns {Promise<{ syncedAt:number, durationMs:number }>}
    */
@@ -482,8 +590,8 @@ export class BreezSparkWalletProvider extends WalletProvider {
     }
     if (!shared) {
       const startedAt = Date.now();
-      // The SDK resolves syncWallet even when every request failed (Breez
-      // 0.25, measured offline), so success is decided by whether Spark
+      // The SDK resolves syncWallet even when every request failed (measured
+      // offline, 0.25 and 0.32), so success is decided by whether Spark
       // actually answered during the sync. Without an observer (unit tests
       // on a scripted SDK) the resolved sync is the only signal there is.
       const network = this._network();
@@ -500,16 +608,23 @@ export class BreezSparkWalletProvider extends WalletProvider {
       shared = { promise, startedAt };
       freshSyncs.set(sdk, shared);
       const entry = shared;
+      // Freshness and reachability belong to the instance that synced; a
+      // rebuilt or removed connection says nothing about Spark.
+      const current = () => this.sdk === sdk || breezSdk.peek?.(walletId)?.sdk === sdk;
       promise
         .then(
           ({ syncedAt }) => {
-            // Health and freshness belong to the instance that synced.
-            if (this.sdk === sdk || breezSdk.peek?.(walletId)?.sdk === sdk) {
-              lastNetworkSync.set(walletId, syncedAt);
-              sparkHealth().recordSuccess(walletId);
-            }
+            if (!current()) return;
+            lastNetworkSync.set(walletId, syncedAt);
+            reportSparkAttempt({ answered: true });
           },
-          () => {},
+          () => {
+            if (!current()) return;
+            const seen = network && before ? network.between(before, network.snapshot()) : null;
+            // Any real answer means Spark is there, even if the sync failed.
+            if (seen?.ok > 0) reportSparkAttempt({ answered: true });
+            else reportSparkAttempt({ answered: false, errored: (seen?.serverErrors || 0) > 0 });
+          },
         )
         .finally(() => {
           if (freshSyncs.get(sdk) === entry) freshSyncs.delete(sdk);
@@ -527,10 +642,8 @@ export class BreezSparkWalletProvider extends WalletProvider {
       if (this.sdk !== sdk) throw syncError('Spark sync finished for a replaced connection', 'BREEZ_SYNC_OBSOLETE');
       return outcome;
     } catch (error) {
-      if (error?.code !== 'BREEZ_SYNC_OBSOLETE'
-        && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-        sparkHealth().recordFailure(walletId);
-      }
+      // A slow sync proves nothing either way: ask for a check, record nothing.
+      if (error?.code === 'BREEZ_SYNC_TIMEOUT') reportSparkAttempt({ answered: false });
       throw error;
     } finally {
       if (timer) clearTimeout(timer);
@@ -604,15 +717,20 @@ export class BreezSparkWalletProvider extends WalletProvider {
     return this._lightningAddress;
   }
 
+  /** A server lookup by the store can be newer than the SDK's local cache. */
+  noteLightningAddress(info) {
+    this._lightningAddress = info?.lightningAddress || null;
+    this._hasLightningAddressSnapshot = true;
+  }
+
   async getLightningAddress() {
     this._ensureConnected();
-    try {
-      const info = await this.sdk.getLightningAddress();
-      this._lightningAddress = info?.lightningAddress || null;
-      return info || null;
-    } catch (error) {
-      return null;
+    if (this._hasLightningAddressSnapshot) {
+      return this._lightningAddress ? { lightningAddress: this._lightningAddress, username: this._lightningAddress.split('@')[0] } : null;
     }
+    const info = await this.sdk.getLightningAddress();
+    this._lightningAddress = info?.lightningAddress || null;
+    return info || null;
   }
 
   async checkLightningAddressAvailable(username) {
@@ -623,6 +741,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
   async registerLightningAddress(username, description = undefined) {
     this._ensureConnected();
     const info = await this.sdk.registerLightningAddress({ username, description });
+    if (!info?.lightningAddress) throw new Error('Registration returned no address');
     this._lightningAddress = info?.lightningAddress || null;
     return info;
   }
@@ -631,6 +750,30 @@ export class BreezSparkWalletProvider extends WalletProvider {
     this._ensureConnected();
     await this.sdk.deleteLightningAddress();
     this._lightningAddress = null;
+  }
+
+  /** The wallet's identity public key (known once connected): where an address transfer is addressed. */
+  identityPubkey() {
+    return this._identityPubkey || null;
+  }
+
+  /**
+   * Sign over this wallet's Lightning address to another wallet's identity
+   * key. Nothing moves until the other wallet claims it.
+   * @returns {Promise<{username, pubkey, signature, domain, timestamp}>}
+   */
+  async authorizeLightningAddressTransfer(transfereePubkey) {
+    this._ensureConnected();
+    if (!transfereePubkey) throw new Error('A transfer needs the receiving wallet\'s identity key');
+    return this.sdk.authorizeLightningAddressTransfer({ transfereePubkey });
+  }
+
+  /** Take over an address another wallet authorised for this one; it replaces this wallet's own. */
+  async claimLightningAddressTransfer(authorization) {
+    this._ensureConnected();
+    const info = await this.sdk.claimLightningAddressTransfer({ authorization });
+    this._lightningAddress = info?.lightningAddress || null;
+    return info;
   }
 
   // ==========================================
@@ -642,7 +785,8 @@ export class BreezSparkWalletProvider extends WalletProvider {
     description,
     includeSparkAddress,
     includeSparkInvoice = false,
-    descriptionHash = null
+    descriptionHash = null,
+    expiry
   }) {
     this._ensureConnected();
 
@@ -657,22 +801,20 @@ export class BreezSparkWalletProvider extends WalletProvider {
       );
     }
     if (descriptionHash) {
-      // The Breez receive API has no description-hash field; refusing loudly
-      // beats minting an invoice that doesn't match what the caller asked for.
-      throw new Error('createInvoice: descriptionHash is not supported on this engine');
+      // Nothing in the app asks for one; refusing loudly beats minting an
+      // invoice that doesn't match what the caller asked for.
+      throw new Error('createInvoice: descriptionHash is not supported');
     }
 
     const memo = BreezSparkWalletProvider._truncateMemoToBytes(description || '');
     const amountSats = Number(amount) > 0 ? Math.round(Number(amount)) : undefined;
 
     try {
+      // A request whose reply was lost never reached the screen, so nobody can
+      // pay it. Asking again is safe for every caller, the register included.
       const response = await this._withTransportRetry(() =>
         this.sdk.receivePayment({
-          paymentMethod: {
-            type: 'bolt11Invoice',
-            description: memo,
-            amountSats,
-          }
+          paymentMethod: bolt11ReceiveMethod({ description: memo, amountSats, expiry })
         })
       );
 
@@ -719,25 +861,32 @@ export class BreezSparkWalletProvider extends WalletProvider {
    * invoice can settle over Lightning OR as a native Spark transfer, so both
    * detail arms are checked. Scans newest-first with paging.
    */
-  async _findReceiveByHash(paymentHash, { maxPages = 3, pageSize = 100 } = {}) {
+  async _findReceiveByHash(paymentHash, { maxPages = 3, pageSize = 100, createdAt, expiresAt } = {}) {
     const record = breezSdk.getInvoiceRecord(paymentHash);
+    const savedCreation = Number.isSafeInteger(createdAt) && createdAt > 0 ? Math.floor(createdAt / 1000) : null;
+    const savedExpiry = Number.isSafeInteger(expiresAt) && expiresAt > 0 ? expiresAt : null;
     // Without a record (foreign restart, pre-persistence invoice) bound the
     // scan to the last 24h - the maximum invoice lifetime this engine mints -
     // instead of walking the whole history every poll tick.
-    const fromTimestamp = record?.createdAt
-      ? record.createdAt - 60
+    const fromTimestamp = savedCreation || record?.createdAt
+      ? Math.max(0, (savedCreation || record.createdAt) - 60)
       : Math.floor(Date.now() / 1000) - 24 * 60 * 60;
-
-    for (let page = 0; page < maxPages; page++) {
+    // A saved register request is read between its creation and an hour past
+    // its expiry: it may settle after a restart or behind newer pages, but
+    // never after it expired. Without both ends the bounded read is kept.
+    const toTimestamp = savedCreation && savedExpiry ? savedExpiry + 60 * 60 : undefined;
+    const pages = toTimestamp ? Number.MAX_SAFE_INTEGER : maxPages;
+    for (let page = 0; page < pages; page++) {
       const response = await this.sdk.listPayments({
         typeFilter: ['receive'],
         fromTimestamp,
+        ...(toTimestamp ? { toTimestamp } : {}),
         offset: page * pageSize,
         limit: pageSize,
         sortAscending: false,
       });
       const payments = response?.payments || [];
-      const match = payments.find((p) => paymentHashOf(p) === paymentHash);
+      const match = payments.find((p) => String(paymentHashOf(p) || '').toLowerCase() === String(paymentHash).toLowerCase());
       if (match) return match;
       if (payments.length < pageSize) return null;
     }
@@ -781,7 +930,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
     }
   }
 
-  async lookupInvoice(paymentHash) {
+  async lookupInvoice(paymentHash, options = {}) {
     this._ensureConnected();
 
     try {
@@ -789,7 +938,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
       let payment = null;
 
       if (isHash) {
-        payment = await this._findReceiveByHash(paymentHash);
+        payment = await this._findReceiveByHash(paymentHash, options);
       } else if (paymentHash) {
         try {
           const response = await this.sdk.getPayment({ paymentId: paymentHash });
@@ -806,9 +955,13 @@ export class BreezSparkWalletProvider extends WalletProvider {
       return {
         paid: true,
         preimage: arm?.htlcDetails?.preimage || null,
-        amount: Number(payment.amount)
+        amount: Number(payment.amount) + Number(payment.fees || 0),
+        ...(Number(payment.fees) > 0 ? { receivedSats: Number(payment.amount) } : {}),
+        paymentHash: paymentHashOf(payment),
+        transactionId: payment.id,
       };
     } catch (error) {
+      if (options.strict) throw error;
       // Transport/connection failures must PROPAGATE - PaymentMonitor bails
       // out after consecutive throws, and a swallowed error would keep a
       // dead wallet "waiting for payment" for the full poll budget.
@@ -851,9 +1004,11 @@ export class BreezSparkWalletProvider extends WalletProvider {
    * Prepare a send for a raw payment request (bolt11 / spark address /
    * spark invoice / bitcoin address). Cached briefly per input so the
    * fee-estimate → pay sequence costs one SDK prepare, not two.
+   * `feePolicy` 'feesIncluded' takes the fee out of the amount instead of
+   * adding it on top (the SDK's default); it is part of what is cached.
    */
-  async _prepareSend(input, { amountSats = null, fresh = false } = {}) {
-    const key = `${input}::${amountSats ?? ''}`;
+  async _prepareSend(input, { amountSats = null, fresh = false, feePolicy = null } = {}) {
+    const key = `${input}::${amountSats ?? ''}::${feePolicy ?? ''}`;
     if (!fresh) {
       const cached = this._preparedSends.get(key);
       if (cached && Date.now() - cached.at < 30000) {
@@ -861,24 +1016,11 @@ export class BreezSparkWalletProvider extends WalletProvider {
       }
     }
 
-    const doPrepare = () => this.sdk.prepareSendPayment({
+    const prepareResponse = await this._askToPrepare({
       paymentRequest: { type: 'input', input },
       amount: amountSats != null ? BigInt(Math.round(amountSats)) : undefined,
+      ...(feePolicy ? { feePolicy } : {}),
     });
-
-    let prepareResponse;
-    try {
-      prepareResponse = await doPrepare();
-    } catch (error) {
-      // "Failed to select leaves" = the wallet is mid-optimization; a sync
-      // then one retry resolves it. Prepare moves no funds — safe to retry.
-      if (String(error?.message || '').toLowerCase().includes('failed to select leaves')) {
-        try { await this.sdk.syncWallet({}); } catch (e) { /* best-effort */ }
-        prepareResponse = await doPrepare();
-      } else {
-        throw error;
-      }
-    }
 
     this._preparedSends.set(key, { prepareResponse, at: Date.now() });
     if (this._preparedSends.size > 12) {
@@ -886,6 +1028,29 @@ export class BreezSparkWalletProvider extends WalletProvider {
       this._preparedSends.delete(oldest);
     }
     return prepareResponse;
+  }
+
+  /**
+   * The SDK's prepare. It moves nothing: a service that never answers ends
+   * as a plain failure, so neither a quote nor a send waits on it for good,
+   * and a balance that was not ready is asked for once more after a sync.
+   */
+  async _askToPrepare(request) {
+    const prepare = () => this.sdk.prepareSendPayment(request);
+    const prepareTwice = async () => {
+      try {
+        return await prepare();
+      } catch (error) {
+        if (!isBalanceNotReady(error)) throw error;
+        try { await this.sdk.syncWallet({}); } catch { /* best-effort */ }
+        return prepare();
+      }
+    };
+    try {
+      return await beforePaymentLeaves(prepareTwice());
+    } catch (error) {
+      throw isBalanceNotReady(error) ? balanceNotReady(error) : error;
+    }
   }
 
   /**
@@ -897,6 +1062,42 @@ export class BreezSparkWalletProvider extends WalletProvider {
     for (const key of this._preparedSends.keys()) {
       if (key.startsWith(`${input}::`)) this._preparedSends.delete(key);
     }
+  }
+
+  /**
+   * Hand a prepared payment to the SDK. From here on the payment may be
+   * made, so an error is a failure only when the SDK names a reason that
+   * stops a send before it leaves (`refused`, sparkRefusedPayment unless
+   * the kind of send knows more). Any other error, and a wait past
+   * `deadlineMs`, is PAYMENT_UNCONFIRMED, carrying what the payment can be
+   * found by (`found`).
+   *
+   * `idempotencyKey` belongs to one payment: sent again with the same
+   * key, Spark recognises it and does not pay a second time.
+   */
+  async _sendPrepared(request, { idempotencyKey = null, deadlineMs = PAYMENT_COMPLETION_TIMEOUT_MS, found = {}, refused = sparkRefusedPayment } = {}) {
+    // A wallet whose emergency exit runs does not send, on any path: a plain
+    // refusal (utils/sendingHold).
+    assertMaySend(this.walletId);
+    // Without a network nothing leaves: a plain failure.
+    assertOnline();
+    try {
+      return await withinPaymentDeadline(
+        this.sdk.sendPayment({ ...request, idempotencyKey: idempotencyKey || newIdempotencyKey() }),
+        deadlineMs,
+        found,
+      );
+    } catch (error) {
+      if (isUnconfirmedPayment(error) || refused(error)) throw error;
+      if (isBalanceNotReady(error)) throw balanceNotReady(error);
+      throw unconfirmedPayment(error, found);
+    }
+  }
+
+  /** A send that ended in `error`. One stopped before it left says nothing about the connection. */
+  _noteSendError(error) {
+    if (error?.code === 'PAYMENT_REVIEW_REQUIRED' || error?.code === PAYMENT_BALANCE_NOT_READY) return;
+    this.setError(error);
   }
 
   async getLightningSendFeeEstimate(invoice, amountSats = null) {
@@ -916,13 +1117,16 @@ export class BreezSparkWalletProvider extends WalletProvider {
       // in-app Spark send passes preferSpark, and this estimate flows back
       // in as payInvoice's fee cap, so a cheaper-rail estimate against a
       // preferred-rail send would refuse payable invoices.
-      const { routeFee } = pickBolt11Route({
+      const { useSpark, routeFee } = pickBolt11Route({
         sparkTransferFeeSats: pm.sparkTransferFeeSats,
         lightningFeeSats: pm.lightningFeeSats,
         preferSpark: true,
       });
-      return { estimatedFeeSats: routeFee, invoice: cleanInvoice };
+      return { estimatedFeeSats: routeFee, invoice: cleanInvoice, preparedRoute: preparedRouteOf(pm, cleanInvoice, useSpark) };
     } catch (error) {
+      // Nothing reached Spark: there is no fee to tell, and the payment
+      // cannot go through either. The caller says so instead of a guess.
+      if (classifyTransportFailure(error?.message || String(error)) === 'offline') throw error;
       // Fallback chain: invoice amount, then the caller's hint, then an
       // assumed 10k sats — so a zero-amount invoice never yields a 5-sat
       // percentage-floor cap that would block the eventual send.
@@ -937,13 +1141,33 @@ export class BreezSparkWalletProvider extends WalletProvider {
     }
   }
 
+  /**
+   * Pay a BOLT11 invoice. The route fee is capped before any funds move:
+   *   - `maxFee` is a fee the person was shown as a quote, and the payment
+   *     is held to exactly that. A route that has become dearer since is
+   *     not paid and is not a failure: it goes back for another look
+   *     (PAYMENT_REVIEW_REQUIRED, reason 'fee'), with the new quote kept
+   *     for the next estimate.
+   *   - `feeLimitSats` is a limit the person was shown ("Up to"); it holds
+   *     as it is.
+   *   - With neither, nothing was shown, and the cap is unquotedFeeLimitSats
+   *     of the amount: batch send, Auto-Transfer, transfers between wallets
+   *     and purchases never pay an unbounded fee. The amount is the
+   *     invoice's, else the one passed for an amountless invoice, else the
+   *     one the engine is about to send (an invoice this decoder cannot
+   *     read). With none of them, the cap is the limit's floor.
+   * A route above the cap is refused with code LIGHTNING_FEE_ABOVE_LIMIT.
+   */
   async payInvoice({
     invoice,
     maxFee = null,
+    feeLimitSats = null,
     preferSpark = false,
     amountSats = null,
     awaitCompletion = true,
-    completionTimeoutMs = 60000
+    completionTimeoutMs = PAYMENT_COMPLETION_TIMEOUT_MS,
+    onPreparedRoute = null,
+    idempotencyKey = null,
   }) {
     this._ensureConnected();
 
@@ -965,51 +1189,95 @@ export class BreezSparkWalletProvider extends WalletProvider {
         preferSpark,
       });
 
-      // The engine has no SDK-side fee cap; enforce the caller's cap against
-      // the quoted route fee before any funds move. The cap carries a
-      // +5 sat headroom so a quote refreshed between estimate and send
-      // doesn't refuse over rounding.
-      const feeCap = typeof maxFee === 'number' ? maxFee + 5 : routeFee + 5;
+      // The engine has no SDK-side fee cap, so the cap is enforced here,
+      // against the quoted route fee (see the method's comment).
+      const paidSats = [decoded.isZeroAmount ? amountSats : decoded.amount, prep?.amount]
+        .map(Number).find((sats) => Number.isFinite(sats) && sats > 0);
+      const quoted = typeof feeLimitSats !== 'number' && typeof maxFee === 'number';
+      const feeCap = typeof feeLimitSats === 'number' ? feeLimitSats
+        : quoted ? maxFee
+          : paidSats ? unquotedFeeLimitSats(paidSats) : FEE_RESERVE_MIN_SATS;
+      if (routeFee > feeCap && quoted) {
+        throw Object.assign(
+          new Error(`The route now costs ${routeFee} sats, more than the ${maxFee} sats quoted`),
+          { code: 'PAYMENT_REVIEW_REQUIRED', reason: 'fee', feeSats: routeFee, quotedSats: maxFee },
+        );
+      }
       if (routeFee > feeCap) {
-        throw new Error(
-          `Lightning payment failed: fee ${routeFee} sats exceeds the ${feeCap} sats limit`
+        throw Object.assign(
+          new Error(`Lightning payment failed: fee ${routeFee} sats exceeds the ${feeCap} sats limit`),
+          { code: 'LIGHTNING_FEE_ABOVE_LIMIT', feeSats: routeFee, limitSats: feeCap },
         );
       }
 
-      const sendResponse = await this.sdk.sendPayment({
-        prepareResponse: prep,
-        options: {
-          type: 'bolt11Invoice',
-          preferSpark: useSpark,
-          completionTimeoutSecs: awaitCompletion
-            ? Math.max(1, Math.round(completionTimeoutMs / 1000))
-            : 1,
-        },
-        idempotencyKey: (typeof crypto !== 'undefined' && crypto.randomUUID)
-          ? crypto.randomUUID()
-          : undefined,
-      });
+      // What the person reviewed is bound to this actual prepared route,
+      // including a cache-expiry reprepare. The caller may refuse it
+      // (PAYMENT_REVIEW_REQUIRED) before any debit.
+      if (typeof onPreparedRoute === 'function') {
+        await onPreparedRoute(preparedRouteOf(pm, cleanInvoice, useSpark));
+      }
 
-      this._consumePrepared(cleanInvoice);
+      // The SDK waits `completionSecs` for the payment to complete after it
+      // has sent it; the send itself gets the same wait again on top.
+      const completionSecs = awaitCompletion ? Math.max(1, Math.round(completionTimeoutMs / 1000)) : 1;
+      // The invoice's hash is what History lists the payment under.
+      const found = { paymentHash: readInvoice(cleanInvoice)?.paymentHash ?? null };
+      let sendResponse;
+      try {
+        sendResponse = await this._sendPrepared({
+          prepareResponse: prep,
+          options: {
+            type: 'bolt11Invoice',
+            preferSpark: useSpark,
+            completionTimeoutSecs: completionSecs,
+          },
+        }, { idempotencyKey, deadlineMs: completionSecs * 1000 + PAYMENT_COMPLETION_TIMEOUT_MS, found });
+      } finally {
+        // Sent or not, this prepare is spent: another try prepares afresh.
+        this._consumePrepared(cleanInvoice);
+      }
 
       const payment = sendResponse?.payment;
       if (!payment) {
-        throw new Error('Lightning payment failed');
+        throw unconfirmedPayment('The wallet returned no payment', found);
       }
       if (payment.status === PAYMENT_STATUS.FAILED) {
-        throw new Error('Lightning payment failed');
+        throw Object.assign(new Error('Lightning payment failed'), { code: PAYMENT_FAILED, ...found });
       }
 
       return {
         id: payment.id || null,
         preimage: preimageOf(payment),
         fee: Number(payment.fees ?? 0),
+        // What the wallet itself says it sent, without the fee: the figure
+        // History lists this payment with.
+        amountSats: Number(payment.amount ?? 0),
         status: payment.status === PAYMENT_STATUS.COMPLETED
           ? PAYMENT_STATUS.COMPLETED
           : PAYMENT_STATUS.PENDING
       };
     } catch (error) {
-      this.setError(error);
+      this._noteSendError(error);
+      throw error;
+    }
+  }
+
+  /**
+   * How the payment sent under `key` stands: 'completed', 'pending' or
+   * 'failed'. Null when this wallet's storage holds no payment for the key.
+   * A payment's id is the key it was sent with (measured on regtest).
+   *
+   * Null is not "never sent": a payment the storage has not synced yet is
+   * not in it either, and an interrupted Lightning send only appears once
+   * the SDK has finished it.
+   */
+  async sendStatusByKey(key) {
+    this._ensureConnected();
+    try {
+      const response = await this.sdk.getPayment({ paymentId: key });
+      return response?.payment?.status || null;
+    } catch (error) {
+      if (/not found/i.test(String(error?.message || error))) return null;
       throw error;
     }
   }
@@ -1055,71 +1323,52 @@ export class BreezSparkWalletProvider extends WalletProvider {
     throw new Error('Payment status check timed out');
   }
 
-  async payLightningAddress(lightningAddress, amountSats, comment = '', payout = null) {
+  /**
+   * Pay a Lightning address: its invoice asked for and checked by
+   * utils/lnurlPay.js, then paid with the fee limit the Send sheet shows.
+   * @param {string} lightningAddress
+   * @param {number} amountSats  the amount confirmed (in the recipient's
+   *   currency, the estimate)
+   * @param {string} [comment]
+   * @param {{code: string, amount: number}|null} [payout]  LUD-21 amount
+   * @param {{ payerData?: { identifier?: string|null }|null }} [options]  LUD-18
+   *   details the person agreed to share
+   */
+  async payLightningAddress(lightningAddress, amountSats, comment = '', payout = null, { payerData = null, idempotencyKey = null } = {}) {
     this._ensureConnected();
 
     try {
-      const [username, domain] = lightningAddress.split('@');
-      if (!username || !domain) {
+      // Asked for and checked by utils/lnurlPay.js: a refusal keeps the
+      // service's reason, and the invoice must be for the amount confirmed.
+      if (!lightningAddressUrl(lightningAddress)) {
         throw new Error('Invalid Lightning address format');
       }
-
-      const lnurlEndpoint = `https://${domain}/.well-known/lnurlp/${username}`;
-      const response = await lnurlGetJson(lnurlEndpoint);
-
-      if (!response.ok) {
-        throw new Error('Failed to fetch Lightning address info');
-      }
-
-      const lnurlData = response.data;
-      if (!lnurlData || lnurlData.tag !== 'payRequest' || !lnurlData.callback || lnurlData.status === 'ERROR') {
-        throw new Error(lnurlData?.reason || 'Failed to fetch Lightning address info');
-      }
-
-      if (!(payout && payout.code && payout.amount > 0)) {
-        const minSendable = Math.ceil((lnurlData.minSendable || 1000) / 1000);
-        const maxSendable = Math.floor((lnurlData.maxSendable || 100000000000) / 1000);
-        if (amountSats < minSendable || amountSats > maxSendable) {
-          throw new Error(`Amount must be between ${minSendable} and ${maxSendable} sats`);
-        }
-      }
-      const callbackUrl = buildLnurlPayCallbackUrl({
-        callback: lnurlData.callback,
-        amountSats,
-        payout,
-        comment,
-        commentAllowed: lnurlData.commentAllowed,
-      });
-
-      const invoiceResponse = await lnurlGetJson(callbackUrl);
-      if (!invoiceResponse.ok) {
-        throw new Error('Failed to get invoice from Lightning address');
-      }
-
-      const invoiceData = invoiceResponse.data;
-
-      if (!invoiceData || invoiceData.status === 'ERROR') {
-        throw new Error(invoiceData?.reason || 'Failed to get invoice');
-      }
-      if (!invoiceData.pr) {
-        throw new Error('No payment request received from Lightning address');
-      }
+      const { payRequest } = await fetchAddressPayRequest(lightningAddress);
+      const invoice = await requestPayInvoice(payRequest, { amountSats, payout, comment, payerData });
 
       // Invoice already carries the amount — passing amountSats would be
-      // rejected (zero-amount invoices only).
+      // rejected (zero-amount invoices only). No fee could be quoted before
+      // the invoice existed: the limit is the one the Send sheet shows, of
+      // the amount confirmed.
       const result = await this.payInvoice({
-        invoice: invoiceData.pr,
-        preferSpark: true
+        invoice: invoice.pr,
+        preferSpark: true,
+        feeLimitSats: unquotedFeeLimitSats(amountSats),
+        idempotencyKey,
       });
 
       return {
         ...result,
         lightningAddress: lightningAddress,
-        successAction: parseSuccessAction(invoiceData.successAction, lnurlData.callback),
-        verify: validateVerifyUrl(invoiceData.verify, lnurlData.callback),
+        // What the invoice asked for: in the recipient's currency, the
+        // estimate confirmed plus the service's fee.
+        invoiceSats: invoice.amountSats,
+        successAction: invoice.successAction,
+        verify: invoice.verify,
+        payerData: invoice.payerData,
       };
     } catch (error) {
-      this.setError(error);
+      this._noteSendError(error);
       throw error;
     }
   }
@@ -1142,7 +1391,30 @@ export class BreezSparkWalletProvider extends WalletProvider {
     }
   }
 
-  async transferToSparkAddress(sparkAddress, amount) {
+  /** Quote only the fee the SDK prepared, never an assumed native fee. */
+  async getSparkSendFeeEstimate(input, amountSats = null) {
+    this._ensureConnected();
+    const request = String(input || '').trim();
+    const destination = decodeSparkDestination(request);
+    if (destination.kind === 'token_invoice') throw new Error('Spark token payments are not supported');
+    const fixedInvoice = destination.kind === 'sats_invoice' && destination.amountSats > 0;
+    if (!fixedInvoice && (!Number.isSafeInteger(amountSats) || amountSats <= 0)) {
+      throw new Error('Amount must be a positive whole number of sats');
+    }
+    const prep = await this._prepareSend(request, { amountSats: fixedInvoice ? null : amountSats });
+    const method = prep?.paymentMethod;
+    const expectedType = destination.kind === 'address' ? 'sparkAddress' : 'sparkInvoice';
+    if (method?.type !== expectedType) throw new Error('No Spark fee quote available');
+    const fee = typeof method.fee === 'bigint' ? Number(method.fee) : NaN;
+    if (!Number.isSafeInteger(fee) || fee < 0) throw new Error('No Spark fee quote available');
+    this._assertZeroSparkFee(method);
+    if (expectedType === 'sparkInvoice') {
+      assertSparkInvoicePreparation(prep, request, destination.amountSats ?? amountSats);
+    }
+    return { estimatedFeeSats: fee, isEstimated: false, request, preparedRoute: preparedRouteOf(method, request) };
+  }
+
+  async transferToSparkAddress(sparkAddress, amount, { idempotencyKey = null } = {}) {
     this._ensureConnected();
 
     if (!WalletProvider.isSparkAddress(sparkAddress)) {
@@ -1163,26 +1435,29 @@ export class BreezSparkWalletProvider extends WalletProvider {
       }
       this._assertZeroSparkFee(prep.paymentMethod);
 
-      const sendResponse = await this.sdk.sendPayment({
-        prepareResponse: prep,
-        options: { type: 'sparkAddress' },
-        idempotencyKey: (typeof crypto !== 'undefined' && crypto.randomUUID)
-          ? crypto.randomUUID()
-          : undefined,
-      });
-
-      this._consumePrepared(sparkAddress);
+      let sendResponse;
+      try {
+        sendResponse = await this._sendPrepared({
+          prepareResponse: prep,
+          options: { type: 'sparkAddress' },
+        }, { idempotencyKey });
+      } finally {
+        this._consumePrepared(sparkAddress);
+      }
 
       const payment = sendResponse?.payment;
-      if (!payment || payment.status === PAYMENT_STATUS.FAILED) {
-        throw new Error('Spark transfer failed');
+      if (!payment) {
+        throw unconfirmedPayment('The wallet returned no payment');
+      }
+      if (payment.status === PAYMENT_STATUS.FAILED) {
+        throw Object.assign(new Error('Spark transfer failed'), { code: PAYMENT_FAILED });
       }
       return {
         id: payment.id || null,
         status: payment.status || PAYMENT_STATUS.COMPLETED
       };
     } catch (error) {
-      this.setError(error);
+      this._noteSendError(error);
       throw error;
     }
   }
@@ -1194,8 +1469,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
     const response = await this.sdk.receivePayment({
       paymentMethod: {
         type: 'sparkInvoice',
-        // The WASM binding requires the field to exist; null = amountless.
-        amount: amountSats != null ? String(Math.round(amountSats)) : null,
+        amount: amountSats != null ? BigInt(Math.round(amountSats)) : undefined,
         description: memo || undefined,
         expiryTime,
       }
@@ -1209,48 +1483,47 @@ export class BreezSparkWalletProvider extends WalletProvider {
     };
   }
 
-  async fulfillSparkInvoice(invoice, { amountSats = null } = {}) {
+  async fulfillSparkInvoice(invoice, { amountSats = null, idempotencyKey = null, onPreparedRoute = null } = {}) {
     this._ensureConnected();
+
+    const request = decodeSparkDestination(invoice);
+    const expectedSats = request.amountSats ?? amountSats;
+    if (request.kind !== 'sats_invoice' || request.isExpired || !Number.isSafeInteger(expectedSats)
+      || expectedSats <= 0 || (amountSats != null && amountSats !== expectedSats)) {
+      throw new Error('Invalid Spark invoice or amount');
+    }
 
     try {
       const prep = await this._prepareSend(invoice, {
-        amountSats: amountSats != null ? Number(amountSats) : null,
+        amountSats: request.amountSats == null ? expectedSats : null,
         fresh: true,
       });
       const pm = prep?.paymentMethod;
-      if (pm?.type !== 'sparkInvoice') {
-        throw new Error('Not a valid Spark invoice');
-      }
       this._assertZeroSparkFee(pm);
-      // WASM serde round-trip quirk: an absent optional amount comes back as
-      // a missing key, but re-submitting the prepare response requires the
-      // key to exist (null = none). Harmless once fixed upstream.
-      if (pm.sparkInvoiceDetails && pm.sparkInvoiceDetails.amount === undefined) {
-        pm.sparkInvoiceDetails.amount = null;
+      assertSparkInvoicePreparation(prep, invoice, expectedSats);
+      if (onPreparedRoute) await onPreparedRoute(preparedRouteOf(pm, invoice));
+
+      let sendResponse;
+      try {
+        sendResponse = await this._sendPrepared({ prepareResponse: prep }, { idempotencyKey });
+      } finally {
+        this._consumePrepared(invoice);
       }
-
-      const sendResponse = await this.sdk.sendPayment({
-        prepareResponse: prep,
-        idempotencyKey: (typeof crypto !== 'undefined' && crypto.randomUUID)
-          ? crypto.randomUUID()
-          : undefined,
-      });
-
-      this._consumePrepared(invoice);
 
       const payment = sendResponse?.payment;
       if (!payment) {
-        throw new Error('Spark invoice payment did not complete');
+        throw unconfirmedPayment('The wallet returned no payment');
       }
       if (payment.status === PAYMENT_STATUS.FAILED) {
-        throw new Error('Spark invoice payment failed');
+        throw Object.assign(new Error('Spark invoice payment failed'), { code: PAYMENT_FAILED });
       }
       return {
         id: payment.id || null,
         status: payment.status || PAYMENT_STATUS.COMPLETED
       };
     } catch (error) {
-      this.setError(error);
+      if (error?.code === 'PAYMENT_REVIEW_REQUIRED') this._consumePrepared(invoice);
+      this._noteSendError(error);
       throw error;
     }
   }
@@ -1490,6 +1763,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
         outputIndex
       };
     } catch (error) {
+      if (claimErrorKind(error) === 'too_small') throw tooSmallToClaim(error);
       this.setError(error);
       throw error;
     }
@@ -1501,29 +1775,17 @@ export class BreezSparkWalletProvider extends WalletProvider {
     }
 
     const depositAmountSats = Number(deposit.amount || 0);
+    const withoutQuote = (category, error) => ({
+      category, quote: null, feeSats: 0, feeRatio: 0, classifiedAt: Date.now(), ...(error ? { error } : {}),
+    });
 
-    if (depositAmountSats < AUTO_CLAIM_THRESHOLDS.MIN_DEPOSIT_SATS) {
-      return {
-        category: 'too_small',
-        quote: null,
-        feeSats: 0,
-        feeRatio: 0,
-        classifiedAt: Date.now()
-      };
-    }
+    if (depositAmountSats < AUTO_CLAIM_THRESHOLDS.MIN_DEPOSIT_SATS) return withoutQuote('too_small');
 
     let quote;
     try {
       quote = await this.getClaimFeeQuote(deposit.txId, deposit.outputIndex || 0);
     } catch (error) {
-      return {
-        category: 'quote_failed',
-        quote: null,
-        feeSats: 0,
-        feeRatio: 0,
-        classifiedAt: Date.now(),
-        error
-      };
+      return withoutQuote(claimErrorKind(error) === 'too_small' ? 'too_small' : 'quote_failed', error);
     }
 
     const { category, feeSats, feeRatio } = classifyFromMatureQuote({
@@ -1566,6 +1828,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
       quote: { transactionId: deposit.txId, outputIndex: deposit.outputIndex || 0, creditAmountSats: creditSats, feeSats },
       plan: instant,
       wait,
+      confirmations: quote.confirmations,
       creditSats,
       feeSats,
       classifiedAt: Date.now(),
@@ -1591,7 +1854,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
       const result = await this.sdk.claimDeposit({
         txid: txId,
         vout: outputIndex,
-        maxFee: { type: 'fixed', amount: feeSats },
+        maxFee: depositFeeLimit(feeSats),
       });
       const outcome = claimDepositOutcome(result);
       if (outcome.status === 'deferred') throw deferredClaimError(outcome.reason);
@@ -1615,7 +1878,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
       const result = await this.sdk.claimDeposit({
         txid: txId,
         vout: outputIndex,
-        maxFee: { type: 'fixed', amount: maxFeeSats },
+        maxFee: depositFeeLimit(maxFeeSats),
       });
 
       this.setSyncing(false);
@@ -1643,7 +1906,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
       this.setSyncing(false);
       if (error?.code === 'DEPOSIT_CLAIM_DEFERRED') throw error;
 
-      const kind = claimErrorKind(error?.message);
+      const kind = claimErrorKind(error);
       // The lock holder is usually the SDK's capped background attempt, which
       // fails: retry later instead of recording the deposit as claimed —
       // unless the SDK's own record shows an early claim already has it.
@@ -1676,7 +1939,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
         };
       }
       if (kind === 'too_small') {
-        throw new Error('Deposit too small to claim: the fee would exceed the amount.');
+        throw tooSmallToClaim(error);
       }
       if (kind === 'confirmations') {
         throw new Error('Deposit needs more confirmations. Please wait.');
@@ -1748,10 +2011,20 @@ export class BreezSparkWalletProvider extends WalletProvider {
   // L1 withdrawals
   // ==========================================
 
-  async getWithdrawalFeeQuote(amountSats, destinationAddress) {
+  /**
+   * The fee, per speed, for a payment of `amountSats` to a Bitcoin address or
+   * a silent payment address. The SDK quotes and sends both the same way.
+   *
+   * With `wholeBalance`, `amountSats` is all the wallet holds and the quote
+   * is the SDK's own for sending all of it, the fee taken out of the amount
+   * (feePolicy 'feesIncluded'): what arrives is the amount less the fee of
+   * the speed chosen. Such a quote only prices. It is never kept to send
+   * with: the amount it leaves is quoted again as any other amount is.
+   */
+  async getWithdrawalFeeQuote(amountSats, destinationAddress, { wholeBalance = false } = {}) {
     this._ensureConnected();
 
-    if (!this._isValidBitcoinAddress(destinationAddress)) {
+    if (!this._isPayableOnchain(destinationAddress)) {
       throw new Error('Invalid Bitcoin address');
     }
 
@@ -1760,6 +2033,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
       prep = await this._prepareSend(destinationAddress, {
         amountSats: Number(amountSats),
         fresh: true,
+        ...(wholeBalance ? { feePolicy: 'feesIncluded' } : {}),
       });
     } catch (error) {
       // Quoting here is a real send-prepare, so it can fail on balance.
@@ -1769,22 +2043,34 @@ export class BreezSparkWalletProvider extends WalletProvider {
       if (msg.includes('insufficient') || msg.includes('balance')) {
         throw new Error('No withdrawal fee quote available right now. Please try again.');
       }
-      this.setError(error);
+      this._noteSendError(error);
       throw error;
     }
 
     const pm = prep?.paymentMethod;
     const feeQuote = pm?.type === 'bitcoinAddress' ? pm.feeQuote : null;
-    if (!feeQuote) {
+    // The legacy display mapper tolerates absent legs by filling zeros.
+    // A live SDK quote must be complete before showing it or retaining it
+    // as a withdrawal quote that can authorize the eventual send.
+    const validFee = value => Number.isSafeInteger(value) && value >= 0;
+    const validQuote = feeQuote && typeof feeQuote.id === 'string' && feeQuote.id.trim().length > 0
+      && ['speedSlow', 'speedMedium', 'speedFast'].every(speed => {
+        const leg = feeQuote[speed];
+        return leg && validFee(leg.userFeeSat) && validFee(leg.l1BroadcastFeeSat)
+          && Number.isSafeInteger(leg.userFeeSat + leg.l1BroadcastFeeSat);
+      });
+    if (!validQuote) {
       throw new Error('No withdrawal fee quote available right now. Please try again.');
     }
 
-    breezSdk.rememberWithdrawQuote(this.walletId, feeQuote.id, {
-      prepareResponse: prep,
-      amountSats: Number(amountSats),
-      destinationAddress,
-      expiresAt: feeQuote.expiresAt,
-    });
+    if (!wholeBalance) {
+      breezSdk.rememberWithdrawQuote(this.walletId, feeQuote.id, {
+        prepareResponse: prep,
+        amountSats: Number(amountSats),
+        destinationAddress,
+        expiresAt: feeQuote.expiresAt,
+      });
+    }
 
     return mapWithdrawFeeQuoteToTiers(feeQuote);
   }
@@ -1795,11 +2081,12 @@ export class BreezSparkWalletProvider extends WalletProvider {
     speed = 'medium',
     feeQuoteId,
     feeAmountSats,
-    deductFeeFromWithdrawalAmount = false
+    deductFeeFromWithdrawalAmount = false,
+    idempotencyKey = null,
   }) {
     this._ensureConnected();
 
-    if (!this._isValidBitcoinAddress(destinationAddress)) {
+    if (!this._isPayableOnchain(destinationAddress)) {
       throw new Error('Invalid Bitcoin address');
     }
     if (!feeQuoteId) {
@@ -1810,7 +2097,11 @@ export class BreezSparkWalletProvider extends WalletProvider {
     }
 
     try {
-      let prep = breezSdk.getWithdrawQuote(this.walletId, feeQuoteId)?.prepareResponse || null;
+      // A remembered quote is used only for the very amount and address it
+      // was made for; anything else is prepared afresh below.
+      const remembered = breezSdk.getWithdrawQuote(this.walletId, feeQuoteId);
+      let prep = remembered && remembered.amountSats === Number(amountSats)
+        && remembered.destinationAddress === destinationAddress ? remembered.prepareResponse : null;
 
       // A provider replacement between quote and confirm loses nothing: the
       // request itself carries everything needed to re-prepare.
@@ -1822,7 +2113,7 @@ export class BreezSparkWalletProvider extends WalletProvider {
         if (deductFeeFromWithdrawalAmount) {
           request.feePolicy = 'feesIncluded';
         }
-        prep = await this.sdk.prepareSendPayment(request);
+        prep = await this._askToPrepare(request);
       }
 
       if (prep?.paymentMethod?.type !== 'bitcoinAddress') {
@@ -1850,17 +2141,17 @@ export class BreezSparkWalletProvider extends WalletProvider {
         throw err;
       }
 
-      const sendResponse = await this.sdk.sendPayment({
+      // A Bitcoin-address payment cannot be taken back: from here on an
+      // error is a failure only on the service's own refusal, and the
+      // caller's key makes a second try of the same payment the same one.
+      const sendResponse = await this._sendPrepared({
         prepareResponse: prep,
         options: { type: 'bitcoinAddress', confirmationSpeed },
-        idempotencyKey: (typeof crypto !== 'undefined' && crypto.randomUUID)
-          ? crypto.randomUUID()
-          : undefined,
-      });
+      }, { idempotencyKey, refused: sparkRefusedWithdrawal });
 
       const payment = sendResponse?.payment;
       if (!payment?.id) {
-        throw new Error('Withdrawal failed: no request ID came back');
+        throw unconfirmedPayment('The wallet returned no request for the withdrawal');
       }
 
       return {
@@ -1871,8 +2162,13 @@ export class BreezSparkWalletProvider extends WalletProvider {
         amount: amountSats
       };
     } catch (error) {
-      if (error?.code === 'BREEZ_NO_QUOTE' || error?.code === 'BREEZ_FEE_DRIFT') {
+      if (error?.code === 'BREEZ_NO_QUOTE' || error?.code === 'BREEZ_FEE_DRIFT' || error?.code === PAYMENT_BALANCE_NOT_READY) {
         throw error; // already user-facing; don't let the substring mapper rewrite it
+      }
+      // Sent off with no word on how it ended: kept as it is, by its code.
+      if (isUnconfirmedPayment(error)) {
+        this.setError(error);
+        throw error;
       }
       const msg = String(error?.message || '').toLowerCase();
       if (msg.includes('balance') || msg.includes('insufficient')) {
@@ -1939,8 +2235,14 @@ export class BreezSparkWalletProvider extends WalletProvider {
   // Mempool helpers (engine-independent)
   // ==========================================
 
+  /** A plain Bitcoin address: the only kind a deposit refund can go to. */
   _isValidBitcoinAddress(address) {
     return isBitcoinAddress(address);
+  }
+
+  /** An address a payment can go to: a plain one or a silent payment address. */
+  _isPayableOnchain(address) {
+    return this._isValidBitcoinAddress(address) || !!payableSilentPaymentAddress(address);
   }
 
   getMempoolExplorerUrl() {
@@ -1996,22 +2298,82 @@ export class BreezSparkWalletProvider extends WalletProvider {
 
   /**
    * Quote an exit from local exit data. Sends nothing, needs no funds, and
-   * works with the operators unreachable. `selection` defaults to the SDK's
-   * economic triage: only leaves worth more than their own exit cost.
+   * works with the operators unreachable. Without `leafIds` the SDK picks
+   * every leaf worth more than its own exit cost.
+   *
+   * Only leaves that leave on their own are quoted: money the operators
+   * moved on-chain needs their signature and no fee money, so it is not part
+   * of leaving without them.
    */
-  async prepareUnilateralExit({ feeRateSatPerVbyte, destination, selection = { type: 'auto' }, fundingKind = { type: 'p2wpkh' } }) {
+  async prepareUnilateralExit({ feeRateSatPerVbyte, destination, leafIds = [] }) {
     this._ensureConnected();
-    return this.sdk.prepareUnilateralExit({ feeRateSatPerVbyte, fundingKind, destination, selection });
+    const prepare = (selection) => this._prepareRecovery({ feeRateSatPerVbyte, destination, selection });
+    const prepared = await prepare(leafIds.length ? { type: 'specific', leafIds } : { type: 'all' });
+    const own = ownExitLeafIds(prepared);
+    if (!own.length) return exitQuoteFrom({ feeRateSatPerVbyte, destination });
+    if (own.length === prepared.leaves.length) return exitQuoteFrom(prepared);
+    return exitQuoteFrom(await prepare({ type: 'specific', leafIds: own }));
   }
 
   /**
-   * Build and sign the whole exit set from a quote and real fee-money UTXOs.
+   * Build and sign the whole exit set from a quote's `prepared` and real
+   * fee-money UTXOs.
    * The SDK never broadcasts; the app owns package submission. Idempotent:
    * re-running returns already-confirmed steps as confirmed.
    */
   async buildUnilateralExit({ prepared, fundingInputs, signer }) {
     this._ensureConnected();
-    return this.sdk.unilateralExit({ prepared, fundingInputs }, signer);
+    return exitBuildFrom(await this.sdk.recoverFunds({ prepared, fundingInputs }, signer));
+  }
+
+  _prepareRecovery({ feeRateSatPerVbyte, destination, selection }) {
+    return this.sdk.prepareRecoverFunds({ feeRateSatPerVbyte, destination, selection, fundingKind: { type: 'p2wpkh' } });
+  }
+
+  // ==========================================
+  // Money the operators moved on-chain (services/movedFunds)
+  // ==========================================
+
+  /** What left the balance on-chain, as of the last sync. Includes pieces too small to bring back. No sync. */
+  async getMovedFundsSatsLocal() {
+    this._ensureConnected();
+    const info = await this.sdk.getInfo({});
+    return Number(info?.recoverableFundsSats ?? 0);
+  }
+
+  /** One quote per piece that can come back at this fee rate: they are signed and sent one by one. */
+  async quoteMovedFunds({ feeRateSatPerVbyte, destination, exceptLeafIds = [] }) {
+    this._ensureConnected();
+    const prepare = (selection) => this._prepareRecovery({ feeRateSatPerVbyte, destination, selection });
+    const leafIds = movedLeafIds(await prepare({ type: 'recoverableOnly' })).filter(id => !exceptLeafIds.includes(id));
+    const quotes = [];
+    for (const leafId of leafIds) quotes.push(movedFundsQuoteFrom(await prepare({ type: 'specific', leafIds: [leafId] })));
+    return quotes.filter(Boolean);
+  }
+
+  /**
+   * The signed transaction for one quote's `prepared`: `{ txid, txHex,
+   * recovery }`, where `recovery` is what the SDK wants back to follow it, as
+   * text. Null when the piece already arrived. ALREADY_SENT when another
+   * transaction for it is waiting to confirm. The SDK never broadcasts.
+   */
+  async signMovedFunds(prepared) {
+    this._ensureConnected();
+    const recovery = await this.sdk.recoverFunds({ prepared });
+    const failure = recovery.failed?.[0]?.error;
+    if (failure) {
+      const code = { replacementFeeTooLow: 'ALREADY_SENT', operatorsUnavailable: 'SPARK_UNAVAILABLE' }[failure.type] || 'NOT_SIGNED';
+      throw Object.assign(new Error(failure.message || failure.type), { code });
+    }
+    const [transaction] = recovery.transactions;
+    return transaction ? { txid: transaction.txid, txHex: transaction.txHex, recovery: JSON.stringify(recovery) } : null;
+  }
+
+  /** True once the piece is paid out in a block, by this transaction or another one. Then it also leaves getMovedFundsSatsLocal. */
+  async isMovedFundsReturnDone(recovery) {
+    this._ensureConnected();
+    const { verdict } = await this.sdk.checkRecoverFunds({ recovery: JSON.parse(recovery) });
+    return verdict.type === 'done';
   }
 
   /** The exit kit: everything needed to leave without the operators. Opaque, can be several MB. */
@@ -2026,22 +2388,6 @@ export class BreezSparkWalletProvider extends WalletProvider {
     await this.sdk.importUnilateralExitState({ exitState });
   }
 
-  /**
-   * Reachability for the background monitor: a real network sync, so the
-   * emergency exit door's outage evidence (recorded inside syncNow) is never
-   * cleared by a local cache read. A phone that is itself offline records
-   * nothing. Never throws.
-   */
-  async probeReachability({ timeoutMs } = {}) {
-    if (!this.sdk || !this.isConnected) return false;
-    try {
-      await this.syncNow(timeoutMs ? { timeoutMs } : {});
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   /** Local balance read, no sync: the number an offline quote should be compared against. */
   async getBalanceSatsLocal() {
     this._ensureConnected();
@@ -2050,14 +2396,13 @@ export class BreezSparkWalletProvider extends WalletProvider {
   }
 
   /**
-   * Fires whenever the exit kit may be stale: exit data changed, a payment
-   * settled in either direction, or a deposit was claimed.
+   * Fires whenever the exit kit may be stale (EXIT_DATA_EVENTS).
    */
   onExitDataChanged(callback) {
     this._ensureConnected();
     const unsub = breezSdk.subscribe(this.walletId, (event) => {
       const type = event?.type;
-      if (type === 'unilateralExitStateChanged' || type === 'paymentSucceeded' || type === 'claimedDeposits') {
+      if (EXIT_DATA_EVENTS.has(type)) {
         try { callback(type); } catch (e) { console.warn('onExitDataChanged callback failed:', e?.message || e); }
       }
     });

@@ -25,6 +25,7 @@
  */
 
 import { txTimeMs } from './time.js';
+import { getTxDescription, readableDescription } from '../../utils/txMessage.js';
 
 /** Sats in one bitcoin. */
 const SATS_PER_BTC = 100000000;
@@ -139,11 +140,12 @@ function money(value) {
  * @param {string} ctx.walletName    which wallet it belongs to
  * @param {object|null} ctx.rate     { currency, rate, source, at } or null
  * @param {string} [ctx.counterparty]
+ * @param {string} [ctx.savedDescription]  what the payment link said at send time
  * @param {string} [ctx.locale]
  * @returns {object} one report row
  */
 export function toReportRow(tx, ctx = {}) {
-  const { walletName = '', rate = null, counterparty = '', locale = '' } = ctx;
+  const { walletName = '', rate = null, counterparty = '', savedDescription = '', locale = '' } = ctx;
 
   const ms = txTimeMs(tx);
   const sats = amountSatsOf(tx);
@@ -183,7 +185,7 @@ export function toReportRow(tx, ctx = {}) {
     rateTimeUtc: rate?.at ? isoUtc(rate.at) : '',
 
     // What it was
-    description: tx?.description || tx?.memo || '',
+    description: getTxDescription(tx, savedDescription) || readableDescription(tx?.description || tx?.memo),
     counterparty,
 
     // How to find it again

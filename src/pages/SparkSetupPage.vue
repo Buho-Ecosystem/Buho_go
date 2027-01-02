@@ -43,13 +43,13 @@ export default {
       currentStep: 1,
       isProcessing: false,
       mnemonic: '',
-      creatingStatus: 'Initializing...',
+      creatingStatus: this.$t('Getting things ready…'),
     }
   },
   async mounted() {
     if (typeof window !== 'undefined' && window.__AUDIT__) {
       this.mnemonic = 'audit stub mnemonic twelve words for visual capture only skip real sdk'
-      this.creatingStatus = this.$t('Encrypting wallet...')
+      this.creatingStatus = this.$t('Encrypting wallet…')
       return
     }
     await this.generateAndCreate();
@@ -58,7 +58,7 @@ export default {
     async generateAndCreate() {
       try {
         // A fresh 12-word BIP-39 phrase; the wallet itself is derived and
-        // validated by the SDK during addSparkWallet's connect.
+        // validated by the SDK during createSparkWallet's connect.
         this.mnemonic = generateMnemonic(wordlist, 128);
       } catch (error) {
         console.error('Failed to generate wallet:', error);
@@ -72,18 +72,18 @@ export default {
       }
 
       // Proceed directly to wallet creation
-      this.creatingStatus = this.$t('Encrypting wallet...');
+      this.creatingStatus = this.$t('Encrypting wallet…');
 
       try {
-        await this.walletStore.addSparkWallet({
+        // One wallet to start with; more can be added later in Settings.
+        await this.walletStore.createSparkWallet({
           mnemonic: this.mnemonic,
           network: 'MAINNET',
           onProgress: (step) => {
             const messages = {
-              encrypting: this.$t('Encrypting wallet...'),
-              business: this.$t('Setting up Business wallet...'),
-              personal: this.$t('Setting up Personal wallet...'),
-              done: this.$t('Almost done...'),
+              encrypting: this.$t('Encrypting wallet…'),
+              connecting: this.$t('Setting up your wallet…'),
+              done: this.$t('Almost done…'),
             };
             this.creatingStatus = messages[step] || this.creatingStatus;
           }
@@ -97,6 +97,12 @@ export default {
         // About > Onboarding Guide for whenever they want it.
         this.$router.replace('/wallet');
       } catch (error) {
+        // Opened again with the wallet already saved (a reload during or
+        // after setup): it is there, so go to it.
+        if (error?.code === 'SPARK_WALLET_EXISTS') {
+          this.$router.replace('/wallet');
+          return;
+        }
         console.error('Failed to create wallet:', error);
         this.walletStore.showPaymentError(error, {
           context: 'connect',

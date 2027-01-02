@@ -4,7 +4,7 @@ import { bech32 } from 'bech32';
 import { isAddressRequest, parseAddressRequest, validateAddressRequestDetails, addressSubmissionUrl, assertPaymentInput } from '../lud23.js';
 import { resolveAddressRequest, submitAddressRequest } from '../../services/addressRequest.js';
 import { classifyDestination, isSuggestibleDestination, offerLabelKey, offerActionKey } from '../clipboardSuggestion.js';
-import { preferredProfileLightningAddress } from '../profilePaymentAddress.js';
+import { preferredProfileLightningAddress, missingAddressState } from '../profilePaymentAddress.js';
 
 const k1 = 'aB'.repeat(32);
 const data = { tag: 'addressRequest', k1, callback: 'https://receive.example/CaseSensitive?token=KeepMe&x=1', description: 'Rewards for Alice@Example.com' };
@@ -13,16 +13,30 @@ const initial = `https://game.example/share?tag=addressRequest&k1=${k1}`;
 const encoded = value => bech32.encode('lnurl', bech32.toWords(new TextEncoder().encode(value)), 16384);
 const code = value => error => error.code === value;
 
-test('profile defaults keep Business before Personal regardless of the spending wallet', () => {
-  const personal = { id: 'personal', type: 'spark', connectionData: { accountNumber: 2 }, metadata: { lud16: 'personal@example.com' } };
-  const business = { id: 'business', type: 'spark', connectionData: { accountNumber: 1 }, metadata: { lud16: 'business@example.com' } };
+test('the profile default is the oldest Spark wallet with an address, whichever wallet is spending', () => {
+  const business = { id: 'business', type: 'spark', createdAt: 100, connectionData: { accountNumber: 1 }, metadata: { lud16: 'business@example.com' } };
+  const personal = { id: 'personal', type: 'spark', createdAt: 101, connectionData: { accountNumber: 2 }, metadata: { lud16: 'personal@example.com' } };
   const state = { wallets: [personal, business], activeWalletId: 'personal' };
-  assert.equal(preferredProfileLightningAddress(state), 'business@example.com');
+  assert.equal(preferredProfileLightningAddress(state), 'business@example.com', 'a former pair keeps answering with Business');
   assert.equal(preferredProfileLightningAddress({ ...state, walletInfos: { business: { lightningAddress: 'Updated@Example.com' } } }), 'updated@example.com');
   assert.equal(preferredProfileLightningAddress({ wallets: [personal] }), 'personal@example.com');
   assert.equal(preferredProfileLightningAddress({ wallets: [null, { type: 'arkade' }] }), null);
   assert.equal(preferredProfileLightningAddress({ wallets: null }), null);
   assert.equal(preferredProfileLightningAddress({ wallets: [business], walletInfos: null }), 'business@example.com');
+  const absent = { ...business, metadata: { lightningAddressCheckedAbsent: true } };
+  assert.equal(preferredProfileLightningAddress({ wallets: [absent, personal], walletInfos: {
+    business: { lightningAddress: 'old-cached@example.com' },
+  } }), 'personal@example.com', 'a late cached read cannot publish a confirmed absent destination');
+});
+
+test('the profile default reaches every account, legacy account 0 and accounts 3 to 5 included', () => {
+  const legacy = { id: 'legacy', type: 'spark', createdAt: 50, connectionData: { accountNumber: 0 }, metadata: { lud16: 'legacy@example.com' } };
+  const fifth = { id: 'fifth', type: 'spark', createdAt: 10, connectionData: { accountNumber: 5 }, metadata: {} };
+  const third = { id: 'third', type: 'spark', createdAt: 60, connectionData: { accountNumber: 3 }, metadata: { lud16: 'third@example.com' } };
+  assert.equal(preferredProfileLightningAddress({ wallets: [third, legacy, fifth] }), 'legacy@example.com', 'the oldest wallet without an address is skipped');
+  const sameAge = { id: 'two', type: 'spark', connectionData: { accountNumber: 2 }, metadata: { lud16: 'two@example.com' } };
+  const sameAgeFirst = { id: 'one', type: 'spark', connectionData: { accountNumber: 1 }, metadata: { lud16: 'one@example.com' } };
+  assert.equal(preferredProfileLightningAddress({ wallets: [sameAge, sameAgeFirst] }), 'one@example.com', 'equal age falls back to account order');
 });
 
 for (const [name, input] of Object.entries({ url: inline, lnurl: encoded(inline), uppercase: encoded(inline).toUpperCase(),
@@ -141,3 +155,14 @@ test('clipboard classification is local, neutral for LNURLs, and independent of 
   assert.equal(offerActionKey(encoded('https://example.com/lnurl'), 'spark'), 'Open');
   assert.equal(offerLabelKey(encoded('https://example.com/lnurl'), 'spark'), 'Copied link');
 });
+
+test('an identity from another app is never told its address sets itself up', () => {
+  const state = (overrides) => missingAddressState({ imported: true, profileChecked: false, unreachable: false, checking: false, ...overrides });
+  assert.equal(state({ imported: false }), 'setting-up', 'one made here gets an address on its own');
+  assert.equal(state({ checking: true }), 'checking', 'its published profile is read first');
+  assert.equal(state({}), 'checking');
+  assert.equal(state({ unreachable: true }), 'unreachable');
+  assert.equal(state({ unreachable: true, checking: true }), 'checking', 'a retry shows as checking');
+  assert.equal(state({ profileChecked: true }), 'offer', 'with none on it, one is offered, never set');
+});
+

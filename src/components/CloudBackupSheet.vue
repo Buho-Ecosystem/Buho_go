@@ -54,7 +54,7 @@
       <q-card-section v-if="step === 'checking'" class="cb-body">
         <div class="cb-list-loading">
           <q-spinner-dots size="28px" />
-          <span>{{ $t('Checking Google Drive...') }}</span>
+          <span>{{ $t('Checking Google Drive…') }}</span>
         </div>
       </q-card-section>
 
@@ -106,6 +106,17 @@
         <div v-if="store.newestBackupAt" class="cb-last-backup">
           <Icon icon="tabler:clock" width="14" height="14" />
           <span>{{ $t('Last backup:') }} {{ formatDate(store.newestBackupAt) }}</span>
+        </div>
+
+        <!-- Only when the backup no longer matches this phone: what happened, and the one action. -->
+        <div
+          v-if="staleNote"
+          class="cb-callout"
+          :class="staleNote.warn ? 'cb-callout--warn' : ($q.dark.isActive ? 'cb-callout-dark' : 'cb-callout-light')"
+          role="status"
+        >
+          <Icon :icon="staleNote.warn ? 'tabler:alert-triangle' : 'tabler:info-circle'" width="18" height="18" class="cb-callout-icon" />
+          <div class="cb-callout-text">{{ staleNote.text }}</div>
         </div>
 
         <button
@@ -168,7 +179,14 @@
       <q-card-section v-else-if="step === 'backup'" class="cb-body">
         <p class="cb-lede">{{ $t('Recovery words can still be checked separately.') }}</p>
         <div v-if="backupError" class="cb-callout cb-callout--warn" role="alert">{{ backupError }}</div>
-        <div v-if="store.hasRemoteBackup" class="cb-callout cb-callout--warn">
+        <!-- The one backup that can lose something: say it before the person confirms. -->
+        <div v-if="dropsSecrets" class="cb-callout cb-callout--warn" role="alert">
+          <Icon icon="tabler:alert-triangle" width="18" height="18" class="cb-callout-icon" />
+          <div class="cb-callout-text">
+            {{ $t('The backup in your Drive holds a recovery phrase this phone no longer has. Backing up now removes it from Drive, so make sure it is written down first.') }}
+          </div>
+        </div>
+        <div v-else-if="store.hasRemoteBackup" class="cb-callout cb-callout--warn">
           <Icon icon="tabler:alert-triangle" width="18" height="18" class="cb-callout-icon" />
           <div class="cb-callout-text">
             {{ $t('This replaces the existing backup in your Drive.') }}
@@ -243,6 +261,7 @@ import { useWalletStore } from '../stores/wallet';
 import { useIdentityStore } from '../stores/identity';
 import { useCloudBackupStore } from '../stores/cloudBackup.js';
 import { WrongPassphraseError } from '../utils/backupCrypto.js';
+import { translateErrorCode } from '../utils/userErrors';
 
 export default {
   name: 'CloudBackupSheet',
@@ -283,6 +302,7 @@ export default {
       offerSignOutRetry: false,
       doneTitle: '',
       doneSubtitle: '',
+      dropsSecrets: false,
     };
   },
 
@@ -294,6 +314,21 @@ export default {
 
     busy() {
       return this.store.isAuthing || this.store.isBackingUp || this.store.isRestoring || this.store.isListing;
+    },
+
+    /**
+     * Why the Drive copy may not match this phone. Silent uploads keep it
+     * current after wallet changes; this explains the cases they skip.
+     */
+    staleNote() {
+      if (!this.store.hasRemoteBackup) return null;
+      switch (this.store.autoBackupBlocked) {
+        case 'remote_newer': return { warn: true, text: this.$t('The backup on Drive was made on another phone. Back up again to replace it with the wallets on this phone.') };
+        case 'restore_incomplete': return { warn: true, text: this.$t("Some wallets in this backup aren't on this phone. Backing up again replaces the backup without them.") };
+        case 'would_drop_secret': return { warn: true, text: this.$t('The backup in your Drive holds a recovery phrase or wallet connection this phone no longer has, so it is not updated automatically.') };
+        case 'remote_unreadable': return { warn: true, text: this.$t("This phone can't open the backup on Drive, so it is not updated automatically. Back up again to replace it.") };
+        default: return this.store.backupOutOfDate ? { warn: false, text: this.$t('Your wallets changed after this backup. Back up again to include the changes.') } : null;
+      }
     },
 
     canGoBack() {
@@ -345,6 +380,12 @@ export default {
       if (!isOpen) return;
       this.resetLocalState();
       this.bootstrap();
+    },
+    async step(next) {
+      this.dropsSecrets = false;
+      if (next === 'backup' && this.store.hasRemoteBackup) {
+        this.dropsSecrets = await this.store.backupDropsSecrets();
+      }
     },
   },
 
@@ -494,6 +535,9 @@ export default {
     async onBackup() {
       this.backupError = '';
       try {
+        // A manual export can put all the recovery words into another account.
+        if (this.wallet.protectSecrets && !await this.wallet.verifyWallet(this.$t('Back up to Drive'))) return;
+        if (!this.open || this.step !== 'backup') return;
         await this.store.backup();
         this.doneTitle = this.$t('Backup uploaded');
         this.doneSubtitle = this.$t('Your backup is now in your Google Drive.');
@@ -565,7 +609,10 @@ export default {
       if (!parts.length) {
         return this.$t('Nothing new to restore. Everything was already in place.');
       }
-      return parts.join(' · ');
+      // A failure the app can explain (the saved wallets could not be
+      // changed) says what to do next.
+      const reason = result.failed.map((f) => translateErrorCode(f, this.$t.bind(this))).find(Boolean);
+      return reason ? `${parts.join(' · ')}. ${reason}` : parts.join(' · ');
     },
 
     async onDeleteBackup() {
@@ -607,6 +654,7 @@ export default {
   max-width: 520px;
   border-radius: 20px 20px 0 0;
   overflow: hidden;
+  padding-bottom: var(--safe-bottom, 0px);
 }
 
 .sheet-handle {

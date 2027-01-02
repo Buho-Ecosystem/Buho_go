@@ -1,6 +1,6 @@
 {
   "appId": "mybuho.buhogo",
-  "appName": "BuhoGo",
+  "appName": "BuhoGO",
   "webDir": "www",
   "server": {
     "androidScheme": "https"

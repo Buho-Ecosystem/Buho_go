@@ -76,9 +76,6 @@
               <span class="summary-price-amount" :class="$q.dark.isActive ? 'item-label-dark' : 'item-label-light'">
                 {{ formatSats(priceSats) }}
               </span>
-              <span class="summary-price-unit" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-6'">
-                {{ $t('sats') }}
-              </span>
               <span v-if="priceUsd" class="summary-price-fiat" :class="$q.dark.isActive ? 'text-grey-5' : 'text-grey-6'">
                 {{ formatUsd(priceUsd) }}
               </span>
@@ -133,7 +130,7 @@
                   >
                     <q-item-section>
                       <q-item-label>{{ w.name }}</q-item-label>
-                      <q-item-label caption>{{ formatSats(w.balance) }} {{ $t('sats') }}</q-item-label>
+                      <q-item-label caption>{{ formatSats(w.balance) }}</q-item-label>
                     </q-item-section>
                     <q-item-section v-if="w.id === selectedWalletId" side>
                       <Icon icon="tabler:check" width="16" height="16" />
@@ -149,7 +146,7 @@
             >
               {{ payableWallets[0].name }}
               <span class="pay-source-balance" :class="$q.dark.isActive ? 'text-grey-4' : 'text-grey-6'">
-                · {{ formatSats(payableWallets[0].balance) }} {{ $t('sats') }}
+                · {{ formatSats(payableWallets[0].balance) }}
               </span>
             </span>
           </div>
@@ -198,10 +195,9 @@
                 type="button"
                 class="invoice-row"
                 :class="$q.dark.isActive ? 'invoice-row-dark' : 'invoice-row-light'"
-                :aria-label="$t('Copy invoice')"
                 @click="copyInvoice"
               >
-                <span class="invoice-row-text">{{ truncatedInvoice }}</span>
+                <span class="invoice-row-text">{{ $t('Copy payment code') }}</span>
                 <Icon :icon="invoiceCopied ? 'tabler:check' : 'tabler:copy'" width="14" height="14" class="invoice-row-icon" />
               </button>
               <button
@@ -369,7 +365,12 @@
 import { Icon } from '@iconify/vue';
 import VueQrcode from '@chenfengyuan/vue-qrcode';
 import { Invoice } from '@getalby/lightning-tools';
+import { invoiceSats } from '../../utils/lightningInvoice.js';
 import { useWalletStore } from '../../stores/wallet';
+import { formatAmountWithPrefix, formatFiatAmount } from '../../utils/amountFormatting.js';
+import { payWithNwc } from '../../services/nwcPayment.js';
+import { buildPaymentError } from '../../utils/userErrors.js';
+import { isUnconfirmedPayment } from '../../utils/paymentOutcome.js';
 import { useNadanadaOrdersStore } from '../../stores/nadanadaOrders';
 import {
   redeemOrder, orderReceiptText, ORDER_KIND, ORDER_STATE,
@@ -381,9 +382,6 @@ import ShopInfoTooltip from './ShopInfoTooltip.vue';
 import ReceiptRow from './ReceiptRow.vue';
 
 import { writeClipboardCrossPlatform } from '../../utils/shopClipboard.js';
-
-const INVOICE_TRUNCATE_HEAD = 16;
-const INVOICE_TRUNCATE_TAIL = 8;
 
 /**
  * Generic purchase sheet for the nadanada shop. Product-agnostic: it is
@@ -595,7 +593,7 @@ export default {
     selectedWalletLabel() {
       const w = this.payableWallets.find((x) => x.id === this.selectedWalletId);
       if (!w) return this.$t('Pick a wallet');
-      return `${w.name} · ${this.formatSats(w.balance)} ${this.$t('sats')}`;
+      return `${w.name} · ${this.formatSats(w.balance)}`;
     },
 
     canPay() {
@@ -616,14 +614,7 @@ export default {
 
     payLabel() {
       if (!this.priceSats) return this.$t('Pay');
-      return this.$t('Pay · {sats} sats', { sats: this.formatSats(this.priceSats) });
-    },
-
-    truncatedInvoice() {
-      const inv = this.invoice?.paymentRequest;
-      if (!inv) return '';
-      if (inv.length <= INVOICE_TRUNCATE_HEAD + INVOICE_TRUNCATE_TAIL + 1) return inv;
-      return `${inv.slice(0, INVOICE_TRUNCATE_HEAD)}…${inv.slice(-INVOICE_TRUNCATE_TAIL)}`;
+      return this.$t('Pay · {sats}', { sats: this.formatSats(this.priceSats) });
     },
   },
 
@@ -640,23 +631,21 @@ export default {
   },
 
   methods: {
-    formatSats(n) {
-      if (n == null || !Number.isFinite(n)) return '';
-      try { return new Intl.NumberFormat(this.$i18n?.locale || undefined).format(n); }
-      catch { return String(n); }
+    /** An amount with its unit, as Settings writes it: "₿ 1,234" or "1,234 sats". */
+    formatSats(n, sign = '') {
+      if (n == null || !Number.isFinite(Number(n))) return '';
+      return formatAmountWithPrefix(Math.max(0, Math.floor(Number(n) || 0)), this.walletStore.useBip177Format !== false, sign);
     },
 
     formatUsd(n) {
       if (n == null || !Number.isFinite(n)) return '';
-      try {
-        return new Intl.NumberFormat(this.$i18n?.locale || undefined, { style: 'currency', currency: 'USD' }).format(n);
-      } catch { return `$${n}`; }
+      return formatFiatAmount(n, 'USD');
     },
 
     decodeSats(pr) {
       try {
         const clean = String(pr || '').replace(/^lightning:/i, '');
-        return new Invoice({ pr: clean }).satoshi || 0;
+        return invoiceSats(new Invoice({ pr: clean }));
       } catch { return 0; }
     },
 
@@ -815,7 +804,7 @@ export default {
     async onPay() {
       if (!this.canPay) return;
       const wallet = this.walletStore.wallets.find((w) => w.id === this.selectedWalletId);
-      const provider = this.walletStore.providers?.[this.selectedWalletId];
+      const provider = this.walletStore.getProvider(this.selectedWalletId);
       if (!wallet || !provider) {
         this.payError = this.$t("That wallet isn't ready. Pick another or pay from another wallet.");
         return;
@@ -831,6 +820,13 @@ export default {
         if (await this.probeSettled()) return;
       }
 
+      const invoice = this.invoice;
+      if (!await this.walletStore.authorizeSpending() || !this.open || this.paid
+        || invoice !== this.invoice || wallet.id !== this.selectedWalletId) {
+        this.actionInflight = false;
+        return;
+      }
+
       // Record the attempt BEFORE handing the invoice to the wallet. From this
       // moment the order can no longer be discarded, so dismissing the sheet
       // mid-send, or the app dying mid-send, cannot delete the keys that would
@@ -841,7 +837,7 @@ export default {
         const pr = this.invoice.paymentRequest;
         // Mirror the wallet store's cross-wallet transfer branching:
         // NWC takes a bare string; Spark / LNbits take an object.
-        if (wallet.type === 'nwc') await provider.sendPayment(pr);
+        if (wallet.type === 'nwc') await payWithNwc(provider, pr, this.walletStore.nwcPayOptions(wallet.id));
         else await provider.payInvoice({ invoice: pr });
       } catch (err) {
         // The wallet threw. Usually nothing was sent, but an errored-yet-settled
@@ -849,10 +845,18 @@ export default {
         // never re-pay a settled invoice and never falsely report failure on a
         // payment that landed. Either way the order stays in the ledger.
         if (await this.probeSettled()) return; // moved on; payment had landed
-        const msg = err?.message || '';
-        this.payError = msg
-          ? this.$t('Payment didn’t go through: {msg}', { msg })
-          : this.$t('Payment didn’t go through. Try again.');
+        // Said the way every payment says it: in the person's language, with
+        // amounts as settings writes them, never the wallet's raw English.
+        const msg = err ? buildPaymentError(err, {
+          context: 'payment',
+          walletType: wallet.type,
+          useBip177Format: this.walletStore.useBip177Format,
+        }, this.$t.bind(this)).reason : '';
+        // A payment whose outcome is unknown is not one that "didn't go
+        // through": its own sentence says to check History first.
+        this.payError = isUnconfirmedPayment(err) && msg ? msg
+          : msg ? this.$t('Payment didn’t go through: {msg}', { msg })
+            : this.$t('Payment didn’t go through. Try again.');
         this.actionInflight = false;
         return;
       }
@@ -1053,7 +1057,6 @@ body.body--dark .error-icon { color: #fbbf24; }
 .summary-meta { font-family: 'Manrope', sans-serif; font-size: 13px; font-weight: 500; }
 .summary-price { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .summary-price-amount { font-family: 'Manrope', sans-serif; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-.summary-price-unit { font-size: 13px; font-weight: 500; }
 .summary-price-fiat { font-size: 13px; font-weight: 500; margin-left: 2px; }
 .summary-discount { font-size: 12px; font-weight: 600; color: #0e7b3f; background: rgba(21, 222, 114, 0.12); padding: 2px 8px; border-radius: 999px; }
 body.body--dark .summary-discount { color: #6ee7a8; background: rgba(21, 222, 114, 0.16); }
@@ -1094,7 +1097,7 @@ body.body--dark .summary-discount { color: #6ee7a8; background: rgba(21, 222, 11
 .external-pay { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; }
 .external-pay-toggle { all: unset; display: inline-flex; align-items: center; min-height: 44px; gap: 6px; font-family: 'Manrope', sans-serif; font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; cursor: pointer; align-self: flex-start; -webkit-tap-highlight-color: transparent; }
 .invoice-row-wrap { display: flex; align-items: stretch; gap: 8px; }
-.invoice-row { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 0; border-radius: 12px; font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace; font-size: 12.5px; cursor: pointer; -webkit-tap-highlight-color: transparent; text-align: left; }
+.invoice-row { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 0; border-radius: 12px; min-height: 44px; font: 650 14px/1.4 'Manrope', sans-serif; cursor: pointer; -webkit-tap-highlight-color: transparent; text-align: left; }
 .invoice-row-light { background: rgba(15, 23, 42, 0.05); color: #334155; }
 .invoice-row-dark { background: rgba(255, 255, 255, 0.06); color: #cbd5e1; }
 .invoice-row-text { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

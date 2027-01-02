@@ -7,6 +7,7 @@
 
 import { defineStore } from 'pinia';
 import { isActive, needsAttention, acknowledge } from '../utils/exitLedger.js';
+import { attachExitLedger } from '../utils/sendingHold.js';
 
 export const EMERGENCY_EXIT_STORAGE_KEY = 'buhoGO_emergency_exit_v1';
 
@@ -31,6 +32,8 @@ export const useEmergencyExitStore = defineStore('emergencyExit', {
     exitFor: (state) => (walletId) => state.exits[walletId] || null,
     activeExits: (state) => Object.values(state.exits).filter(isActive),
     hasActiveExit: (state) => Object.values(state.exits).some(isActive),
+    /** The wallets whose exit is under way: none of them sends until it is done (utils/sendingHold). */
+    activeWalletIds: (state) => Object.values(state.exits).filter(isActive).map((exit) => exit.walletId),
     /** Active exits and finished exits whose receipts have not been acknowledged. */
     attentionExits: (state) => Object.values(state.exits).filter(needsAttention),
   },
@@ -63,3 +66,8 @@ export const useEmergencyExitStore = defineStore('emergencyExit', {
     },
   },
 });
+
+// The wallets' send path asks the ledger through utils/sendingHold, so it
+// imports no store. Attached here, where the ledger lives: whoever can reach
+// a wallet has loaded this module.
+attachExitLedger((walletId) => useEmergencyExitStore().exitFor(walletId));
