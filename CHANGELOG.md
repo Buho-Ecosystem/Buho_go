@@ -119,6 +119,7 @@ Still on a BuhoGO from GitHub or Zapstore older than 1.9.1? It was signed with a
 - Fixed a Bitcoin Card that never pays leaving the kiosk on "Paying…". After a minute the sale goes back to the QR code, ready for another try.
 - Fixed bottom sheets losing their bottom spacing on Android. Amounts now follow the Bitcoin format you chose in Settings everywhere: the register, the amount keypad, Get paid, the emergency exit, the shop and Learn & Earn no longer write "sats" when ₿ is chosen.
 - Fixed a link that opened a closed BuhoGO, such as a shared card, landing on the start screen instead of the linked page.
+- Fixed links to shared profile cards opening in the browser instead of BuhoGO when the app was installed from Google Play.
 - Fixed the business verification not being saved for Spark on-chain payments, and sometimes attaching to the wrong payment.
 - An Arkade wallet that holds money can now be removed only once its recovery phrase is backed up.
 

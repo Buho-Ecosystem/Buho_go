@@ -13,8 +13,8 @@ maintain, not two.
 
 ## Status
 
-Everything in this repository is done. One thing is not, and cannot be done
-from here.
+Everything in this repository is done. Android reads the deployed file, so a new
+fingerprint counts once the web build is published.
 
 - [x] `<intent-filter android:autoVerify="true">` scoped to `/p/`
       (`src-capacitor/android/app/src/main/AndroidManifest.xml`)
@@ -23,22 +23,28 @@ from here.
 - [x] Incoming links routed to the card rather than the payment parser
       (`src/boot/deep-links.js`)
 - [x] Debug certificate listed, so a debug build verifies on a dev device
-- [ ] **Release certificate listed.** Until this is done, links open in the
-      browser on every released build.
+- [x] Release certificate listed, for the APK on GitHub and Zapstore
+- [x] Google Play's app signing certificate listed, for installs from Google Play
 
-## Adding the release fingerprint
+| Certificate (SHA-256) | Signs |
+| --- | --- |
+| `F7:3C:25:…:41:B8` | Debug builds |
+| `26:C7:82:…:C7:EC` | The APK on GitHub and Zapstore |
+| `35:A6:DF:…:BF:4F` | Installs from Google Play |
 
-The release keystore is deliberately not in this repository, so the fingerprint
-has to be added once by whoever holds it:
+## Adding a fingerprint
+
+Only needed when a signing key changes. The release keystore is deliberately not
+in this repository, so whoever holds it adds the fingerprint:
 
 ```sh
 npm run assetlinks -- add --keystore ~/path/to/buhogo.jks --alias <alias>
 ```
 
 keytool prompts for the password; the script never takes it as an argument, so
-it stays out of shell history. If the app is distributed through Play App
-Signing, take the SHA-256 from **Play Console → Setup → App integrity** and
-paste it instead:
+it stays out of shell history. Google Play signs its installs with its own key.
+Take that SHA-256 from **Play Console → Test and release → App integrity → App
+signing → App signing key certificate** and paste it instead:
 
 ```sh
 npm run assetlinks -- add --sha256 AA:BB:CC:…
