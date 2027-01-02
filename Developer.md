@@ -1,8 +1,8 @@
 # BuhoGO Developer Guide
 
-> The architecture in one read. For how a single feature works, see the [feature records](docs/README.md).
+> The architecture in one read.
 
-[← README](README.md) · [Contribute](CONTRIBUTING.md) · [Feature records](docs/README.md) · [User docs](https://docs-buhogo.netlify.app/)
+[← README](README.md) · [Contribute](CONTRIBUTING.md) · [User docs](https://docs-buhogo.netlify.app/)
 
 ---
 
@@ -44,7 +44,6 @@ src/
 ├── i18n/         en-US, de, es (one file per feature area, merged in index.js)
 └── css/app.css   design tokens, shared sheet styles (iform-*), themes
 scripts/          check-*.mjs browser checks, device/ (Android over CDP), release helpers
-docs/             feature records (docs/README.md)
 store/            store listing images, not shipped in the app
 ```
 
@@ -68,7 +67,7 @@ getTransactions({ limit, offset })
 <details>
 <summary><b>Spark</b>: <code>BreezSparkWalletProvider</code></summary>
 
-The Breez SDK is the only Spark engine. One recovery phrase opens up to **six** Spark wallets, each at its own Breez account number (`SPARK_ACCOUNT_ORDER = [1, 2, 3, 4, 5, 0]` in `utils/sparkAccounts.js`, path `m/8797555'/{account}'`). A wallet added again opens the same account. Record: [docs/SPARK_WALLETS.md](docs/SPARK_WALLETS.md).
+The Breez SDK is the only Spark engine. One recovery phrase opens up to **six** Spark wallets, each at its own Breez account number (`SPARK_ACCOUNT_ORDER = [1, 2, 3, 4, 5, 0]` in `utils/sparkAccounts.js`, path `m/8797555'/{account}'`). A wallet added again opens the same account.
 
 ```js
 await provider.initializeWithMnemonic(mnemonic)          // after the device key decrypts it
@@ -76,7 +75,7 @@ await provider.transferToSparkAddress('spark1…', 10000)  // free; refuses any 
 await provider.payLightningAddress('a@b.com', 5000)
 ```
 
-On-chain: `getL1DepositAddress()` → `getPendingDeposits()` → `claimDeposit()` (3 confirmations); `getWithdrawalFeeQuote()` → `withdrawToL1({ speed })`. `services/sparkLifecycle.js` keeps every Spark wallet's balance verified (start, resume, network back, timer, SDK events). The Spark emergency exit lives in `services/emergencyExit.js` ([docs/EMERGENCY_EXIT.md](docs/EMERGENCY_EXIT.md)).
+On-chain: `getL1DepositAddress()` → `getPendingDeposits()` → `claimDeposit()` (3 confirmations); `getWithdrawalFeeQuote()` → `withdrawToL1({ speed })`. `services/sparkLifecycle.js` keeps every Spark wallet's balance verified (start, resume, network back, timer, SDK events). The Spark emergency exit lives in `services/emergencyExit.js`.
 
 </details>
 
@@ -90,7 +89,7 @@ Self-custodial on the Ark protocol (VTXOs); one Arkade wallet per install.
 | `getArkadeAddress()` / `transferToArkadeAddress({ arkadeAddress, amount })` | Instant `ark1` → `ark1` |
 | `getBoardingAddress()` / `offboardToBitcoin({ bitcoinAddress, amount, maxFee })` | On-chain receive and exact-amount send |
 | `getBitcoinSendFeeEstimate({ bitcoinAddress, amount })` | SDK quote for recipient amount, fee and total |
-| `watchPayments(onActivity)` | A new output on the wallet's own addresses: a hint to read the history ([docs/INCOMING_PAYMENTS.md](docs/INCOMING_PAYMENTS.md)) |
+| `watchPayments(onActivity)` | A new output on the wallet's own addresses: a hint to read the history |
 | `checkLiveness()` | Recover swept/subdust outputs; coalesced and throttled |
 
 - **Keys:** `MnemonicIdentity.fromMnemonic` on BIP-86 Taproot `m/86'/{0 mainnet, 1 test}'/0'/0/*` (`utils/arkadeKeys.js`, pinned by a test). A BuhoGO Arkade phrase restores in the Arkade reference wallet.
@@ -108,7 +107,7 @@ Self-custodial on the Ark protocol (VTXOs); one Arkade wallet per install.
 <details>
 <summary><b>NWC</b>: <code>NWCWalletProvider</code></summary>
 
-A Nostr Wallet Connect (NIP-47) client. Every NWC payment goes through `services/nwcPayment.js` (`payWithNwc`), which proof-checks a payment and never resends one whose outcome is unknown. Record: [docs/NWC.md](docs/NWC.md).
+A Nostr Wallet Connect (NIP-47) client. Every NWC payment goes through `services/nwcPayment.js` (`payWithNwc`), which proof-checks a payment and never resends one whose outcome is unknown.
 
 **One relay connection per wallet:** ask `await walletStore.nwcConnection(walletId)` for the wallet's live connection; never build a `NostrWebLNProvider` in a screen or service. `LightningPaymentService` takes that connection and does not close it. `node scripts/check-nwc-connections.mjs` counts the connections.
 
@@ -119,7 +118,7 @@ A Nostr Wallet Connect (NIP-47) client. Every NWC payment goes through `services
 
 REST with the wallet's admin key (`X-Api-Key`): `GET /api/v1/wallet`, `POST /api/v1/payments`, `GET /api/v1/payments/{hash}`. The server must allow your origin (CORS) on the web.
 
-Incoming payments arrive live over `/api/v1/ws/<invoice key>` (`watchPayments`). The read-only invoice key is fetched once with the admin key and kept beside it; the admin key never goes into a URL ([docs/INCOMING_PAYMENTS.md](docs/INCOMING_PAYMENTS.md)).
+Incoming payments arrive live over `/api/v1/ws/<invoice key>` (`watchPayments`). The read-only invoice key is fetched once with the admin key and kept beside it; the admin key never goes into a URL.
 
 </details>
 
@@ -148,9 +147,9 @@ To add a wallet:
 5. Run `node scripts/check-nwc-pairing.mjs` (dev server on 9033) and look at the chooser.
 6. Before shipping, approve once with a real account of that wallet.
 
-A wallet that changes its approval page changes only its entry. BuhoHub opens by turning its entry from `soon` into a pairing. The flows and the security rules (secret made on the phone, a request taken once, answers checked) are in [docs/NWC.md](docs/NWC.md#choosing-a-wallet-and-pairing-without-a-secret).
+A wallet that changes its approval page changes only its entry. BuhoHub opens by turning its entry from `soon` into a pairing. Security rules for every pairing: the secret is made on the phone, a request is taken once, and answers are checked.
 
-**Being listed in a wallet's own app store** is the other direction, and it waits for a release. A listing points that wallet's users at BuhoGO's released screens, so it is sent only after `dev` is merged to `main`, released and deployed. The Alby Hub listing is ready in `store/alby-hub/` (issue #389). See the release step in [docs/APP_UPDATES.md](docs/APP_UPDATES.md#release-safety).
+**Being listed in a wallet's own app store** is the other direction, and it waits for a release. A listing points that wallet's users at BuhoGO's released screens, so it is sent only after `dev` is merged to `main`, released and deployed. The Alby Hub listing is ready in `store/alby-hub/` (issue #389).
 
 ---
 
@@ -171,7 +170,7 @@ Which wallet can pay what is decided once, in `utils/walletCapabilities.js`. A n
 > [!IMPORTANT]
 > Building anything Nostr-related? Use [nostr-core](https://nostr-core.netlify.app/), not `nostr-tools`. If a helper is missing, open a PR there and mention it is for BuhoGO.
 
-**Paths that move money outside the main send flow** must get every rule the main flow gets: batch send, internal transfer (`wallet.transferBetweenWallets`), Auto-Transfer (`stores/autoWithdraw.js`, [record](docs/AUTO_TRANSFER.md)), kiosk sales and Bolt Card ([record](docs/BOLT_CARD.md)).
+**Paths that move money outside the main send flow** must get every rule the main flow gets: batch send, internal transfer (`wallet.transferBetweenWallets`), Auto-Transfer (`stores/autoWithdraw.js`), kiosk sales and Bolt Card.
 
 ---
 
@@ -179,14 +178,14 @@ Which wallet can pay what is decided once, in `utils/walletCapabilities.js`. A n
 
 | Store | Job |
 | --- | --- |
-| `wallet` | Wallets, providers, balances (one write path: `applyBalance`), kiosk settings, removal ([record](docs/WALLET_REMOVAL.md)) |
-| `autoWithdraw` | Auto-Transfer rules and their activity ([record](docs/AUTO_TRANSFER.md)) |
+| `wallet` | Wallets, providers, balances (one write path: `applyBalance`), kiosk settings, removal |
+| `autoWithdraw` | Auto-Transfer rules and their activity |
 | `addressBook` | Contacts, synced over Nostr |
 | `identity` / `profile` | Nostr identities and the public profile |
-| `messages` | Contact chat (NIP-17) ([record](docs/CONTACT_CHAT.md)) |
-| `transactionMetadata` | Notes, tags, labels and sources per transaction, scoped to a wallet, and what Pay again may pay ([record](docs/PAY_AGAIN.md)) |
+| `messages` | Contact chat (NIP-17) |
+| `transactionMetadata` | Notes, tags, labels and sources per transaction, scoped to a wallet, and what Pay again may pay |
 | `exitKit` / `emergencyExit` | Spark emergency exit |
-| `cloudBackup` | Encrypted Google Drive backup ([record](docs/CLOUD_BACKUP_SETUP.md)) |
+| `cloudBackup` | Encrypted Google Drive backup |
 | `earn` | Learn & Earn progress and claims |
 | `map*` | Bitcoin map data, base layer, favourites, meetups, units |
 

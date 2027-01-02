@@ -116,7 +116,7 @@ We align on direction before code gets written. It saves everyone a wasted weeke
 Full setup and architecture live in the **[Developer Guide](Developer.md)**. The essentials:
 
 > [!TIP]
-> **Looking for high-impact work?** Arkade's Lightning is paused until it moves to the new `@arkade-os/swap` service, and testing on real phones is always welcome. The Arkade section of the [Developer Guide](Developer.md) is the place to start. How each feature works is in the [feature records](docs/README.md).
+> **Looking for high-impact work?** Arkade's Lightning is paused until it moves to the new `@arkade-os/swap` service, and testing on real phones is always welcome. The Arkade section of the [Developer Guide](Developer.md) is the place to start.
 
 <details open>
 <summary><b>📦 Quick start</b></summary>

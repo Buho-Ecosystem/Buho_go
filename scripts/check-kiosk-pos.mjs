@@ -211,8 +211,7 @@ try {
   await snapshot('11-itemized-receipt')
   assert.equal(errors.length,0,errors.join('\n'))
   const {writeFile}=await import('node:fs/promises')
-  await mkdir('docs/reviews',{recursive:true})
-  await writeFile('docs/reviews/kiosk-checkout.json',JSON.stringify({environment:'Chromium; actual Vue app, scripted receiving wallet; no funds or external network',checks:['guided setup and PIN repeat','exact101sats fiat roundtrip','exact receiving-wallet confirmation','owner return preserves issued order','late payment attribution','same request after reload','current receipt and real CSV download','new customer empty','amount to products exposes typed entry','save and resume basket','staff route guard','visible owner product creation','fiat product checkout and itemized receipt'],errors,layouts,receiptLayout},null,2)+'\n')
+  await writeFile(`${output}/kiosk-checkout.json`,JSON.stringify({environment:'Chromium; actual Vue app, scripted receiving wallet; no funds or external network',checks:['guided setup and PIN repeat','exact101sats fiat roundtrip','exact receiving-wallet confirmation','owner return preserves issued order','late payment attribution','same request after reload','current receipt and real CSV download','new customer empty','amount to products exposes typed entry','save and resume basket','staff route guard','visible owner product creation','fiat product checkout and itemized receipt'],errors,layouts,receiptLayout},null,2)+'\n')
   console.log('ok owner continuity, late payment, reload, receipt sharing, responsive entry and saved basket')
   console.log(JSON.stringify({errors}))
 } catch(error) { await snapshot('failure'); console.log('action errors',await page.evaluate(()=>window.__kioskActionErrors)); console.log('persist error',await page.evaluate(()=>window.__kioskPersistError)); console.log('UI at failure', (await page.locator('body').innerText()).slice(-2500), errors); throw error } finally { await browser.close() }

@@ -2,7 +2,7 @@
   The pull request for getAlby/hub (issue #389). It is sent after a release,
   never before: the guides send Hub users to BuhoGO's "Connect a wallet"
   screens (#410, #412), which they only have once `dev` is merged to `main`,
-  released and deployed (docs/APP_UPDATES.md, release step 4). The poster
+  released and deployed. The poster
   links below also point at `main`.
 
   Before sending:

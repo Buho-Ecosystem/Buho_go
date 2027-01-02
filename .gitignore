@@ -31,6 +31,7 @@ node_modules
 # output/ is the scratch area for checks, screenshots and release builds
 # (scripts/check-*.mjs write there).
 /output
+/docs
 /Plans WIP
 /Articels
 /audit
